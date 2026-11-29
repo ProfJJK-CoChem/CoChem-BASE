@@ -186,5 +186,24 @@ def test_sysinfra_devcontainer_sentinel_wrappers_and_guide_sync() -> None:
     dist = json.loads((REPO_ROOT / "scripts" / "module-distribution.json").read_text(encoding="utf-8"))
     assert dist["modules"]["kinetic"]["revision"] == "f872d7d35e9dd4b7035013b2233619bc4b184ad3"
     assert dist["modules"]["scribe"]["revision"] == "9b75722d0a5246c3ef94a26787ffebb2ef1cf9f7"
-    assert dist["modules"]["topos"]["revision"] == "1e3c6ccaeb5d2daf942b7105481c59b7ef82f159"
+    assert dist["modules"]["topos"]["revision"] == "b2ad5fc3dec6097a91f121ca8e65261ac4775b5a"
     assert "CoChem-SCRIBE.git@9b75722d0a5246c3ef94a26787ffebb2ef1cf9f7" in setup_sh
+
+
+def test_boltzmann_ensemble_excludes_verified_saddle_points() -> None:
+    # Live Run 46220256386 ethanol B3LYP-D3BJ/def2-SVP conformers (2 true minima + 2 1-imag saddles)
+    records = [
+        {"conformer_index": 1, "dft_energy_hartree": -154.930916072311, "n_imaginary_modes": 0},
+        {"conformer_index": 3, "dft_energy_hartree": -154.9304963283599, "n_imaginary_modes": 0},
+        {"conformer_index": 2, "dft_energy_hartree": -154.928400000000, "n_imaginary_modes": 1},
+        {"conformer_index": 4, "dft_energy_hartree": -154.92468349608208, "n_imaginary_modes": 1},
+    ]
+    out = conformers.compute_boltzmann_ensemble(records)
+    assert out["minima_only_filtered"] is True
+    assert out["eligible_count"] == 2
+    assert out["excluded_saddle_count"] == 2
+    by_idx = {r["conformer_index"]: r for r in out["conformers"]}
+    assert by_idx[2]["excluded_from_boltzmann"] is True and by_idx[2]["boltzmann_weight_298K"] == 0.0
+    assert by_idx[4]["excluded_from_boltzmann"] is True and by_idx[4]["boltzmann_weight_298K"] == 0.0
+    assert np.isclose(by_idx[1]["boltzmann_weight_298K"] + by_idx[3]["boltzmann_weight_298K"], 1.0, atol=1e-12)
+    assert by_idx[1]["boltzmann_weight_298K"] > 0.60 and by_idx[3]["boltzmann_weight_298K"] > 0.35

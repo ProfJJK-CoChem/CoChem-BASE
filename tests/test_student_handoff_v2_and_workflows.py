@@ -402,7 +402,7 @@ def test_module_distribution_manifest_has_verified_adapters_and_passes_loader() 
     modules = manifest["modules"]
     expected = {
         "bench": ("bench_provider", "cochem_bench.provider:bench_provider", "b903ca63713deba093edce57afd9ffd94d1e9564"),
-        "topos": ("topos_provider", "topos.base_provider:provider", "1e3c6ccaeb5d2daf942b7105481c59b7ef82f159"),
+        "topos": ("topos_provider", "topos.base_provider:provider", "b2ad5fc3dec6097a91f121ca8e65261ac4775b5a"),
         "torq": ("torq_provider", "cochem_torq.ecosystem:module_provider", "f4c1000f2ad82d9403e85db50463ea06c8b42361"),
         "geom": ("geom_provider", "cochem_geom.provider:geom_provider", "9935c513a455ab1f3f9615162bc1671626ff15ce"),
         "spyfy": ("spyfy_provider", "cochem_spyfy.module_provider:spyfy_provider", "4372dbf448471d8bc7b51feb0bbf7d7a53f400d5"),

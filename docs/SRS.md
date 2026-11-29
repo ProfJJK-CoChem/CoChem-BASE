@@ -3,7 +3,7 @@ schema: cochem-srs/5.0
 repo: ProfJJK-CoChem/CoChem-BASE
 status: ACTIVE_CORE
 pipeline_baseline: 5.0.0
-source_commit: 98aaeba4a864e8487072b31e4ce1edd4a77335a5
+source_commit: 98aaeba4a864e8487072b31e4ce1edd4a77335a5  # historical 5.0.0 baseline; subsequent rulings recorded in decision_ref below
 decision_ref: swarm-1126-8efd, own-1127-05da, own-1127-dc8d, own-1127-74d5, wb97xv-1129-6a94, sys-1129-6700
 ---
 

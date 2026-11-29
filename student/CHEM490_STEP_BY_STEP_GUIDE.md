@@ -119,17 +119,13 @@ Parse returned canonical workstation ORCA outputs (such as `professor_orca_retur
 cochem-bench --help
 ```
 
-### Week 7 — 1D Torsional PES & Anharmonic Analysis (`CoChem-TORQ`)
-Run a genuine relaxed 1D torsional PES scan (`PySCF` + `geomeTRIC`, e.g., `h2o2_start.xyz`) and parse ORCA 6.1.1 VPT2 rotational outputs:
+### Week 7 — Qualified Recipes, Matrix Inspection & Request Validation (`CoChem-TORQ`)
+Inspect qualified `CoChem-TORQ` recipes and Method Matrix identities, validate a calculation request locally, and execute bounded local validations:
 ```bash
-cochem-torq doctor --execution local_validation
-cochem-torq torsional-scan \
-  --molecule-id H2O2 \
-  --xyz examples/student_inputs/h2o2_start.xyz \
-  --dihedral 0 1 2 3 \
-  --method b3lyp --basis def2-svp \
-  --output results/h2o2_torsional_scan.json
-cochem-torq parse-vpt2 results/hcooh_h2o_vpt2.out --output results/hcooh_h2o_vpt2_parsed.json
+cochem-torq recipes
+cochem-torq matrix | head -n 20
+cochem-torq validate --request <request.json> --execution local_validation
+cochem-torq execute --request <request.json> --output-dir results/torq_run
 ```
 
 ### Weeks 9–10 — Weighted $r_0$ & Kraitchman $r_s$ Structure Fitting (`CoChem-GEOM` & `scripts/kraitchman_rs.py`)

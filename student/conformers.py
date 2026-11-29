@@ -678,6 +678,58 @@ def refine_with_pyscf(
     return summary
 
 
+def compute_boltzmann_ensemble(
+    refined_records: list[dict[str, Any]],
+    *,
+    temperatures_k: Sequence[float] = (298.15, 2.0),
+) -> dict[str, Any]:
+    """Compute equilibrium Boltzmann weights excluding verified saddle points (n_imaginary_modes > 0)."""
+    hartree_to_kcal = 627.5094740631
+    r_kcal_mol_k = 0.00198720425864083
+    records = [dict(rec) for rec in refined_records]
+    eligible: list[dict[str, Any]] = []
+    excluded_saddles = 0
+    for rec in records:
+        n_imag = rec.get("n_imaginary_modes")
+        if n_imag is not None and int(n_imag) > 0:
+            rec["is_true_minimum"] = False
+            rec["excluded_from_boltzmann"] = True
+            rec["exclusion_reason"] = f"non_minimum_{int(n_imag)}_imaginary_modes"
+            excluded_saddles += 1
+        else:
+            rec["is_true_minimum"] = (n_imag == 0) if n_imag is not None else None
+            rec["excluded_from_boltzmann"] = False
+            rec["exclusion_reason"] = None
+            eligible.append(rec)
+
+    ref_pool = eligible if eligible else records
+    min_dft_eh = min(float(r["dft_energy_hartree"]) for r in ref_pool)
+    for rec in records:
+        rec["rel_energy_kcal_mol"] = (float(rec["dft_energy_hartree"]) - min_dft_eh) * hartree_to_kcal
+
+    for temp_k in temperatures_k:
+        temp_key = f"boltzmann_weight_{int(round(temp_k))}K"
+        if eligible:
+            raw_w = [math.exp(-float(r["rel_energy_kcal_mol"]) / (r_kcal_mol_k * float(temp_k))) for r in eligible]
+            z_sum = sum(raw_w) or 1.0
+            for rec, w in zip(eligible, raw_w):
+                rec[temp_key] = w / z_sum
+            for rec in records:
+                if rec["excluded_from_boltzmann"]:
+                    rec[temp_key] = 0.0
+        else:
+            for rec in records:
+                rec[temp_key] = 0.0
+
+    records.sort(key=lambda r: (bool(r["excluded_from_boltzmann"]), float(r["dft_energy_hartree"])))
+    return {
+        "eligible_count": len(eligible),
+        "excluded_saddle_count": excluded_saddles,
+        "minima_only_filtered": True,
+        "conformers": records,
+    }
+
+
 def calculate(
     filename: str,
     work: Path,
@@ -881,24 +933,21 @@ def calculate(
                     "n_imaginary_modes": c_summary["n_imaginary_modes"],
                 }
             )
-        best_idx, best_dir, pyscf_summary = min(per_conf_summaries, key=lambda item: item[2]["energy_hartree"])
+        minima_summaries = [
+            item for item in per_conf_summaries
+            if item[2].get("n_imaginary_modes") in (None, 0)
+        ]
+        winner_pool = minima_summaries if minima_summaries else per_conf_summaries
+        best_idx, best_dir, pyscf_summary = min(winner_pool, key=lambda item: item[2]["energy_hartree"])
         winner = best_idx
         for fname in ("refined.xyz", "pyscf.json", "pyscf.log"):
             src_f = best_dir / fname
             if src_f.is_file():
                 shutil.copyfile(src_f, payload / fname)
 
-    # Compute exact Boltzmann weights at 298.15 K and 2.0 K (supersonic jet)
-    R_KCAL_MOL_K = 0.00198720425864083
-    min_dft_eh = min(r["dft_energy_hartree"] for r in refined_records)
-    for rec in refined_records:
-        rec["rel_energy_kcal_mol"] = (rec["dft_energy_hartree"] - min_dft_eh) * HARTREE_TO_KCAL
-    for temp_key, temp_k in (("boltzmann_weight_298K", 298.15), ("boltzmann_weight_2K", 2.0)):
-        raw_w = [math.exp(-r["rel_energy_kcal_mol"] / (R_KCAL_MOL_K * temp_k)) for r in refined_records]
-        z_sum = sum(raw_w) or 1.0
-        for rec, w in zip(refined_records, raw_w):
-            rec[temp_key] = w / z_sum
-    refined_records.sort(key=lambda r: r["dft_energy_hartree"])
+    # Compute exact equilibrium Boltzmann weights at 298.15 K and 2.0 K, excluding verified saddle points
+    boltz = compute_boltzmann_ensemble(refined_records, temperatures_k=(298.15, 2.0))
+    refined_records = boltz["conformers"]
     save_json(
         payload / "boltzmann_summary.json",
         {
@@ -906,6 +955,9 @@ def calculate(
             "energy_window_kcal_mol": window_limit,
             "max_refine": refine_cap,
             "refined_count": len(refined_records),
+            "eligible_count": boltz["eligible_count"],
+            "excluded_saddle_count": boltz["excluded_saddle_count"],
+            "minima_only_filtered": boltz["minima_only_filtered"],
             "method": pyscf_summary["method"],
             "basis": pyscf_summary["basis"],
             "temperatures_k": [298.15, 2.0],

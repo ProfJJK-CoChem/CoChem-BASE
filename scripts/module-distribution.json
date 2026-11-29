@@ -209,7 +209,7 @@
     },
     "topos": {
       "repository": "ProfJJK-CoChem/CoChem-TOPOS",
-      "revision": "1e3c6ccaeb5d2daf942b7105481c59b7ef82f159",
+      "revision": "b2ad5fc3dec6097a91f121ca8e65261ac4775b5a",
       "distribution": "cochem-topos",
       "adapter": "topos_provider",
       "entry_point": "topos.base_provider:provider",

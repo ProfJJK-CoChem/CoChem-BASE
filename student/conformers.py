@@ -678,6 +678,43 @@ def refine_with_pyscf(
     return summary
 
 
+def select_winner_conformer(
+    per_conf_summaries: Sequence[tuple[int, Path, dict[str, Any]]],
+    *,
+    require_verified_minimum: bool = False,
+) -> tuple[int, Path, dict[str, Any]]:
+    """Select the lowest-energy winner in strict 3-tier priority:
+
+    1. Verified true minima (`n_imaginary_modes == 0`)
+    2. Unverified structures (`n_imaginary_modes is None`)
+    3. Verified saddle points (`n_imaginary_modes > 0`)
+
+    When `require_verified_minimum=True` (i.e. `frequencies=True`), fail closed
+    if zero verified true minima exist.
+    """
+    if not per_conf_summaries:
+        raise ValueError("Cannot select a winner from an empty conformer list.")
+    verified_minima = [
+        item for item in per_conf_summaries
+        if item[2].get("n_imaginary_modes") is not None and int(item[2]["n_imaginary_modes"]) == 0
+    ]
+    if verified_minima:
+        return min(verified_minima, key=lambda item: float(item[2]["energy_hartree"]))
+    if require_verified_minimum:
+        imag_counts = [item[2].get("n_imaginary_modes") for item in per_conf_summaries]
+        raise RuntimeError(
+            "Zero verified true minima (n_imaginary_modes == 0) found among DFT-refined conformers "
+            f"(observed n_imaginary_modes={imag_counts}); refusing to promote a saddle point or unverified structure."
+        )
+    unverified = [
+        item for item in per_conf_summaries
+        if item[2].get("n_imaginary_modes") is None
+    ]
+    if unverified:
+        return min(unverified, key=lambda item: float(item[2]["energy_hartree"]))
+    return min(per_conf_summaries, key=lambda item: float(item[2]["energy_hartree"]))
+
+
 def compute_boltzmann_ensemble(
     refined_records: list[dict[str, Any]],
     *,
@@ -687,8 +724,15 @@ def compute_boltzmann_ensemble(
     hartree_to_kcal = 627.5094740631
     r_kcal_mol_k = 0.00198720425864083
     records = [dict(rec) for rec in refined_records]
+    all_frequencies_checked = bool(records) and all(rec.get("n_imaginary_modes") is not None for rec in records)
+    any_verified_minimum = any(
+        rec.get("n_imaginary_modes") is not None and int(rec["n_imaginary_modes"]) == 0
+        for rec in records
+    )
     eligible: list[dict[str, Any]] = []
     excluded_saddles = 0
+    verified_minima_count = 0
+    unverified_count = 0
     for rec in records:
         n_imag = rec.get("n_imaginary_modes")
         if n_imag is not None and int(n_imag) > 0:
@@ -696,11 +740,22 @@ def compute_boltzmann_ensemble(
             rec["excluded_from_boltzmann"] = True
             rec["exclusion_reason"] = f"non_minimum_{int(n_imag)}_imaginary_modes"
             excluded_saddles += 1
-        else:
-            rec["is_true_minimum"] = (n_imag == 0) if n_imag is not None else None
+        elif n_imag is not None and int(n_imag) == 0:
+            rec["is_true_minimum"] = True
             rec["excluded_from_boltzmann"] = False
             rec["exclusion_reason"] = None
+            verified_minima_count += 1
             eligible.append(rec)
+        else:
+            rec["is_true_minimum"] = None
+            unverified_count += 1
+            if any_verified_minimum:
+                rec["excluded_from_boltzmann"] = True
+                rec["exclusion_reason"] = "unverified_frequencies_omitted_in_favor_of_verified_minima"
+            else:
+                rec["excluded_from_boltzmann"] = False
+                rec["exclusion_reason"] = None
+                eligible.append(rec)
 
     ref_pool = eligible if eligible else records
     min_dft_eh = min(float(r["dft_energy_hartree"]) for r in ref_pool)
@@ -724,8 +779,10 @@ def compute_boltzmann_ensemble(
     records.sort(key=lambda r: (bool(r["excluded_from_boltzmann"]), float(r["dft_energy_hartree"])))
     return {
         "eligible_count": len(eligible),
+        "verified_minima_count": verified_minima_count,
+        "unverified_count": unverified_count,
         "excluded_saddle_count": excluded_saddles,
-        "minima_only_filtered": True,
+        "minima_only_filtered": all_frequencies_checked,
         "conformers": records,
     }
 
@@ -889,6 +946,13 @@ def calculate(
             cores=cores,
         )
         winner = idx0
+        if run_frequencies and (
+            pyscf_summary.get("n_imaginary_modes") is None or int(pyscf_summary["n_imaginary_modes"]) != 0
+        ):
+            raise RuntimeError(
+                "Zero verified true minima (n_imaginary_modes == 0) found among DFT-refined conformers "
+                f"(observed n_imaginary_modes={[pyscf_summary.get('n_imaginary_modes')]}); refusing to promote a saddle point or unverified structure."
+            )
         refined_records.append(
             {
                 "conformer_index": idx0 + 1,
@@ -933,12 +997,10 @@ def calculate(
                     "n_imaginary_modes": c_summary["n_imaginary_modes"],
                 }
             )
-        minima_summaries = [
-            item for item in per_conf_summaries
-            if item[2].get("n_imaginary_modes") in (None, 0)
-        ]
-        winner_pool = minima_summaries if minima_summaries else per_conf_summaries
-        best_idx, best_dir, pyscf_summary = min(winner_pool, key=lambda item: item[2]["energy_hartree"])
+        best_idx, best_dir, pyscf_summary = select_winner_conformer(
+            per_conf_summaries,
+            require_verified_minimum=bool(run_frequencies),
+        )
         winner = best_idx
         for fname in ("refined.xyz", "pyscf.json", "pyscf.log"):
             src_f = best_dir / fname
@@ -956,6 +1018,8 @@ def calculate(
             "max_refine": refine_cap,
             "refined_count": len(refined_records),
             "eligible_count": boltz["eligible_count"],
+            "verified_minima_count": boltz["verified_minima_count"],
+            "unverified_count": boltz["unverified_count"],
             "excluded_saddle_count": boltz["excluded_saddle_count"],
             "minima_only_filtered": boltz["minima_only_filtered"],
             "method": pyscf_summary["method"],

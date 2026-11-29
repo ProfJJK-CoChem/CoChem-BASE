@@ -197,16 +197,25 @@ assert "Run ORCA" not in gui.btn_execute.description
 assert gui._check_local_engine_authority("orca") != ""
 # FRIC-01: no raw Python dict repr in pathway HTML
 assert "{{'primary':" not in gui.cure_pathway_status.value
-assert "Local WSL2 Ubuntu" in gui.cure_pathway_status.value
+assert "GitHub Actions" in gui.cure_pathway_status.value
+assert "GitHub Codespaces" in gui.cure_pathway_status.value
+assert "Local WSL2 Ubuntu" not in gui.cure_pathway_status.value
 # FRIC-02: wider non-truncating course dropdown
 assert gui.cure_course_selector.layout.width == "100%"
 
-# Switching to CHEM490 (which lists ORCA 6.1.1, not CFOUR) restores audited ORCA while still blocking CFOUR
+# Switching to CHEM490 (browser Codespaces open-engine track + professor ORCA handoff) keeps local ORCA/CFOUR hidden
 gui.cure_course_selector.value = "CHEM490"
 opts_490 = [v for _, v in gui.matrix_engine.options]
-assert "ORCA" in opts_490, opts_490
+assert "ORCA" not in opts_490, opts_490
 assert "CFOUR" not in opts_490, opts_490
+assert gui._check_local_engine_authority("orca") != ""
 assert gui._check_local_engine_authority("cfour") != ""
+assert "GitHub Codespaces" in gui.cure_pathway_status.value
+
+# Switching back to standalone research mode with ORCA license restores audited ORCA
+gui.course_mode_selector.value = "research"
+gui.license_mode.value = "orca"
+assert "ORCA" in [v for _, v in gui.matrix_engine.options]
 
 # Exact engine-ID matching MUST reject substring tricks like "not-orca" or "no ORCA"
 assert CoChemGUI._authorized_licensed_engines_from_profile({{"engines": ["not-orca", "xTB (no cfour)"]}}) == frozenset()
@@ -221,6 +230,7 @@ gui.license_mode.value = "none"
 assert "ORCA" not in [v for _, v in gui.matrix_engine.options]
 
 # Unresolvable/unknown course profile in course mode MUST fail closed (never allow ORCA)
+gui.course_mode_selector.value = "course"
 gui.license_mode.value = "orca"
 gui._course_mode_updating = True
 try:

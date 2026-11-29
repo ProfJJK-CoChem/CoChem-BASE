@@ -218,9 +218,42 @@ def test_boltzmann_ensemble_excludes_verified_saddle_points() -> None:
     out = conformers.compute_boltzmann_ensemble(records)
     assert out["minima_only_filtered"] is True
     assert out["eligible_count"] == 2
+    assert out["verified_minima_count"] == 2
+    assert out["unverified_count"] == 0
     assert out["excluded_saddle_count"] == 2
     by_idx = {r["conformer_index"]: r for r in out["conformers"]}
-    assert by_idx[2]["excluded_from_boltzmann"] is True and by_idx[2]["boltzmann_weight_298K"] == 0.0
-    assert by_idx[4]["excluded_from_boltzmann"] is True and by_idx[4]["boltzmann_weight_298K"] == 0.0
+    assert by_idx[2]["excluded_from_boltzmann"] is True and by_idx[2]["boltzmann_weight_298K"] == 0.0 and by_idx[2]["boltzmann_weight_2K"] == 0.0
+    assert by_idx[4]["excluded_from_boltzmann"] is True and by_idx[4]["boltzmann_weight_298K"] == 0.0 and by_idx[4]["boltzmann_weight_2K"] == 0.0
     assert np.isclose(by_idx[1]["boltzmann_weight_298K"] + by_idx[3]["boltzmann_weight_298K"], 1.0, atol=1e-12)
+    assert np.isclose(by_idx[1]["boltzmann_weight_2K"], 1.0, atol=1e-12)
     assert by_idx[1]["boltzmann_weight_298K"] > 0.60 and by_idx[3]["boltzmann_weight_298K"] > 0.35
+
+    # When frequencies=False (all n_imaginary_modes=None), minima_only_filtered must be False honestly
+    unverified_records = [
+        {"conformer_index": 1, "dft_energy_hartree": -154.9309, "n_imaginary_modes": None},
+        {"conformer_index": 2, "dft_energy_hartree": -154.9305, "n_imaginary_modes": None},
+    ]
+    out_unv = conformers.compute_boltzmann_ensemble(unverified_records)
+    assert out_unv["minima_only_filtered"] is False
+    assert out_unv["unverified_count"] == 2
+    assert out_unv["eligible_count"] == 2
+
+    # 3-tier winner selection: verified minimum (0) strictly outranks lower-energy unverified (None) and saddle (>0)
+    mixed = [
+        (0, Path("c1"), {"energy_hartree": -154.9350, "n_imaginary_modes": None}),
+        (1, Path("c2"), {"energy_hartree": -154.9360, "n_imaginary_modes": 1}),
+        (2, Path("c3"), {"energy_hartree": -154.9309, "n_imaginary_modes": 0}),
+    ]
+    best_idx, _, best_s = conformers.select_winner_conformer(mixed, require_verified_minimum=True)
+    assert best_idx == 2 and best_s["n_imaginary_modes"] == 0
+
+    # Fail closed when frequencies=True (require_verified_minimum=True) and zero verified minima exist
+    only_saddles_and_none = [
+        (0, Path("c1"), {"energy_hartree": -154.9350, "n_imaginary_modes": None}),
+        (1, Path("c2"), {"energy_hartree": -154.9360, "n_imaginary_modes": 1}),
+    ]
+    with pytest.raises(RuntimeError, match="Zero verified true minima"):
+        conformers.select_winner_conformer(only_saddles_and_none, require_verified_minimum=True)
+    # Without require_verified_minimum, Tier 2 (None) beats Tier 3 (saddle)
+    t2_idx, _, _ = conformers.select_winner_conformer(only_saddles_and_none, require_verified_minimum=False)
+    assert t2_idx == 0

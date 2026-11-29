@@ -39,20 +39,39 @@ CM1_TO_KHZ = 29979245.8
 BOHR_TO_ANGSTROM = 0.529177210903
 AMU_TO_ELECTRON_MASS = 1822.888486209
 
-# Standard atomic weights (amu) fallback when masses_amu is not embedded in plan
-STANDARD_ATOMIC_MASSES_AMU: dict[str, float] = {
-    "H": 1.00794,
-    "B": 10.811,
-    "C": 12.0107,
-    "N": 14.0067,
-    "O": 15.9994,
-    "F": 18.9984032,
-    "Si": 28.0855,
-    "P": 30.973762,
-    "S": 32.065,
-    "Cl": 35.453,
-    "Br": 79.904,
-}
+
+def _resolve_atomic_masses_amu(symbols: Sequence[str]) -> np.ndarray:
+    """Resolve standard atomic weights dynamically via authoritative provider (no static mass dicts)."""
+    try:
+        from cochem_base.core_engine.cochem_mass_resolver import resolve_atomic_mass  # type: ignore[import-not-found]
+
+        return np.asarray([float(resolve_atomic_mass(s)) for s in symbols], dtype=np.float64)
+    except Exception:
+        pass
+    try:
+        from pyscf.data import elements as pyscf_elements  # type: ignore[import-not-found]
+
+        return np.asarray(
+            [float(pyscf_elements.MASSES[pyscf_elements.charge(s)]) for s in symbols],
+            dtype=np.float64,
+        )
+    except Exception:
+        pass
+    try:
+        from ase.data import atomic_masses, atomic_numbers  # type: ignore[import-not-found]
+
+        return np.asarray([float(atomic_masses[atomic_numbers[s]]) for s in symbols], dtype=np.float64)
+    except Exception:
+        pass
+    try:
+        from mendeleev import element as mendeleev_element  # type: ignore[import-not-found]
+
+        return np.asarray([float(mendeleev_element(s).atomic_weight) for s in symbols], dtype=np.float64)
+    except Exception as exc:
+        raise RuntimeError(
+            "Unable to resolve atomic masses dynamically: pass explicit masses_amu in gvpt2_plan.json "
+            "or install cochem_base / pyscf / ase / mendeleev."
+        ) from exc
 
 
 def parse_harmonic_frequencies_cm1(raw_freqs: Sequence[Any]) -> list[float]:
@@ -436,7 +455,7 @@ def compute_rovibrational_constants(
     if masses_amu is not None and len(masses_amu) == n_at:
         masses = np.asarray(masses_amu, dtype=np.float64)
     else:
-        masses = np.asarray([STANDARD_ATOMIC_MASSES_AMU.get(s, 12.0) for s in symbols], dtype=np.float64)
+        masses = _resolve_atomic_masses_amu(symbols)
 
     omega = np.asarray(harmonic_cm1, dtype=np.float64)
     n_modes = int(omega.size)

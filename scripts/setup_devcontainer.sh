@@ -27,7 +27,7 @@ if [ "${COCHEM_FORCE_DEVCONTAINER_SETUP:-0}" != "1" ] && [ -n "$repo_head" ] && 
   sentinel_rev="$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1])).get("repo_head", ""))' "$sentinel_path" 2>/dev/null || true)"
   if [ "$sentinel_rev" = "$repo_head" ]; then
     echo "CoChem devcontainer sentinel matches HEAD ($repo_head); skipping redundant reinstall."
-    python3 scripts/hosted_dashboard.py start --ensure-setup
+    python3 scripts/hosted_dashboard.py start --ensure-setup </dev/null
     exit 0
   fi
 fi
@@ -150,7 +150,7 @@ if [ -x "$ui_python" ]; then
 
   echo "Installing CoChem-SCRIBE into ui-env..."
   "$ui_python" -m pip install --no-cache-dir --no-input --quiet \
-    "git+https://github.com/ProfJJK-CoChem/CoChem-SCRIBE.git@9b75722d0a5246c3ef94a26787ffebb2ef1cf9f7" \
+    "git+https://github.com/ProfJJK-CoChem/CoChem-SCRIBE.git@8ca3b2b55b284bf9217b7a57eafa300047d9defc" \
     || echo "Warning: CoChem-SCRIBE install into ui-env skipped." >&2
 fi
 

@@ -162,6 +162,8 @@ def test_sysinfra_devcontainer_sentinel_wrappers_and_guide_sync() -> None:
     guide = (REPO_ROOT / "student" / "CHEM312L_STEP_BY_STEP_GUIDE.md").read_text(encoding="utf-8")
     assert "GitHub Actions compute workflows are **deprecated**" not in guide
     assert "GitHub Codespaces, and `classroom50` are **deprecated**" not in guide
+    assert "activate_cochem_wsl.sh" not in guide
+    assert "CoChem_Workstation_Direct" not in guide
     assert "wB97M-V" in guide
     assert "timeout: 300 min/shard" in guide
 
@@ -172,22 +174,37 @@ def test_sysinfra_devcontainer_sentinel_wrappers_and_guide_sync() -> None:
 
     student_readme = (REPO_ROOT / "student" / "README.md").read_text(encoding="utf-8")
     assert "wB97X-D3" not in student_readme
+    assert "activate_cochem_wsl.sh" not in student_readme
+    assert "CoChem_Workstation_Direct" not in student_readme
     assert "GitHub Actions compute workflows are **deprecated**" not in student_readme
     assert "wB97M-V" in student_readme
 
     chem490_guide = (REPO_ROOT / "student" / "CHEM490_STEP_BY_STEP_GUIDE.md").read_text(encoding="utf-8")
     assert "GitHub Codespaces, and GitHub Actions compute are **deprecated**" not in chem490_guide
+    assert "activate_cochem_wsl.sh" not in chem490_guide
+    assert "CoChem_Workstation_Direct" not in chem490_guide
+    assert "<request.json>" not in chem490_guide
+    assert "--request request.json" in chem490_guide
     assert "devcontainer-setup-sentinel.json" in chem490_guide
 
     root_readme = (REPO_ROOT / "README.md").read_text(encoding="utf-8")
     assert "GitHub Codespaces**, and **GitHub Actions compute** are **deprecated / retired**" not in root_readme
+    assert "activate_cochem_wsl.sh" not in root_readme
     assert "wB97M-V" in root_readme
+
+    hosted_py = (REPO_ROOT / "scripts" / "hosted_dashboard.py").read_text(encoding="utf-8")
+    assert "def _dashboard_already_ready(" in hosted_py
+    assert "if _dashboard_already_ready(python, artifacts, args.port):" in hosted_py
+    assert "hosted_dashboard.py start --ensure-setup </dev/null" in setup_sh
+
+    rxn_wf_text = (REPO_ROOT / ".github" / "workflows" / "06_aimnet2_neb_pyscf_rxn_profile.yml").read_text(encoding="utf-8")
+    assert 'st["dft"].get("method_label")' in rxn_wf_text
 
     dist = json.loads((REPO_ROOT / "scripts" / "module-distribution.json").read_text(encoding="utf-8"))
     assert dist["modules"]["kinetic"]["revision"] == "f872d7d35e9dd4b7035013b2233619bc4b184ad3"
-    assert dist["modules"]["scribe"]["revision"] == "9b75722d0a5246c3ef94a26787ffebb2ef1cf9f7"
+    assert dist["modules"]["scribe"]["revision"] == "8ca3b2b55b284bf9217b7a57eafa300047d9defc"
     assert dist["modules"]["topos"]["revision"] == "b2ad5fc3dec6097a91f121ca8e65261ac4775b5a"
-    assert "CoChem-SCRIBE.git@9b75722d0a5246c3ef94a26787ffebb2ef1cf9f7" in setup_sh
+    assert "CoChem-SCRIBE.git@8ca3b2b55b284bf9217b7a57eafa300047d9defc" in setup_sh
 
 
 def test_boltzmann_ensemble_excludes_verified_saddle_points() -> None:

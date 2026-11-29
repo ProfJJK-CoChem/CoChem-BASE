@@ -407,7 +407,7 @@ def test_module_distribution_manifest_has_verified_adapters_and_passes_loader() 
         "geom": ("geom_provider", "cochem_geom.provider:geom_provider", "9935c513a455ab1f3f9615162bc1671626ff15ce"),
         "spyfy": ("spyfy_provider", "cochem_spyfy.module_provider:spyfy_provider", "4372dbf448471d8bc7b51feb0bbf7d7a53f400d5"),
         "kinetic": ("kinetic_provider", "cochem_kinetic.provider:kinetic_provider", "f872d7d35e9dd4b7035013b2233619bc4b184ad3"),
-        "scribe": ("scribe_provider", "cochem_scribe.provider:scribe_provider", "9b75722d0a5246c3ef94a26787ffebb2ef1cf9f7"),
+        "scribe": ("scribe_provider", "cochem_scribe.provider:scribe_provider", "8ca3b2b55b284bf9217b7a57eafa300047d9defc"),
     }
     assert "spycfit" not in modules
     for mod_id, (adapter, ep, rev) in expected.items():
@@ -433,8 +433,8 @@ def test_readme_preserves_nov8_onboarding_and_adds_public_fork_cure_route() -> N
     assert "Tennessee Tech University" in text
     assert "student_conformers.yml" in text
     assert "cochem.student-handoff/2" in text
-    assert "activate_cochem_wsl.sh" in text
-    assert "student/CHEM311_STEP_BY_STEP_GUIDE.md" in text
+    assert "activate_cochem_wsl.sh" not in text
+    assert "CoChem_Workstation_Direct" not in text
     assert "student/CHEM312L_STEP_BY_STEP_GUIDE.md" in text
     assert "student/CHEM490_STEP_BY_STEP_GUIDE.md" in text
     assert "CoChem-ORACLE" in text

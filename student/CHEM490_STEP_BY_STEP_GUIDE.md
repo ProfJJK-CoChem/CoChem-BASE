@@ -2,105 +2,80 @@
 
 Welcome to **CHEM 490 Directed Research in Computational Chemistry** at **Cumberland University** (Dr. Joshua J. Klaassen), partnering with **Tennessee Tech University** (external CP-FTMW / GruLab SURF microwave spectroscopy collaborator).
 
-This is your **single end-to-end guide** for Weeks 1–16 of CHEM 490. Every local WSL2 activation step, ORCA 6.1.1 / VPT2 command, CREST flag, workstation runner handoff, and analysis CLI command below matches the live `CoChem-BASE` architecture verbatim.
+This is your **single end-to-end guide** for Weeks 1–16 of CHEM 490. Every repository step, browser button label, workflow name, and Codespace terminal command below matches the live `CoChem-BASE` repository and your GitHub Codespace environment verbatim.
 
-> **2026-11-29 Course Architecture & Boundaries (Signed Rulings `wb97xv-1129-6a94` & `sys-1129-6700`; Read First):**
-> - **Primary Research Stack (Local WSL2) + Active Browser Codespaces Open-Engine Track:** CHEM 490 ORCA 6.1.1 (`revDSD-PBEP86-D4/2021` + VPT2) runs locally in **WSL2 Ubuntu** via `source ~/CoChem_Workstation_Direct/activate_cochem_wsl.sh`. **Browser GitHub Codespaces** (with Prebuilds, slimmed `< 14 GB` cache-pruned image, and warm-resume sentinel) is actively supported for zero-install open-engine workflows (`PySCF 2.14.0`, `xTB`, `CREST 3.0.2`, `TOPOS`, `BENCH`, `TORQ`, `GEOM`, `SCRIBE`, `spfit`/`spcat`, plus the optional `CoChem-SPYFY` add-on via `bash scripts/install_optional_spyfy.sh`).
-> - **`CoChem-CURE` Authority & Retired Surfaces:** Legacy `classroom50` is **retired**. **`ProfJJK-CoChem/CoChem-CURE`** is the authoritative source of truth for course profiles, milestones, and pathways (loaded dynamically when you answer **Yes** to *"Is this a course?"* in `CoChem-BASE` `1 · Setup` or `python -m cochem_base.course_loader`; this file is a local reference mirror), and `CoChem-ORACLE` is redesigned as the **zero-LLM Student Data Auditing Model**.
-> - **High-End Coupled-Cluster Handoff (`cochem_workstation_job_runner`):** Higher-end canonical **`CCSD`** and **`CCSD(T)`** calculations (and `CCSD(T)/CBS` extrapolations) are submitted via **`cochem_workstation_job_runner`** using verified `cochem.student-handoff/2` bundles. **`DLPNO-CCSD(T)` is strictly BANNED under Pipeline 5.0.0** — use canonical `CCSD` / `CCSD(T)` or `revDSD-PBEP86-D4/2021` instead.
+> **Course Boundaries (Read First):**
+> - **Private Template Repository:** Click **Use this template → Create a new repository** on [`ProfJJK-CoChem/CoChem-BASE`](https://github.com/ProfJJK-CoChem/CoChem-BASE), set visibility to **Private**, and name your project **`CoChem-[target]`** (for example, `CoChem-h2o-hf`).
+> - **Browser-Only GitHub Codespaces & GitHub Actions (Zero Local WSL/Python Required):** Everything runs in your browser via **GitHub Codespaces** (`~10–15 minutes` on a fresh Codespace, `~30 seconds` when Prebuilds are enabled, `< 5 seconds` warm resume via `devcontainer-setup-sentinel.json`; slimmed `< 14 GB` storage footprint) and **GitHub Actions**. No local WSL, local Python installation, root/admin permissions, or Google Drive Desktop client is required.
+> - **Zero Direct Google Colab, Zero Classroom50, Zero Personal ORCA/CFOUR Licenses:** CHEM 490 students do **not** use Google Colab directly, do **not** join Classroom50, and do **not** register on the ORCA Forum or install personal ORCA/CFOUR licenses. All open-source engines (`PySCF 2.14.0`, `xTB`, `CREST 3.0.2`, `TOPOS`, `BENCH`, `TORQ`, `GEOM`, `SCRIBE`, `spfit`/`spcat`, plus the optional `CoChem-SPYFY` add-on via `bash scripts/install_optional_spyfy.sh`) run in your Codespace; optional high-level `ORCA 6.1.1` (`revDSD-PBEP86-D4/2021` + VPT2) and canonical `CCSD` / `CCSD(T)` calculations (`DLPNO-CCSD(T)` is banned under Pipeline 5.0.0) are run by Dr. Klaassen on Cumberland University's department research computers.
 
 ---
 
 ## Plain-English CHEM 490 Student ↔ Professor Research Handoff
 
-- **What you run locally in WSL2:** Conformer searches (`CREST 3.0.2`), `xTB` / `PySCF` screening, local ORCA 6.1.1 **`revDSD-PBEP86-D4/2021`** equilibrium geometries and hybrid-DFT **`! VPT2`** anharmonic rotational/vibrational corrections, plus `TOPOS`, `BENCH`, `TORQ`, `GEOM`, `SCRIBE`, and `spfit`/`spcat` analysis.
-- **What you hand off to `cochem_workstation_job_runner`:** Seal your verified `cochem.student-handoff/2` `.zip` + `.zip.sha256` bundle (`student/handoff.py seal` with `course_id: "CHEM490"`, `target_continuation: "workstation"`) so Dr. Klaassen can run higher-end canonical **`CCSD` / `CCSD(T)`** calculations on Cumberland University's department research computers (`DLPNO-CCSD(T)` is banned under Pipeline 5.0.0).
-- **What Dr. Klaassen hands back to you:** Converged canonical ORCA `.out`/`.xyz` files (for example, `professor_orca_return_h2o_ccsd.out`) for local parsing and Helgaker CBS extrapolation with `cochem-bench`, plus experimental rotational spectroscopy data from our **Tennessee Tech University** CP-FTMW collaborators for Kraitchman $r_s$, weighted $r_0$, and Pickett `spfit`/`spcat` analysis.
+- **What you submit to Dr. Klaassen:** Commit your verified structures, scripts, and `FactLedger` outputs to your private `CoChem-[target]` repository and download your verified `cochem.student-handoff/2` calculation bundle (`.zip` + `.zip.sha256`) from the Voilà dashboard (`4 · Read and save results → Download calculation files (.zip)`) or `student/handoff.py`.
+- **What Dr. Klaassen runs on Cumberland's department research computers:** Using your verified starting geometries and electronic states, Dr. Klaassen executes optional high-level licensed calculations (`ORCA 6.1.1 revDSD-PBEP86-D4/2021` + VPT2 and canonical `CCSD` / `CCSD(T)` CBS benchmarks — never `DLPNO-CCSD(T)`) on Cumberland University's department research computers.
+- **What Dr. Klaassen hands back to you:** Converged canonical ORCA `.out`/`.xyz` files (for example, `professor_orca_return_h2o_ccsd.out`) for local parsing and two-point Helgaker CBS extrapolation with `cochem-bench` inside your Codespace, plus experimental rotational spectroscopy data from our **Tennessee Tech University** CP-FTMW collaborators for Kraitchman $r_s$, weighted $r_0$, and Pickett `spfit`/`spcat` analysis.
 
 ---
 
-## Stage 1 — Local WSL2 Workstation Setup & Optional Local Voilà Dashboard
+## Stage 1 — Private Template Creation & Codespace Launch
 
-### Step 1: Activate the Pre-Provisioned WSL2 Environment
+### Step 1: Create Your Private `CoChem-[target]` Repository
+1. Sign in to [GitHub](https://github.com/).
+2. Open [`ProfJJK-CoChem/CoChem-BASE`](https://github.com/ProfJJK-CoChem/CoChem-BASE).
+3. Click the green **Use this template** button → **Create a new repository**.
+4. Set **Owner** to your personal GitHub username, **Repository name** to **`CoChem-[target]`**, and visibility to **Private**.
+5. Click **Create repository**.
 
-```bash
-source ~/CoChem_Workstation_Direct/activate_cochem_wsl.sh
-cd /mnt/d/__CoChem/GitHub-Repo/CoChem-BASE
-```
+### Step 2: Optional Actions Self-Check (`student_project_setup.yml`)
+If you open your repository's **Actions** tab and run **`CoChem project setup check`** (`student_project_setup.yml`):
+- Leave `request_id` at its default **`self-check`** and click **Run workflow**.
+- On a personal open-engine template repository without ORCA/CFOUR secrets, the workflow exits **green (`0`)** confirming your open-source Codespace research stack is ready and noting that optional ORCA/CFOUR jobs route through Dr. Klaassen's Student ↔ Professor Handoff.
 
-This puts the managed workstation binaries and scientific Python environment first on `PATH`:
+### Step 3: Launch Your GitHub Codespace
+1. On your private `CoChem-[target]` repository page, click **Code** → **Codespaces** → **Create codespace on main**.
+2. Wait **`~10–15 minutes` on a fresh Codespace (or `~30 seconds` when Prebuilds are enabled; `< 5 seconds` on warm resume via `devcontainer-setup-sentinel.json`)** while automatic setup provisions `PySCF 2.14.0`, `xTB`, `CREST 3.0.2`, `spfit`, `spcat`, `TOPOS`, `BENCH`, `TORQ`, `GEOM`, `SCRIBE`, and the 11-phase Stage 0 verification.
+3. Port **8866 (`CoChem Voilà dashboard`)** displays an auto-refreshing setup progress page and switches automatically to the live CoChem dashboard as soon as setup finishes. (If needed, open VS Code's **Ports** panel and click the globe icon next to **8866**.)
+4. **Always stop your Codespace when finished:** open [github.com/codespaces](https://github.com/codespaces), click **`...`** next to your Codespace, and choose **Stop codespace**.
+
+---
+
+## Stage 2 — Live Voilà Browser Dashboard Walkthrough (`port 8866`)
+
+Use the four numbered buttons across the top of the dashboard:
+
+1. **`1 · Setup`**
+   - Confirm **Where will calculations run?** is set to **Local computer (Linux)** (your Codespace, where `PySCF`, `xTB`, `CREST`, `TOPOS`, and `TORQ` run inside your cloud container).
+   - Expand **Installation details and software versions** to verify **TOPOS**, **TORQ**, **XTB**, **CREST**, and **PySCF** in the `CoChem components` table.
+   - Ignore optional ORCA/CFOUR notices when running open-source engines in your Codespace — use the Student ↔ Professor Handoff whenever a milestone requires ORCA or canonical `CCSD(T)`.
+2. **`2 · Add your molecule`**
+   - Click **Upload scientific inputs** and upload your `.xyz` structure (for example, `h2o_start.xyz`).
+   - Inspect the interactive **3D Structure preview** directly on **2 · Add your molecule** (drag to rotate, scroll to zoom).
+   - Select your file and frame, click **Use selected starting geometry**, then click **Continue to calculation settings**.
+3. **`3 · Run assigned calculation`**
+   - Confirm your molecule summary, **Total charge**, and **Spin multiplicity**.
+   - **To run an `xTB` geometry optimization:** Select **Engine: `xTB`** (`GFN2-xTB`), choose **Optimize the geometry**, and click **Optimize geometry**.
+   - **To run a `PySCF` calculation:** Select **Engine: `PySCF`** (for example, `RHF/STO-3G` screening check where water yields `E ≈ -74.96 Ha`, or Method Matrix v4 `B3LYP-D3BJ` / `r2SCAN-D4` / `wB97M-V` / `wB97X-V`), verify `Current settings` shows `program PYSCF`, and run.
+4. **`4 · Read and save results`**
+   - Review the converged energy, units, and provenance details.
+   - Click **Prepare calculation download**, wait for the link, and click **Download calculation files (.zip)** to save your verified bundle locally.
+
+---
+
+## Stage 3 — Week-by-Week CHEM 490 Codespace CLI Reference
+
+Your Codespace terminal automatically puts `/home/vscode/CoChem_Artifacts/bin` and `/home/vscode/CoChem_Artifacts/ui-env/bin` first on `PATH`. In the default Codespace terminal:
 - **Direct Python imports (`python`):** `cochem_base`, `pyscf`, `cochem_bench`, `cochem_scribe` (plus `cochem_spyfy` after installing the optional `CoChem-SPYFY` add-on)
-- **Direct binaries & module CLIs on `PATH`:** `cochem-cli`, `xtb`, `crest`, `orca`, `spfit`, `spcat`, `topos` (`cochem-topos`), `cochem-bench`, `cochem-torq`, `cochem-geom`, `cochem-scribe` (plus `cochem-spyfy` after installing the optional `CoChem-SPYFY` add-on)
+- **Direct binaries & module CLIs on `PATH`:** `cochem-cli`, `xtb`, `crest`, `spfit`, `spcat`, `topos` (`cochem-topos`), `cochem-bench`, `cochem-torq`, `cochem-geom`, `cochem-scribe` (plus `cochem-spyfy` after installing the optional `CoChem-SPYFY` add-on)
 
-### Step 2: Optional Local Voilà Browser Dashboard (`port 8866`)
-
-To use the four-tab Voilà GUI (`1 · Setup`, `2 · Add your molecule`, `3 · Run assigned calculation`, `4 · Read and save results`) locally on WSL2:
-
-```bash
-python /mnt/d/__CoChem/GitHub-Repo/CoChem-BASE/scripts/student_voila.py \
-  /mnt/d/__CoChem/GitHub-Repo/CoChem-BASE/Start_Here.ipynb \
-  --port=8866 --no-browser
-```
-
-Open `http://localhost:8866` in your browser, confirm **Local computer (Linux)** is selected, upload `.xyz` inputs, run `xTB` or `PySCF` calculations, and download verified `.zip` bundles.
-
-*(Browser Codespaces Note: A fresh GitHub Codespaces container provisions the full open-engine CHEM 490 stack in `~10–15 minutes`, drops to `~30 seconds` with GitHub Codespaces Prebuilds enabled, and warm-resumes in `< 5 seconds` via the `devcontainer-setup-sentinel.json` cache guard. Use Local WSL2 below whenever ORCA 6.1.1 `revDSD-PBEP86-D4/2021` + VPT2 is required.)*
-
----
-
-## Stage 2 — Local WSL2 `revDSD-PBEP86-D4/2021` + VPT2 Workflow (ORCA 6.1.1)
-
-Local WSL2 workstations with ORCA 6.1.1 support publication-grade double-hybrid equilibrium geometries and VPT2 anharmonic rotational/vibrational corrections:
-
-1. **Double-Hybrid Equilibrium Geometry (`revDSD-PBEP86-D4/2021`):**
-   - **ORCA 6.1.1 requires the `/2021` suffix** (`revDSD-PBEP86-D4/2021`, never bare `revDSD-PBEP86-D4`).
-   - Typical wall time for a 5-atom molecule (e.g., $\text{HCOOH}$) with `def2-TZVPP` / `AutoAux` is **~54 seconds** locally in WSL2:
-
-```orca
-! revDSD-PBEP86-D4/2021 def2-TZVPP AutoAux TightOpt TightSCF DefGrid3
-%pal nprocs 4 end
-%maxcore 2000
-* xyzfile 0 1 hcooh_start.xyz
-```
-
-2. **Anharmonic VPT2 Vibrational & Rotational Corrections ($\Delta B_{\text{vib}}$):**
-   - **Important ORCA 6.1.1 Limitations (Verified on Live WSL2):**
-     1. ORCA 6.1.1 removed analytic MP2 Hessians, so native `! VPT2` cannot run directly on double-hybrid `revDSD-PBEP86-D4/2021`.
-     2. In ORCA 6.1.1 simple input lines, dispersion must be **space-separated (`! B3LYP D4`)** — writing hyphenated `! B3LYP-D4` exits immediately with `INPUT ERROR` (exit `4`).
-     3. Never combine `TightOpt` and `VPT2` on the same simple input line — ORCA 6.1.1 exits `0` after optimization and **silently skips VPT2**. Always run a **two-step workflow** (`TightOpt` first, then standalone `! ... VPT2` on the optimized `.xyz`).
-   - Use **one of two verified local WSL2 VPT2 routes**:
-     - **Route A (Composite Hybrid-DFT Native `! VPT2`, ~4.2 min for 5 atoms):** Combine the **`revDSD-PBEP86-D4/2021`** equilibrium geometry (`~54 s`, providing $B_e$) with a two-step **B3LYP-D4** (`! B3LYP D4 def2-TZVPP RIJCOSX def2/J`) `TightOpt` followed by standalone `! VPT2` (`~4.2 min` for 5 atoms, providing anharmonic $\Delta B_{\text{vib}}$ and VPT2 fundamentals) to form $B_0 = B_e(\text{revDSD}) + \Delta B_{\text{vib}}(\text{B3LYP-D4})$.
-     - **Route B (External Displaced-`NumFreq` VPT2 at `revDSD-PBEP86-D4/2021`, ~16–22 min):** Run displaced numerical Hessians (`NumFreq`) externally around the `revDSD-PBEP86-D4/2021` minimum when pure double-hybrid anharmonic cubic/quartic force constants are required.
-
-```orca
-# Step 2a — Optimize at B3LYP D4 / def2-TZVPP first (space-separated "B3LYP D4"):
-! B3LYP D4 def2-TZVPP RIJCOSX def2/J TightOpt TightSCF DefGrid3
-%pal nprocs 4 end
-%maxcore 2000
-* xyzfile 0 1 hcooh_revdsd_opt.xyz
-```
-
-```orca
-# Step 2b — Standalone native VPT2 on the Step 2a converged geometry (do NOT combine TightOpt + VPT2):
-! B3LYP D4 def2-TZVPP RIJCOSX def2/J TightSCF DefGrid3 VPT2
-%pal nprocs 4 end
-%maxcore 2000
-* xyzfile 0 1 step2a_b3lyp_opt.xyz
-```
-
-3. **Higher-End Canonical `CCSD` / `CCSD(T)` Handoff via `cochem_workstation_job_runner`:**
-   - Seal your converged geometry (`student/handoff.py seal --source-dir ... --manifest ... --output ...` with `course_id: "CHEM490"`, `target_continuation: "workstation"`) and submit through **`cochem_workstation_job_runner`** for canonical **`CCSD`** / **`CCSD(T)`** (`cc-pVTZ` / `cc-pVQZ` CBS) calculations on the department research workstation.
-   - **Pipeline 5.0.0 Method Rule:** **`DLPNO-CCSD(T)` is banned** under Pipeline 5.0.0. Always request canonical `CCSD` or canonical `CCSD(T)` (or use local `revDSD-PBEP86-D4/2021`).
-
----
-
-## Stage 3 — Week-by-Week CHEM 490 Local WSL2 CLI Reference
-
-### Environment Health Check (Week 4 — `CoChem-BASE`)
+### Week 4 — Environment Health Check (`CoChem-BASE` & `CoChem-TOPOS`)
 ```bash
 cochem-cli status --json
 cochem-cli audit
 cochem-cli addons
+topos capabilities
+topos doctor
 python -c "import cochem_base, pyscf, cochem_bench, cochem_scribe; print('PySCF', pyscf.__version__)"
 which xtb crest spfit spcat topos cochem-bench cochem-torq cochem-geom cochem-scribe
 ```
@@ -114,18 +89,18 @@ crest h2o_hf_dimer.xyz --gfn2 --nci --legacy --xnam "$(which xtb)" --nocross -T 
 ```
 
 ### Week 6 — ORCA Output Parsing & CBS Extrapolation (`CoChem-BENCH`)
-Parse returned canonical workstation ORCA outputs (such as `professor_orca_return_h2o_ccsd.out`) and perform two-point Helgaker CBS extrapolation:
+Parse returned department-computer canonical ORCA outputs (such as `professor_orca_return_h2o_ccsd.out`) and perform two-point Helgaker CBS extrapolation:
 ```bash
 cochem-bench --help
 ```
 
 ### Week 7 — Qualified Recipes, Matrix Inspection & Request Validation (`CoChem-TORQ`)
-Inspect qualified `CoChem-TORQ` recipes and Method Matrix identities, validate a calculation request locally, and execute bounded local validations:
+Inspect qualified `CoChem-TORQ` recipes and Method Matrix v4 identities, validate a calculation request JSON, and execute bounded local validations inside your Codespace:
 ```bash
 cochem-torq recipes
 cochem-torq matrix | head -n 20
-cochem-torq validate --request <request.json> --execution local_validation
-cochem-torq execute --request <request.json> --output-dir results/torq_run
+cochem-torq validate --request request.json --execution local_validation
+cochem-torq execute --request request.json --output-dir results/torq_run
 ```
 
 ### Weeks 9–10 — Weighted $r_0$ & Kraitchman $r_s$ Structure Fitting (`CoChem-GEOM` & `scripts/kraitchman_rs.py`)
@@ -144,7 +119,7 @@ python scripts/kraitchman_rs.py \
 ```
 
 ### Week 10 — 8–18 GHz CP-FTMW Prediction & Pickett Fitting (`spfit`, `spcat`, `scripts/spcat_runner.py`, & Optional `CoChem-SPYFY` Add-On)
-Generate Watson A-reduction Pickett `.var`/`.int` decks and execute compiled JPL `calpgm` `spcat` for 8–18 GHz CP-FTMW predictions at $T_{\text{rot}} = 2.0\text{ K}$. If your project uses the optional **`CoChem-SPYFY`** rotational-fitting / GruLab SURF add-on (not installed by default), install it once with `bash scripts/install_optional_spyfy.sh` (or `cochem-cli install-addon spyfy`):
+Generate Watson A-reduction Pickett `.var`/`.int` decks (with exact quantum asymmetric-top $Q_{\text{rot}}(T)$) and execute compiled JPL `calpgm` `spcat` for 8–18 GHz CP-FTMW predictions at $T_{\text{rot}} = 2.0\text{ K}$. If your project uses the optional **`CoChem-SPYFY`** rotational-fitting / GruLab SURF add-on (not installed by default), install it once with `bash scripts/install_optional_spyfy.sh`:
 ```bash
 python scripts/spcat_runner.py \
   --a-mhz 410000 --b-mhz 7260 --c-mhz 7140 \
@@ -160,10 +135,14 @@ cochem-spyfy info
 ```
 *(Remember Method Matrix §3.0: distinguish equilibrium $B_e$ from vibrationally corrected ground-state $B_0 = B_e + \Delta B_{\text{vib}}$ before comparing with Tennessee Tech CP-FTMW line frequencies.)*
 
-### Week 11 — Publication Figures, Provenance & FactLedger (`CoChem-SCRIBE` & `scripts/fact_ledger.py`)
-Generate publication-grade figures and SHA-256-verified provenance manifests for your *J. Phys. Chem. A* Dual-Path Capstone manuscript:
+### Weeks 11–16 — Publication Figures, Provenance & FactLedger (`CoChem-SCRIBE` & `scripts/fact_ledger.py`)
+Generate publication-grade figures (note: `cochem-scribe render-geom` gracefully renders uncomputed `PENDING` columns as hatched slots unless `--strict` is passed) and SHA-256-verified provenance manifests for your *J. Phys. Chem. A* Dual-Path Capstone manuscript:
 ```bash
 cochem-scribe --help
+cochem-scribe render-geom \
+  --input results/geom_h2o/h2o_t_geom_01_comparison.json \
+  --out-png results/h2o_geom.png \
+  --out-pdf results/h2o_geom.pdf
 python scripts/fact_ledger.py --help
 ```
 
@@ -173,10 +152,8 @@ python scripts/fact_ledger.py --help
 
 | Symptom | Cause & Fix |
 | --- | --- |
-| ORCA 6.1.1 rejects `revDSD-PBEP86-D4` | ORCA 6.1.1 requires the explicit `/2021` functional keyword: `revDSD-PBEP86-D4/2021`. |
-| ORCA 6.1.1 fails on `! revDSD-PBEP86-D4/2021 VPT2` | ORCA 6.1.1 removed analytic MP2 Hessians. Use composite `revDSD-PBEP86-D4/2021` geometry (~54 s) + two-step hybrid DFT **B3LYP-D4** (`! B3LYP D4 def2-TZVPP TightOpt` then standalone `! B3LYP D4 def2-TZVPP VPT2`, ~4.2 min for 5 atoms), or external displaced-`NumFreq` VPT2 (~16–22 min). |
-| ORCA 6.1.1 exits `4` on `! B3LYP-D4` or silently skips `VPT2` with `TightOpt` | Write dispersion space-separated (`! B3LYP D4`, never `! B3LYP-D4`) and run `TightOpt` and `VPT2` as **two separate jobs** (combining `TightOpt` + `VPT2` on one line exits `0` and skips VPT2). |
-| OpenMPI rejects `%pal nprocs 4 end` on WSL2 (`not enough slots available`) | Ensure `activate_cochem_wsl.sh` is sourced (exports `OMPI_MCA_hwloc_base_use_hwthreads_as_cpus=1` so OpenMPI maps logical threads cleanly on WSL2). |
+| Codespace still starting on port `8866` | Cold setup takes `~10–15 minutes` (or `~30 seconds` with Prebuilds; `< 5 seconds` warm resume). Wait for the auto-refreshing progress page to switch to the Voilà dashboard. |
+| ORCA/CFOUR listed as optional/unavailable | Expected in student Codespaces. Use open-source engines (`PySCF`, `xTB`, `CREST 3.0.2`, `TOPOS`, `TORQ`) in your Codespace and submit your verified `.zip` bundle to Dr. Klaassen for department-computer ORCA / canonical `CCSD(T)` / VPT2 runs. |
 | CREST 3.0.2 cannot locate `xtb` or hangs in GC | Pass `--legacy --xnam "$(which xtb)" --nocross` on every CREST 3.0.2 command. |
-| `scripts/spcat_runner.py` reports `"status": "PENDING"` | Activate WSL2 first (`source ~/CoChem_Workstation_Direct/activate_cochem_wsl.sh`) so compiled `spcat` is on `PATH`. |
+| `scripts/spcat_runner.py` reports `"status": "PENDING"` | `spcat` binary is not on `PATH` (for example, outside Codespaces). Inside your Codespace, `/home/vscode/CoChem_Artifacts/bin/spcat` is automatically compiled and placed on `PATH`. |
 | Imaginary Kraitchman coordinate (`r_s^2 < 0`) | Real physical Costain zero-point vibrational effect near a principal axis or symmetry plane (for example, $c$-axis of planar $\text{H}_2\text{O}$). Report `null` / `IMAGINARY` honestly; never replace with `0.0`. |

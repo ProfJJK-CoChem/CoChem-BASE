@@ -163,7 +163,7 @@
     },
     "scribe": {
       "repository": "ProfJJK-CoChem/CoChem-SCRIBE",
-      "revision": "9b75722d0a5246c3ef94a26787ffebb2ef1cf9f7",
+      "revision": "8ca3b2b55b284bf9217b7a57eafa300047d9defc",
       "distribution": "cochem-scribe",
       "adapter": "scribe_provider",
       "entry_point": "cochem_scribe.provider:scribe_provider",

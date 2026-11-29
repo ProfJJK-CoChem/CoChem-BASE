@@ -343,7 +343,21 @@ jobs:
           hessian_done = n_imag is not None
 
           if run_stage == "all":
-              dft_reported = results_data.get("dft_method") or results_data.get("metadata", {}).get("dft_method") or "PENDING"
+              state_dft_label = next(
+                  (
+                      st.get("dft", {}).get("method_label")
+                      for st in (results_data.get("states") or {}).values()
+                      if isinstance(st, dict) and isinstance(st.get("dft"), dict) and st["dft"].get("method_label")
+                  ),
+                  None,
+              )
+              dft_reported = (
+                  results_data.get("dft_method")
+                  or results_data.get("metadata", {}).get("dft_method")
+                  or results_data.get("metadata", {}).get("method_label")
+                  or state_dft_label
+                  or "PENDING"
+              )
               method_label = f"AIMNet2 + {dft_reported}"
               basis_label = os.environ["DFT_BASIS"]
               solv_label = "pcm"

@@ -833,6 +833,24 @@ def stop_dashboard(python: Path, artifact_dir: Path) -> None:
     state.unlink(missing_ok=True)
 
 
+def _dashboard_already_ready(python: Path, artifact_dir: Path, port: int) -> bool:
+    """Return True when the recorded managed Voilà server is live and serving port."""
+    state = artifact_dir / "dashboard" / "server.json"
+    if not state.is_file() or not python.is_file():
+        return False
+    try:
+        record = json.loads(state.read_text(encoding="utf-8"))
+        if record.get("port") != port:
+            return False
+        expected_cmd = server_command(python, port)
+        identity = server_identity(python, record["pid"], expected_cmd)
+        if identity is None or record.get("create_time", identity) != identity:
+            return False
+        return page_ready(port)
+    except (OSError, ValueError, KeyError, RuntimeError, subprocess.SubprocessError):
+        return False
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("command", choices=("setup", "start", "check", "restart", "stop", "workspace"))
@@ -878,6 +896,9 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "restart":
             start_dashboard(python, artifacts, args.port, args.timeout)
     elif args.command == "start":
+        if _dashboard_already_ready(python, artifacts, args.port):
+            print(f"CoChem dashboard is already ready on port {args.port}.")
+            return 0
         ensure_setup = args.ensure_setup or os.environ.get("CODESPACES", "").lower() == "true"
         if ensure_setup:
             min_disk = 1.0 if args.min_disk_space_gb == 50.0 else args.min_disk_space_gb

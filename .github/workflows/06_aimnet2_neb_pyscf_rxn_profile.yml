@@ -101,7 +101,17 @@ jobs:
           "$py" -m pip install -c "$RUNNER_TEMP/cpu-constraints.txt" --extra-index-url https://download.pytorch.org/whl/cpu \
             'git+https://github.com/ProfJJK-CoChem/CoChem-KINETIC.git@90c0de02c89cc3ff8bbcc6dfa85e766a1e4a3b97'
           "$py" -c 'import torch; assert torch.version.cuda is None'
-          "$py" -c 'from cochem_kinetic import rxn_profile; assert hasattr(rxn_profile, "resolve_dft_dispersion"), "CoChem-KINETIC pin must include VV10 Guard G7 commit (>= f872d7d) before running DF-wB97M-V"'
+          "$py" - <<'PY'
+          from cochem_kinetic import rxn_profile
+          r = rxn_profile.resolve_dft_dispersion("wb97m_v", "none")
+          assert r["nlc"] == "vv10" and r["disp"] == "none"
+          rejected = False
+          try:
+              rxn_profile.resolve_dft_dispersion("wb97m_v", "d3bj")
+          except ValueError:
+              rejected = True
+          assert rejected, "CoChem-KINETIC pin failed Guard G7 VV10+dispersion rejection check"
+          PY
           "$RUNNER_TEMP/kinetic/bin/cochem-kinetic" rxn-profile --help > /dev/null
       - name: Stage normalized reaction-profile inputs
         run: |
@@ -333,7 +343,7 @@ jobs:
           hessian_done = n_imag is not None
 
           if run_stage == "all":
-              dft_reported = results_data.get("dft_method") or results_data.get("metadata", {}).get("dft_method") or "DF-wB97M-V"
+              dft_reported = results_data.get("dft_method") or results_data.get("metadata", {}).get("dft_method") or "PENDING"
               method_label = f"AIMNet2 + {dft_reported}"
               basis_label = os.environ["DFT_BASIS"]
               solv_label = "pcm"

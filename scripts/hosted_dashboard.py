@@ -487,8 +487,15 @@ def _run_setup_dashboard(python: Path, artifact_dir: Path, min_disk_space_gb: fl
         for name in requested_modules:
             rev = str(catalog[name].get("revision", ""))
             mod_root = artifact_dir / "Modules" / name / rev
-            has_venv = not force_reinstall and bool(rev) and mod_root.is_dir() and any(mod_root.glob("policies/*/env/bin/python"))
-            if has_venv:
+            has_receipt = (artifact_dir / "Modules" / name / "installation.json").is_file()
+            has_exec_py = (
+                not force_reinstall
+                and bool(rev)
+                and has_receipt
+                and mod_root.is_dir()
+                and any(os.access(p, os.X_OK) for p in mod_root.glob("policies/*/env/bin/python"))
+            )
+            if has_exec_py:
                 selected_repositories.append(catalog[name]["repository"].split("/")[1])
             else:
                 modules_to_install.append(name)

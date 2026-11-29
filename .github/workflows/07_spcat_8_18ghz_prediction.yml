@@ -195,13 +195,10 @@ jobs:
           charge = int(os.environ["CHARGE"])
           mult = int(os.environ["MULTIPLICITY"])
           source = conformers.input_file(os.environ["XYZ"])
-          parsed_xyz = handoff.read_input(source, charge=charge, multiplicity=mult)
-          xyz_lines = source.read_text(encoding="utf-8", errors="replace").splitlines()
-          xyz_comment = xyz_lines[1].strip() if len(xyz_lines) > 1 else ""
-          geom_opt_provenance = any(
-              tok in xyz_comment.lower()
-              for tok in ("hartree", "optimized", "pre_optimize=true", "refined", "equilibrium", "b3lyp", "r2scan", "wb97")
-          )
+          handoff.read_input(source, charge=charge, multiplicity=mult)
+          # Workflow 07 accepts an XYZ coordinate file without a paired optimization receipt;
+          # never certify an unverified input geometry as "optimized.xyz".
+          geom_opt_provenance = False
 
           a_mhz = float(os.environ["A_MHZ"])
           b_mhz = float(os.environ["B_MHZ"])
@@ -223,7 +220,7 @@ jobs:
           bundle = Path(os.environ["RUNNER_TEMP"]) / "bundle"
           bundle.mkdir(parents=True, exist_ok=True)
           shutil.copyfile(source, bundle / "input.xyz")
-          primary_geom_name = "optimized.xyz" if geom_opt_provenance else "reference_geometry.xyz"
+          primary_geom_name = "reference_geometry.xyz"
           shutil.copyfile(source, bundle / primary_geom_name)
 
           q_rot = spcat_runner.compute_asymmetric_top_partition_function(a_mhz, b_mhz, c_mhz, t_rot_k)

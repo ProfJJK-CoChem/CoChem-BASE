@@ -123,6 +123,11 @@ def compute_asymmetric_top_partition_function(
             break
 
     if not converged:
+        if float(temperature_k) < 50.0:
+            raise RuntimeError(
+                f"Quantum asymmetric-top partition function sum did not converge within j_max={j_max} "
+                f"at cryogenic T={temperature_k} K; increase j_max instead of falling back to classical limit."
+            )
         q_classical = math.sqrt(math.pi * (kbt_mhz ** 3) / (a_mhz * b_mhz * c_mhz))
         q_total = max(q_total, q_classical)
     return q_total / max(1, int(symmetry_number))

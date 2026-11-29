@@ -15,10 +15,15 @@ case "$artifact_root" in
     ;;
 esac
 
-# Warm-resume / prebuild sentinel: skip redundant 10-18 min reinstalls when this revision is already provisioned.
+# Warm-resume / prebuild sentinel: skip redundant 10-18 min reinstalls when this exact revision is already provisioned.
 sentinel_path="$artifact_root/dashboard/devcontainer-setup-sentinel.json"
-repo_head="$(git -C "$repo_root" rev-parse HEAD 2>/dev/null || echo unknown)"
-if [ "${COCHEM_FORCE_DEVCONTAINER_SETUP:-0}" != "1" ] && [ -f "$sentinel_path" ] && [ -x "$artifact_root/ui-env/bin/python" ] && [ -x "$artifact_root/bin/cochem-torq" ] && [ -x "$artifact_root/bin/cochem-spycfit" ]; then
+repo_head="$(git -C "$repo_root" rev-parse HEAD 2>/dev/null || echo "")"
+if [ "${COCHEM_FORCE_DEVCONTAINER_SETUP:-0}" != "1" ] && [ -n "$repo_head" ] && [ -f "$sentinel_path" ] \
+   && [ -x "$artifact_root/ui-env/bin/python" ] \
+   && [ -x "$artifact_root/bin/cochem-topos" ] \
+   && [ -x "$artifact_root/bin/topos" ] \
+   && [ -x "$artifact_root/bin/cochem-torq" ] \
+   && [ -x "$artifact_root/bin/cochem-spycfit" ]; then
   sentinel_rev="$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1])).get("repo_head", ""))' "$sentinel_path" 2>/dev/null || true)"
   if [ "$sentinel_rev" = "$repo_head" ]; then
     echo "CoChem devcontainer sentinel matches HEAD ($repo_head); skipping redundant reinstall."
@@ -168,6 +173,7 @@ fi
 [ -x "$geom_env/bin/cochem-geom" ] && ln -sf "$geom_env/bin/cochem-geom" "$artifact_bin/cochem-geom"
 
 # Expose cochem-spycfit on PATH: delegates to optional CoChem-SPYFY if installed, else scripts/spcat_runner.py.
+rm -f -- "$artifact_bin/cochem-spycfit"
 cat > "$artifact_bin/cochem-spycfit" <<EOF
 #!/usr/bin/env bash
 set -euo pipefail
@@ -186,9 +192,12 @@ if [ "${COCHEM_INSTALL_SPYFY:-0}" = "1" ]; then
 fi
 
 # Module venvs live at $artifact_root/Modules/<module>/<revision>/policies/<policy_sha256>/env/bin/* (depth 6, >127 chars).
-# Always emit explicit bash wrappers invoking the venv python directly (never symlink pip's /bin/sh trampoline!).
-topos_py="$(find "$artifact_root/Modules/topos" -maxdepth 8 -type f -path '*/env/bin/python' 2>/dev/null | head -n 1 || true)"
+# Python venvs symlink env/bin/python, so search both regular files and symlinks (`-type f -o -type l`).
+# Always unlink any prior wrapper/symlink before writing a clean bash entrypoint invoking the module main directly
+# (never symlink or pass pip's /bin/sh trampoline script to Python!).
+topos_py="$(find "$artifact_root/Modules/topos" -maxdepth 8 \( -type f -o -type l \) -path '*/env/bin/python' 2>/dev/null | head -n 1 || true)"
 if [ -n "$topos_py" ] && [ -x "$topos_py" ]; then
+  rm -f -- "$artifact_bin/cochem-topos" "$artifact_bin/topos"
   cat > "$artifact_bin/cochem-topos" <<EOF
 #!/usr/bin/env bash
 set -euo pipefail
@@ -198,32 +207,27 @@ EOF
   ln -sf "$artifact_bin/cochem-topos" "$artifact_bin/topos"
 fi
 
-torq_py="$(find "$artifact_root/Modules/torq" -maxdepth 8 -type f -path '*/env/bin/python' 2>/dev/null | head -n 1 || true)"
-torq_cli="$(find "$artifact_root/Modules/torq" -maxdepth 8 -type f \( -path '*/env/bin/cochem-torq' -o -path '*/env/bin/torq' \) 2>/dev/null | head -n 1 || true)"
+torq_py="$(find "$artifact_root/Modules/torq" -maxdepth 8 \( -type f -o -type l \) -path '*/env/bin/python' 2>/dev/null | head -n 1 || true)"
 if [ -n "$torq_py" ] && [ -x "$torq_py" ]; then
-  if [ -n "$torq_cli" ] && [ -f "$torq_cli" ]; then
-    cat > "$artifact_bin/cochem-torq" <<EOF
-#!/usr/bin/env bash
-set -euo pipefail
-exec "$torq_py" -B "$torq_cli" "\$@"
-EOF
-  else
-    cat > "$artifact_bin/cochem-torq" <<EOF
+  rm -f -- "$artifact_bin/cochem-torq"
+  cat > "$artifact_bin/cochem-torq" <<EOF
 #!/usr/bin/env bash
 set -euo pipefail
 exec "$torq_py" -B -c "import sys; from cochem_torq.cli import main; sys.argv[0] = 'cochem-torq'; raise SystemExit(main())" "\$@"
 EOF
-  fi
   chmod 0755 "$artifact_bin/cochem-torq"
 fi
 
-# Prune pip/download caches and bytecode to keep Codespace disk footprint under GitHub Free 15 GB allowance.
-rm -rf -- "$artifact_root/free-engines/downloads" "$artifact_root/dashboard/cache/pip" "${HOME}/.cache/pip" /tmp/pip-* 2>/dev/null || true
+# Prune setup-owned pip/download caches and bytecode to keep Codespace disk footprint under GitHub Free 15 GB allowance.
+rm -rf -- "$artifact_root/free-engines/downloads" "$artifact_root/dashboard/cache/pip" "${HOME}/.cache/pip" 2>/dev/null || true
 find "$artifact_root" -type d -name "__pycache__" -prune -exec rm -rf {} + 2>/dev/null || true
 
-# Record warm-resume setup sentinel for fast subsequent Codespace starts.
-mkdir -p -- "$artifact_root/dashboard"
-python3 - "$sentinel_path" "$repo_head" "$ui_python" <<'PY'
+# Start and verify the dashboard BEFORE stamping the warm-resume sentinel.
+python3 scripts/hosted_dashboard.py start --ensure-setup
+
+if [ -n "$repo_head" ]; then
+  mkdir -p -- "$artifact_root/dashboard"
+  python3 - "$sentinel_path" "$repo_head" "$ui_python" <<'PY'
 import datetime, json, pathlib, sys
 pathlib.Path(sys.argv[1]).write_text(
     json.dumps(
@@ -239,5 +243,4 @@ pathlib.Path(sys.argv[1]).write_text(
     encoding="utf-8",
 )
 PY
-
-python3 scripts/hosted_dashboard.py start --ensure-setup
+fi

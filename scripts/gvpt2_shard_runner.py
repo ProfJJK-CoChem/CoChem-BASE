@@ -452,10 +452,14 @@ def compute_rovibrational_constants(
     n_at = len(symbols)
     if coords.shape != (n_at, 3):
         raise ValueError(f"Expected eq_coords_ang shape {(n_at, 3)}, got {coords.shape}")
-    if masses_amu is not None and len(masses_amu) == n_at:
+    if masses_amu is not None:
+        if len(masses_amu) != n_at:
+            raise ValueError(f"Expected masses_amu length {n_at}, got {len(masses_amu)}")
         masses = np.asarray(masses_amu, dtype=np.float64)
     else:
         masses = _resolve_atomic_masses_amu(symbols)
+    if not np.all(np.isfinite(masses)) or np.any(masses <= 0.0):
+        raise ValueError("All atomic masses must be finite and strictly positive.")
 
     omega = np.asarray(harmonic_cm1, dtype=np.float64)
     n_modes = int(omega.size)
@@ -605,12 +609,14 @@ def compute_rovibrational_constants(
     bx, by, bz = float(B_e_cm1[ix]), float(B_e_cm1[iy]), float(B_e_cm1[iz])
     if abs(bx - by) > 1e-12:
         sigma_w = (2.0 * bz - bx - by) / (bx - by)
-        delta_K_a = -0.5 * (T_xz - T_yz) - delta_J_a - 4.0 * sigma_w * R_6
+        delta_K_a: float | None = float(-0.5 * (T_xz - T_yz) - delta_J_a - 4.0 * sigma_w * R_6)
+        rovib_status = "COMPLETE"
     else:
-        delta_K_a = 0.0
+        delta_K_a = None
+        rovib_status = "COMPLETE_SYMMETRIC_TOP_A_REDUCTION_SINGULAR"
 
     return {
-        "status": "COMPLETE",
+        "status": rovib_status,
         "representation": "I^r",
         "B_e_mhz": {"A": float(B_e_mhz[0]), "B": float(B_e_mhz[1]), "C": float(B_e_mhz[2])},
         "delta_B_vib_mhz": {
@@ -628,7 +634,7 @@ def compute_rovibrational_constants(
             "Delta_JK": float(Delta_JK_a),
             "Delta_K": float(Delta_K_a),
             "delta_J": float(delta_J_a),
-            "delta_K": float(delta_K_a),
+            "delta_K": delta_K_a,
         },
         "quartic_distortion_S_reduction_khz": {
             "D_J": float(D_J_s),

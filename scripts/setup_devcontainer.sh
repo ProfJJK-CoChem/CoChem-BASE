@@ -201,7 +201,7 @@ if [ -n "$topos_py" ] && [ -x "$topos_py" ]; then
   cat > "$artifact_bin/cochem-topos" <<EOF
 #!/usr/bin/env bash
 set -euo pipefail
-exec "$topos_py" -B -c "import sys; from topos.cli import main; sys.argv[0] = 'cochem-topos'; raise SystemExit(main())" "\$@"
+exec "$topos_py" -I -B -c "import sys; from topos.cli import main; sys.argv[0] = 'cochem-topos'; raise SystemExit(main())" "\$@"
 EOF
   chmod 0755 "$artifact_bin/cochem-topos"
   ln -sf "$artifact_bin/cochem-topos" "$artifact_bin/topos"
@@ -213,7 +213,7 @@ if [ -n "$torq_py" ] && [ -x "$torq_py" ]; then
   cat > "$artifact_bin/cochem-torq" <<EOF
 #!/usr/bin/env bash
 set -euo pipefail
-exec "$torq_py" -B -c "import sys; from cochem_torq.cli import main; sys.argv[0] = 'cochem-torq'; raise SystemExit(main())" "\$@"
+exec "$torq_py" -I -B -c "import sys; from cochem_torq.cli import main; sys.argv[0] = 'cochem-torq'; raise SystemExit(main())" "\$@"
 EOF
   chmod 0755 "$artifact_bin/cochem-torq"
 fi

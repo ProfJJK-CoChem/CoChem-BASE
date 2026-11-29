@@ -257,3 +257,21 @@ def test_boltzmann_ensemble_excludes_verified_saddle_points() -> None:
     # Without require_verified_minimum, Tier 2 (None) beats Tier 3 (saddle)
     t2_idx, _, _ = conformers.select_winner_conformer(only_saddles_and_none, require_verified_minimum=False)
     assert t2_idx == 0
+
+
+def test_displace_along_mode_and_devcontainer_isolated_module_wrappers() -> None:
+    """Verify saddle-escape normal-mode displacement scaling and -I isolated TORQ/TOPOS wrappers."""
+    coords = np.array([[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]])
+    mode = np.array([[0.0, 0.0, 0.0], [0.0, 0.0, 0.2], [0.0, 0.0, -0.4]])
+    plus = conformers.displace_along_mode(coords, mode, max_step_ang=0.10, sign=1.0)
+    minus = conformers.displace_along_mode(coords, mode, max_step_ang=0.10, sign=-1.0)
+    assert np.isclose(np.max(np.linalg.norm(plus - coords, axis=1)), 0.10, atol=1e-12)
+    assert np.isclose(np.max(np.linalg.norm(minus - coords, axis=1)), 0.10, atol=1e-12)
+    assert np.allclose(plus - coords, -(minus - coords), atol=1e-12)
+    with pytest.raises(ValueError, match="zero or non-finite"):
+        conformers.displace_along_mode(coords, np.zeros_like(coords), max_step_ang=0.10)
+
+    setup_sh = (REPO_ROOT / "scripts" / "setup_devcontainer.sh").read_text(encoding="utf-8")
+    assert 'exec "$topos_py" -I -B -c ' in setup_sh
+    assert 'exec "$torq_py" -I -B -c ' in setup_sh
+

@@ -572,6 +572,75 @@ def compute_rotational_and_dipole_properties(mol: Any, mf: Any) -> dict[str, Any
     }
 
 
+def displace_along_mode(
+    coords_ang: Any,
+    mode_vec: Any,
+    *,
+    max_step_ang: float = 0.10,
+    sign: float = 1.0,
+) -> Any:
+    """Displace Cartesian coordinates (Angstrom) along a normal-mode eigenvector.
+
+    Scales `mode_vec` so the largest per-atom displacement norm equals `max_step_ang`.
+    """
+    import numpy as np
+
+    coords = np.asarray(coords_ang, dtype=float)
+    vec = np.asarray(mode_vec, dtype=float).real
+    if vec.ndim == 1 and vec.size == coords.size:
+        vec = vec.reshape(coords.shape)
+    if vec.shape != coords.shape:
+        raise ValueError(f"Mode vector shape {vec.shape} does not match coordinates {coords.shape}")
+    atom_norms = np.linalg.norm(vec, axis=1)
+    max_norm = float(np.max(atom_norms)) if atom_norms.size else 0.0
+    if not math.isfinite(max_norm) or max_norm < 1e-12:
+        raise ValueError("Cannot displace along a zero or non-finite normal-mode eigenvector")
+    return coords + (float(sign) * float(max_step_ang) / max_norm) * vec
+
+
+def _harmonic_frequencies_and_imag_mode(
+    optimized: Any,
+    final_mf: Any,
+    *,
+    imag_threshold_cm1: float = 10.0,
+) -> tuple[int, list[float], Any | None]:
+    """Run PySCF harmonic analysis and return (n_imag, freqs_cm1, most_negative_mode_vec)."""
+    import numpy as np
+    from pyscf.hessian import thermo
+
+    hess = final_mf.Hessian().kernel()
+    h_info = thermo.harmonic_analysis(optimized, hess)
+    raw_freqs = h_info["freq_wavenumber"]
+    raw_modes = h_info.get("norm_mode")
+    parsed_freqs: list[float] = []
+    imag_count = 0
+    most_neg_idx: int | None = None
+    most_neg_val = 0.0
+    for idx, val in enumerate(raw_freqs):
+        if isinstance(val, complex):
+            if abs(val.imag) > imag_threshold_cm1:
+                imag_count += 1
+                neg_f = -abs(val.imag)
+                parsed_freqs.append(neg_f)
+                if neg_f < most_neg_val:
+                    most_neg_val = neg_f
+                    most_neg_idx = idx
+            else:
+                parsed_freqs.append(float(val.real))
+        else:
+            fval = float(val)
+            if fval < -imag_threshold_cm1:
+                imag_count += 1
+                if fval < most_neg_val:
+                    most_neg_val = fval
+                    most_neg_idx = idx
+            parsed_freqs.append(fval)
+    most_neg_vec = None
+    if most_neg_idx is not None and raw_modes is not None and len(raw_modes) > most_neg_idx:
+        most_neg_vec = np.asarray(raw_modes[most_neg_idx], dtype=float).real
+    return imag_count, parsed_freqs, most_neg_vec
+
+
 def refine_with_pyscf(
     frame: dict[str, Any],
     destination: Path,
@@ -584,8 +653,10 @@ def refine_with_pyscf(
     solvent_name: str | None = None,
     run_frequencies: bool = False,
     cores: int = 1,
+    max_saddle_escape_attempts: int = 2,
+    saddle_escape_step_ang: float = 0.10,
 ) -> dict[str, Any]:
-    """Optimize geometry with CPU PySCF + geomeTRIC and optionally compute harmonic frequencies."""
+    """Optimize geometry with CPU PySCF + geomeTRIC, compute harmonic frequencies, and escape saddle points."""
     import numpy as np
     from pyscf import gto, lib
     from pyscf.geomopt import geometric_solver
@@ -596,55 +667,80 @@ def refine_with_pyscf(
 
     lib.num_threads(max(1, int(cores)))
     spin = multiplicity - 1
-    mol = gto.M(
-        atom=list(zip(frame["symbols"], frame["coords"])),
-        unit="Angstrom",
-        basis=basis_label,
-        spin=spin,
-        charge=charge,
-        verbose=4,
-        output=str(destination / "pyscf.log"),
-    )
-    mf = _build_pyscf_mf(mol, method_spec, solvation=solvation, solvent_name=solvent_name)
-    converged, optimized = geometric_solver.kernel(mf, maxsteps=80, assert_convergence=True)
-    if not converged:
-        raise RuntimeError("geomeTRIC geometry optimization did not converge")
+    symbols = list(frame["symbols"])
 
-    final_mf = _build_pyscf_mf(optimized, method_spec, solvation=solvation, solvent_name=solvent_name)
-    energy = float(final_mf.kernel())
-    if not final_mf.converged or not math.isfinite(energy):
-        raise RuntimeError(f"Final PySCF {method_spec['label']}/{basis_label} SCF did not converge")
-    gradient = final_mf.nuc_grad_method().kernel()
-    coords = optimized.atom_coords(unit="Angstrom")
-    if gradient.shape != coords.shape or not np.isfinite(gradient).all() or not np.isfinite(coords).all():
-        raise ValueError("Invalid final PySCF gradient or geometry")
+    def _opt_and_sp(coord_rows: Any, log_name: str) -> tuple[Any, Any, float, Any, Any]:
+        mol_in = gto.M(
+            atom=list(zip(symbols, np.asarray(coord_rows, dtype=float).tolist())),
+            unit="Angstrom",
+            basis=basis_label,
+            spin=spin,
+            charge=charge,
+            verbose=4,
+            output=str(destination / log_name),
+        )
+        mf_in = _build_pyscf_mf(mol_in, method_spec, solvation=solvation, solvent_name=solvent_name)
+        conv, opt_mol = geometric_solver.kernel(mf_in, maxsteps=80, assert_convergence=True)
+        if not conv:
+            raise RuntimeError("geomeTRIC geometry optimization did not converge")
+        mf_fin = _build_pyscf_mf(opt_mol, method_spec, solvation=solvation, solvent_name=solvent_name)
+        e_fin = float(mf_fin.kernel())
+        if not mf_fin.converged or not math.isfinite(e_fin):
+            raise RuntimeError(f"Final PySCF {method_spec['label']}/{basis_label} SCF did not converge")
+        grad_fin = mf_fin.nuc_grad_method().kernel()
+        c_fin = opt_mol.atom_coords(unit="Angstrom")
+        if grad_fin.shape != c_fin.shape or not np.isfinite(grad_fin).all() or not np.isfinite(c_fin).all():
+            raise ValueError("Invalid final PySCF gradient or geometry")
+        return opt_mol, mf_fin, e_fin, grad_fin, c_fin
+
+    optimized, final_mf, energy, gradient, coords = _opt_and_sp(frame["coords"], "pyscf.log")
 
     n_imaginary_modes: int | None = None
     freq_cm1: list[float] | None = None
+    saddle_escape_attempted = False
+    saddle_escape_attempts = 0
+    saddle_escape_succeeded = False
+    initial_saddle_energy: float | None = None
+    initial_saddle_n_imag: int | None = None
+
     if run_frequencies:
-        from pyscf.hessian import thermo
+        n_imaginary_modes, freq_cm1, imag_vec = _harmonic_frequencies_and_imag_mode(optimized, final_mf)
+        if n_imaginary_modes > 0 and imag_vec is not None and max_saddle_escape_attempts > 0:
+            saddle_escape_attempted = True
+            initial_saddle_energy = energy
+            initial_saddle_n_imag = n_imaginary_modes
+            for attempt_idx in range(1, int(max_saddle_escape_attempts) + 1):
+                if n_imaginary_modes == 0 or imag_vec is None:
+                    break
+                step_ang = float(saddle_escape_step_ang) * (1.0 if attempt_idx == 1 else 1.5)
+                base_coords = coords
+                base_vec = imag_vec
+                improved = False
+                for sign, sign_tag in ((1.0, "plus"), (-1.0, "minus")):
+                    saddle_escape_attempts += 1
+                    displaced = displace_along_mode(base_coords, base_vec, max_step_ang=step_ang, sign=sign)
+                    cand_opt, cand_mf, cand_e, cand_grad, cand_coords = _opt_and_sp(
+                        displaced, f"pyscf_saddle_escape_{attempt_idx}_{sign_tag}.log"
+                    )
+                    cand_n_imag, cand_freqs, cand_vec = _harmonic_frequencies_and_imag_mode(cand_opt, cand_mf)
+                    if cand_n_imag == 0 or (
+                        cand_n_imag < n_imaginary_modes or (cand_n_imag == n_imaginary_modes and cand_e < energy - 1e-6)
+                    ):
+                        optimized, final_mf, energy, gradient, coords = (
+                            cand_opt,
+                            cand_mf,
+                            cand_e,
+                            cand_grad,
+                            cand_coords,
+                        )
+                        n_imaginary_modes, freq_cm1, imag_vec = cand_n_imag, cand_freqs, cand_vec
+                        improved = True
+                    if n_imaginary_modes == 0:
+                        saddle_escape_succeeded = True
+                        break
+                if n_imaginary_modes == 0 or not improved:
+                    break
 
-        hess = final_mf.Hessian().kernel()
-        h_info = thermo.harmonic_analysis(optimized, hess)
-        raw_freqs = h_info["freq_wavenumber"]
-        parsed_freqs: list[float] = []
-        imag_count = 0
-        for val in raw_freqs:
-            if isinstance(val, complex):
-                if abs(val.imag) > 10.0:
-                    imag_count += 1
-                    parsed_freqs.append(-abs(val.imag))
-                else:
-                    parsed_freqs.append(float(val.real))
-            else:
-                fval = float(val)
-                if fval < -10.0:
-                    imag_count += 1
-                parsed_freqs.append(fval)
-        n_imaginary_modes = imag_count
-        freq_cm1 = parsed_freqs
-
-    symbols = list(frame["symbols"])
     method_label = method_spec["label"]
     if method_label == "RHF" and spin != 0:
         method_label = "UHF"
@@ -670,6 +766,11 @@ def refine_with_pyscf(
         "solvent_name": solvent_name if solvation != "gas" else None,
         "hessian_calculated": bool(run_frequencies),
         "n_imaginary_modes": n_imaginary_modes,
+        "saddle_escape_attempted": saddle_escape_attempted,
+        "saddle_escape_attempts": saddle_escape_attempts,
+        "saddle_escape_succeeded": saddle_escape_succeeded,
+        "initial_saddle_energy_hartree": initial_saddle_energy,
+        "initial_saddle_n_imaginary_modes": initial_saddle_n_imag,
         **rot_dip,
     }
     if freq_cm1 is not None:

@@ -72,7 +72,7 @@ permissions:
 jobs:
   plan_eq_hessian:
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 90
     env:
       XYZ: ${{ inputs.xyz }}
       CHARGE: ${{ inputs.charge }}
@@ -83,9 +83,9 @@ jobs:
       SOLVENT_NAME: ${{ inputs.solvent_name }}
       PRE_OPTIMIZE: ${{ inputs.pre_optimize }}
       STEP_SIZE: ${{ inputs.step_size }}
-      OMP_NUM_THREADS: '2'
-      OPENBLAS_NUM_THREADS: '2'
-      MKL_NUM_THREADS: '2'
+      OMP_NUM_THREADS: '4'
+      OPENBLAS_NUM_THREADS: '4'
+      MKL_NUM_THREADS: '4'
       PYTHONUNBUFFERED: '1'
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
@@ -128,7 +128,7 @@ jobs:
           method_spec, basis_label = conformers.normalize_method_and_basis(os.environ["METHOD"], os.environ["BASIS"])
           solv = os.environ["SOLVATION"]
           solvent_name = os.environ["SOLVENT_NAME"] if solv != "gas" else None
-          lib.num_threads(2)
+          lib.num_threads(max(1, int(os.environ.get("OMP_NUM_THREADS", "4"))))
 
           symbols = list(parsed["symbols"])
 
@@ -247,7 +247,7 @@ jobs:
   gvpt2_shard:
     needs: plan_eq_hessian
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
+    timeout-minutes: 300
     strategy:
       fail-fast: false
       matrix:
@@ -260,9 +260,9 @@ jobs:
       BASIS: ${{ inputs.basis }}
       SOLVATION: ${{ inputs.solvation }}
       SOLVENT_NAME: ${{ inputs.solvent_name }}
-      OMP_NUM_THREADS: '2'
-      OPENBLAS_NUM_THREADS: '2'
-      MKL_NUM_THREADS: '2'
+      OMP_NUM_THREADS: '4'
+      OPENBLAS_NUM_THREADS: '4'
+      MKL_NUM_THREADS: '4'
       PYTHONUNBUFFERED: '1'
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
@@ -292,7 +292,8 @@ jobs:
             --charge "$CHARGE" \
             --multiplicity "$MULTIPLICITY" \
             --solvation "$SOLVATION" \
-            --solvent-name "$SOLVENT_NAME"
+            --solvent-name "$SOLVENT_NAME" \
+            --threads "$OMP_NUM_THREADS"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: gvpt2-shard-${{ matrix.shard }}-${{ github.run_id }}-${{ github.run_attempt }}

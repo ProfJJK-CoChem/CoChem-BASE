@@ -22,6 +22,7 @@ import argparse
 import hashlib
 import json
 import math
+import os
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Mapping, Sequence
@@ -514,6 +515,7 @@ def run_pyscf_shard(
     multiplicity: int = 1,
     solvation: str = "gas",
     solvent_name: str | None = None,
+    threads: int | None = None,
 ) -> Path:
     """Execute PySCF Cartesian Hessians for every displacement assigned to shard_id."""
     import sys
@@ -530,7 +532,8 @@ def run_pyscf_shard(
         raise ValueError(f"Shard ID {shard_id} not in plan (valid: {sorted(plan['shards'])}).")
 
     method_spec, basis_label = conformers.normalize_method_and_basis(method, basis)
-    lib.num_threads(2)
+    n_threads = max(1, int(threads if threads is not None else os.environ.get("OMP_NUM_THREADS", "4")))
+    lib.num_threads(n_threads)
 
     out_dir = output_dir.resolve()
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -581,6 +584,7 @@ def run_pyscf_shard(
         "basis": basis_label,
         "solvation": solvation,
         "solvent_name": solvent_name if solvation != "gas" else None,
+        "threads": n_threads,
         "completed_at_utc": _utc_now(),
         "displacements": displacements_out,
     }
@@ -612,6 +616,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_run.add_argument("--multiplicity", type=int, default=1)
     p_run.add_argument("--solvation", default="gas")
     p_run.add_argument("--solvent-name", default=None)
+    p_run.add_argument("--threads", type=int, default=None, help="PySCF/OpenMP threads (defaults to OMP_NUM_THREADS or 4).")
 
     p_agg = sub.add_parser("aggregate", help="Aggregate all 6 shards into gvpt2_shard_manifest.json.")
     p_agg.add_argument("--plan", required=True, type=Path, help="Path to gvpt2_plan.json.")
@@ -645,6 +650,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             multiplicity=args.multiplicity,
             solvation=args.solvation,
             solvent_name=args.solvent_name,
+            threads=args.threads,
         )
         print(json.dumps({"shard_id": args.shard_id, "output": str(out), "sha256": sha256_file(out)}, indent=2))
         return 0

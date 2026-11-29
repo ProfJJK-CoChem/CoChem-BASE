@@ -71,7 +71,7 @@
     },
     "kinetic": {
       "repository": "ProfJJK-CoChem/CoChem-KINETIC",
-      "revision": "90c0de02c89cc3ff8bbcc6dfa85e766a1e4a3b97",
+      "revision": "f872d7d35e9dd4b7035013b2233619bc4b184ad3",
       "distribution": "cochem-kinetic",
       "adapter": "kinetic_provider",
       "entry_point": "cochem_kinetic.provider:kinetic_provider",
@@ -163,7 +163,7 @@
     },
     "scribe": {
       "repository": "ProfJJK-CoChem/CoChem-SCRIBE",
-      "revision": "5f9d4d2e9e5fa5abac9f029c2e41b1e820b13903",
+      "revision": "9b75722d0a5246c3ef94a26787ffebb2ef1cf9f7",
       "distribution": "cochem-scribe",
       "adapter": "scribe_provider",
       "entry_point": "cochem_scribe.provider:scribe_provider",
@@ -209,7 +209,7 @@
     },
     "topos": {
       "repository": "ProfJJK-CoChem/CoChem-TOPOS",
-      "revision": "4cd484ccd14fd6a9d001946732575664ea65778b",
+      "revision": "1e3c6ccaeb5d2daf942b7105481c59b7ef82f159",
       "distribution": "cochem-topos",
       "adapter": "topos_provider",
       "entry_point": "topos.base_provider:provider",

@@ -23,7 +23,7 @@ m1_monomer:
   charge: "0"                 # -2, -1, 0, 1, 2
   multiplicity: "1"           # 1, 2, 3
   mlff: "auto"                # auto routes charged/heteroatom species to AIMNet2
-  method: "B3LYP-D3BJ"        # B3LYP-D3BJ, wB97X-D3, RHF
+  method: "B3LYP-D3BJ"        # B3LYP-D3BJ, r2SCAN-D4, wB97M-V, wB97X-V, RHF
   basis: "def2-SVP"           # def2-SVP, def2-TZVP, def2-TZVPP
   solvation: "gas"            # gas, pcm, ddcosmo
   solvent_name: "water"       # Used when solvation != gas
@@ -49,7 +49,8 @@ m3_dimer_bsse:
   multiplicity: "1"
   monomer_a_charge: "0"
   monomer_b_charge: "0"
-  method: "wB97X-D3"
+  opt_method: "r2SCAN-D4"     # Dimer geometry optimization: r2SCAN-D4, B3LYP-D3BJ
+  method: "wB97M-V"           # 3-leg CP BSSE single-point: wB97M-V, wB97X-V, r2SCAN-D4, B3LYP-D3BJ
   basis: "def2-TZVP"
   solvation: "gas"
 

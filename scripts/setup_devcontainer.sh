@@ -150,7 +150,7 @@ if [ -x "$ui_python" ]; then
 
   echo "Installing CoChem-SCRIBE into ui-env..."
   "$ui_python" -m pip install --no-cache-dir --no-input --quiet \
-    "git+https://github.com/ProfJJK-CoChem/CoChem-SCRIBE.git@5f9d4d2e9e5fa5abac9f029c2e41b1e820b13903" \
+    "git+https://github.com/ProfJJK-CoChem/CoChem-SCRIBE.git@9b75722d0a5246c3ef94a26787ffebb2ef1cf9f7" \
     || echo "Warning: CoChem-SCRIBE install into ui-env skipped." >&2
 fi
 

@@ -164,3 +164,27 @@ def test_sysinfra_devcontainer_sentinel_wrappers_and_guide_sync() -> None:
     assert "GitHub Codespaces, and `classroom50` are **deprecated**" not in guide
     assert "wB97M-V" in guide
     assert "timeout: 300 min/shard" in guide
+
+    team_card = (REPO_ROOT / "targets" / "team_card.yaml").read_text(encoding="utf-8")
+    assert "wB97X-D3" not in team_card
+    assert 'method: "wB97M-V"' in team_card
+    assert 'opt_method: "r2SCAN-D4"' in team_card
+
+    student_readme = (REPO_ROOT / "student" / "README.md").read_text(encoding="utf-8")
+    assert "wB97X-D3" not in student_readme
+    assert "GitHub Actions compute workflows are **deprecated**" not in student_readme
+    assert "wB97M-V" in student_readme
+
+    chem490_guide = (REPO_ROOT / "student" / "CHEM490_STEP_BY_STEP_GUIDE.md").read_text(encoding="utf-8")
+    assert "GitHub Codespaces, and GitHub Actions compute are **deprecated**" not in chem490_guide
+    assert "devcontainer-setup-sentinel.json" in chem490_guide
+
+    root_readme = (REPO_ROOT / "README.md").read_text(encoding="utf-8")
+    assert "GitHub Codespaces**, and **GitHub Actions compute** are **deprecated / retired**" not in root_readme
+    assert "wB97M-V" in root_readme
+
+    dist = json.loads((REPO_ROOT / "scripts" / "module-distribution.json").read_text(encoding="utf-8"))
+    assert dist["modules"]["kinetic"]["revision"] == "f872d7d35e9dd4b7035013b2233619bc4b184ad3"
+    assert dist["modules"]["scribe"]["revision"] == "9b75722d0a5246c3ef94a26787ffebb2ef1cf9f7"
+    assert dist["modules"]["topos"]["revision"] == "1e3c6ccaeb5d2daf942b7105481c59b7ef82f159"
+    assert "CoChem-SCRIBE.git@9b75722d0a5246c3ef94a26787ffebb2ef1cf9f7" in setup_sh

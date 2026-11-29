@@ -5,10 +5,11 @@
 CoChem helps you study molecular shapes, energies, vibrational spectra, and
 rotational spectroscopy using authentic quantum chemistry calculations.
 **CoChem-BASE is the unified starting repository** across **CHEM 311**,
-**CHEM 312L**, and **CHEM 490**, running primarily on **local WSL2 Ubuntu**
-(`source ~/CoChem_Workstation_Direct/activate_cochem_wsl.sh`) with `PySCF`,
-`xTB`, `CREST 3.0.2`, `AIMNet2`, `ORCA 6.1.1`, `TOPOS`, `BENCH`, `TORQ`,
-`GEOM`, `SCRIBE`, and `SPCAT`/`SPFIT`.
+**CHEM 312L**, and **CHEM 490**, supporting both **Public Fork GitHub Actions + Browser Codespaces**
+(4-thread CPU `PySCF 2.14.0`, `xTB`, `CREST 3.0.2`, `AIMNet2`, `CoChem-KINETIC`, `SPCAT`/`SPFIT`
+for zero-install classroom onboarding) and **local WSL2 Ubuntu**
+(`source ~/CoChem_Workstation_Direct/activate_cochem_wsl.sh`, adding `ORCA 6.1.1`
+`revDSD-PBEP86-D4/2021` + VPT2 alongside `TOPOS`, `BENCH`, `TORQ`, `GEOM`, and `SCRIBE`).
 
 ---
 
@@ -43,11 +44,12 @@ python -m cochem_base.course_loader --is-course yes --course CHEM311 --show-path
 | Course Track | Primary Execution Stack | Local Guide Mirror (Authoritative Profiles in `CoChem-CURE`) |
 | --- | --- | --- |
 | **CHEM 311 Organic Chemistry I (`CoChem-QUEST`, Cumberland University)** | Local WSL2 (`source ~/CoChem_Workstation_Direct/activate_cochem_wsl.sh`) — `RDKit`, `GFN2-xTB`, `CREST 3.0.2`, `PySCF`, `IsotopologueSpectroscopyEngine`, `SPCAT` | **[`student/CHEM311_STEP_BY_STEP_GUIDE.md`](student/CHEM311_STEP_BY_STEP_GUIDE.md)** |
-| **CHEM 312L Organic Chemistry II Lab (Cumberland University)** | Local WSL2 (`source ~/CoChem_Workstation_Direct/activate_cochem_wsl.sh`) — `CREST 3.0.2`, `AIMNet2`, `PySCF`, `CoChem-KINETIC`, KK-ATR, GVPT2, Kraitchman, `FactLedger` | **[`student/CHEM312L_STEP_BY_STEP_GUIDE.md`](student/CHEM312L_STEP_BY_STEP_GUIDE.md)** |
-| **CHEM 490 Directed Research (Cumberland University)** | Local WSL2 (`source ~/CoChem_Workstation_Direct/activate_cochem_wsl.sh`) — `ORCA 6.1.1` (`revDSD-PBEP86-D4/2021` + VPT2), `TOPOS`, `BENCH`, `TORQ`, `GEOM`, `SCRIBE`, `SPYFY`, + `cochem_workstation_job_runner` canonical `CCSD`/`CCSD(T)` handoff | **[`student/CHEM490_STEP_BY_STEP_GUIDE.md`](student/CHEM490_STEP_BY_STEP_GUIDE.md)** |
+| **CHEM 312L Organic Chemistry II Lab (Cumberland University)** | **Public-Fork CURE Route** (GitHub Actions 4-thread `PySCF 2.14.0` / `CREST 3.0.2` / `AIMNet2` / `CoChem-KINETIC` + Browser Codespaces, or optional local WSL2) — Method Matrix v4 (`B3LYP-D3BJ`, `r2SCAN-D4`, `wB97M-V`, `wB97X-V`), KK-ATR, 6-shard GVPT2, Kraitchman, `FactLedger` | **[`student/CHEM312L_STEP_BY_STEP_GUIDE.md`](student/CHEM312L_STEP_BY_STEP_GUIDE.md)** |
+| **CHEM 490 Directed Research (Cumberland University)** | Local WSL2 (`ORCA 6.1.1 revDSD-PBEP86-D4/2021` + VPT2) + Browser Codespaces (Prebuilds & `< 14 GB` slimmed open-engine image) — `TOPOS`, `BENCH`, `TORQ`, `GEOM`, `SCRIBE`, optional `SPYFY`, + `cochem_workstation_job_runner` canonical `CCSD`/`CCSD(T)` handoff | **[`student/CHEM490_STEP_BY_STEP_GUIDE.md`](student/CHEM490_STEP_BY_STEP_GUIDE.md)** |
 
-> **2026-11-27 Architecture & Course Rules (`CHEM 311`, `CHEM 312L`, `CHEM 490`):**
-> - **Local WSL2 Primary Stack:** Activate `source ~/CoChem_Workstation_Direct/activate_cochem_wsl.sh`. Legacy **`classroom50`**, **GitHub Codespaces**, and **GitHub Actions compute** are **deprecated / retired**.
+> **2026-11-29 Architecture & Course Rules (`CHEM 311`, `CHEM 312L`, `CHEM 490`; Signed Rulings `wb97xv-1129-6a94` & `sys-1129-6700`):**
+> - **Active Execution Surfaces:** **Public-Fork CURE Route** (**GitHub Actions** + **Browser GitHub Codespaces** with Prebuilds and warm-resume sentinel) is actively supported for zero-install open-engine classroom workflows (CHEM 312L / CHEM 490 screening), alongside **Local WSL2 Ubuntu** (`source ~/CoChem_Workstation_Direct/activate_cochem_wsl.sh`) for CHEM 311, local CHEM 312L analysis, and CHEM 490 ORCA 6.1.1 `revDSD-PBEP86-D4/2021` + VPT2. Legacy **`classroom50`** is **retired**.
+> - **Validated Method Matrix v4 DFT Defaults:** Open-engine workflows use **`B3LYP-D3BJ`** and **`r2SCAN-D4`** (geometry optimization & 6-shard Barone GVPT2) plus **`wB97M-V`** / **`wB97X-V`** (VV10 nonlocal correlation for counterpoise BSSE and PCM reaction barriers; Guard G7 blocks VV10 + D3/D4 double-counting). Unvalidated `wB97X-D3` is purged from all student PySCF workflows.
 > - **`CoChem-BASE` ↔ `CoChem-CURE` Split:** `CoChem-BASE` provides the standalone scientific engines, UI, and handoff verifier; **`ProfJJK-CoChem/CoChem-CURE`** is the authoritative repository for course profiles, milestones, and pathways, obtained dynamically when you answer **Yes** to *"Is this a course?"*. **`CoChem-ORACLE`** is redesigned as the **zero-LLM Student Data Auditing Model**.
 > - **CREST 3.0.2 Flags:** Always pass `--legacy --xnam "$(which xtb)" --nocross` when invoking CREST 3.0.2 locally.
 > - **Coupled-Cluster & Handoff Policy:** Higher-end canonical `CCSD` / `CCSD(T)` calculations for CHEM 490 are routed via **`cochem_workstation_job_runner`** (`cochem.student-handoff/2`). **`DLPNO-CCSD(T)` is strictly banned under Pipeline 5.0.0.**
@@ -116,7 +118,7 @@ frames.
    python student/handoff.py path/to/CoChem-bundle.zip --sidecar path/to/CoChem-bundle.zip.sha256 --stage ./received
    ```
 
-   *(Legacy Archive: the retired "4 clicks" GitHub Codespaces / Public-Fork CURE Route and `.github/workflows/student_conformers.yml` compute definitions are deprecated in favor of local WSL2 execution and retained solely for archived bundle provenance.)*
+   *(Browser / Public-Fork CURE Route: students can also launch in **4 clicks** via GitHub Codespaces and run the 4-thread Method Matrix v4 `.github/workflows/student_conformers.yml` through `07_spcat_8_18ghz_prediction.yml` workflows on their public fork.)*
 
 ---
 

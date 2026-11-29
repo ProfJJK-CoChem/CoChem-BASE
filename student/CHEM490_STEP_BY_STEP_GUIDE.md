@@ -4,9 +4,9 @@ Welcome to **CHEM 490 Directed Research in Computational Chemistry** at **Cumber
 
 This is your **single end-to-end guide** for Weeks 1–16 of CHEM 490. Every local WSL2 activation step, ORCA 6.1.1 / VPT2 command, CREST flag, workstation runner handoff, and analysis CLI command below matches the live `CoChem-BASE` architecture verbatim.
 
-> **2026-11-27 Course Architecture & Boundaries (Read First):**
-> - **Primary Execution Stack (Local WSL2):** CHEM 490 runs locally in **WSL2 Ubuntu** via `source ~/CoChem_Workstation_Direct/activate_cochem_wsl.sh` using `PySCF`, `xTB`, `CREST 3.0.2`, `ORCA 6.1.1` (local `revDSD-PBEP86-D4/2021` + VPT2), `TOPOS`, `BENCH`, `TORQ`, `GEOM`, `SCRIBE`, `spfit`/`spcat`, plus the optional `CoChem-SPYFY` add-on (`bash scripts/install_optional_spyfy.sh`).
-> - **Deprecated / Retired Compute Surfaces & `CoChem-CURE` Authority:** `classroom50`, GitHub Codespaces, and GitHub Actions compute are **deprecated** in favor of local WSL2 workstations. **`ProfJJK-CoChem/CoChem-CURE`** is the authoritative source of truth for course profiles, milestones, and pathways (loaded dynamically when you answer **Yes** to *"Is this a course?"* in `CoChem-BASE` `1 · Setup` or `python -m cochem_base.course_loader`; this file is a local reference mirror), and `CoChem-ORACLE` is redesigned as the **zero-LLM Student Data Auditing Model**.
+> **2026-11-29 Course Architecture & Boundaries (Signed Rulings `wb97xv-1129-6a94` & `sys-1129-6700`; Read First):**
+> - **Primary Research Stack (Local WSL2) + Active Browser Codespaces Open-Engine Track:** CHEM 490 ORCA 6.1.1 (`revDSD-PBEP86-D4/2021` + VPT2) runs locally in **WSL2 Ubuntu** via `source ~/CoChem_Workstation_Direct/activate_cochem_wsl.sh`. **Browser GitHub Codespaces** (with Prebuilds, slimmed `< 14 GB` cache-pruned image, and warm-resume sentinel) is actively supported for zero-install open-engine workflows (`PySCF 2.14.0`, `xTB`, `CREST 3.0.2`, `TOPOS`, `BENCH`, `TORQ`, `GEOM`, `SCRIBE`, `spfit`/`spcat`, plus the optional `CoChem-SPYFY` add-on via `bash scripts/install_optional_spyfy.sh`).
+> - **`CoChem-CURE` Authority & Retired Surfaces:** Legacy `classroom50` is **retired**. **`ProfJJK-CoChem/CoChem-CURE`** is the authoritative source of truth for course profiles, milestones, and pathways (loaded dynamically when you answer **Yes** to *"Is this a course?"* in `CoChem-BASE` `1 · Setup` or `python -m cochem_base.course_loader`; this file is a local reference mirror), and `CoChem-ORACLE` is redesigned as the **zero-LLM Student Data Auditing Model**.
 > - **High-End Coupled-Cluster Handoff (`cochem_workstation_job_runner`):** Higher-end canonical **`CCSD`** and **`CCSD(T)`** calculations (and `CCSD(T)/CBS` extrapolations) are submitted via **`cochem_workstation_job_runner`** using verified `cochem.student-handoff/2` bundles. **`DLPNO-CCSD(T)` is strictly BANNED under Pipeline 5.0.0** — use canonical `CCSD` / `CCSD(T)` or `revDSD-PBEP86-D4/2021` instead.
 
 ---
@@ -44,7 +44,7 @@ python /mnt/d/__CoChem/GitHub-Repo/CoChem-BASE/scripts/student_voila.py \
 
 Open `http://localhost:8866` in your browser, confirm **Local computer (Linux)** is selected, upload `.xyz` inputs, run `xTB` or `PySCF` calculations, and download verified `.zip` bundles.
 
-*(Archival Compatibility Note: Legacy GitHub Codespaces took `~10–15 minutes` on a fresh container or `~30 seconds` with Prebuilds and are now deprecated in favor of instant local WSL2 activation above.)*
+*(Browser Codespaces Note: A fresh GitHub Codespaces container provisions the full open-engine CHEM 490 stack in `~10–15 minutes`, drops to `~30 seconds` with GitHub Codespaces Prebuilds enabled, and warm-resumes in `< 5 seconds` via the `devcontainer-setup-sentinel.json` cache guard. Use Local WSL2 below whenever ORCA 6.1.1 `revDSD-PBEP86-D4/2021` + VPT2 is required.)*
 
 ---
 

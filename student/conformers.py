@@ -8,9 +8,11 @@ Scientific routing invariants:
 - Neutral-only MACE-OFF24 is strictly forbidden for charged (Q != 0), open-shell
   (multiplicity != 1), or heteroatom (F/S/Cl/Br/P/Si/B) systems; those route
   exclusively to charge-aware AIMNet2.
-- CPU PySCF supports RHF/UHF, B3LYP-D3BJ, and (DF-)wB97X-D3 with STO-3G,
-  def2-SVP, def2-TZVP, or def2-TZVPP, optional PCM/ddCOSMO solvation, and
-  optional harmonic frequency calculation (`hessian_calculated`, `n_imaginary_modes`).
+- CPU PySCF supports RHF/UHF and validated Method Matrix v4 DFT functionals
+  (`B3LYP-D3BJ`, `r2SCAN-D4`, `wB97X-V`, `wB97M-V`) with STO-3G, def2-SVP,
+  def2-TZVP, or def2-TZVPP, optional PCM/ddCOSMO solvation, multi-conformer
+  Boltzmann refinement, principal rotational constants (`A_e/B_e/C_e`), dipole
+  components (`mu_a/mu_b/mu_c`), and optional harmonic frequency calculation.
 - Emits a sealed, self-verified `cochem.student-handoff/2` ZIP + `.sha256` sidecar.
 """
 from __future__ import annotations
@@ -73,11 +75,12 @@ MACE_NEUTRAL_ONLY_ELEMENTS: frozenset[str] = frozenset({"H", "C", "N", "O"})
 AIMNET2_REQUIRED_ELEMENTS: frozenset[str] = frozenset({"B", "F", "Si", "P", "S", "Cl", "Br"})
 
 SUPPORTED_METHODS: dict[str, dict[str, Any]] = {
-    "rhf": {"label": "RHF", "kind": "hf", "xc": None, "dispersion": None},
-    "uhf": {"label": "UHF", "kind": "hf", "xc": None, "dispersion": None},
-    "b3lyp-d3bj": {"label": "B3LYP-D3BJ", "kind": "dft", "xc": "b3lypg", "dispersion": "d3bj"},
-    "wb97x-d3": {"label": "wB97X-D3", "kind": "dft", "xc": "wb97x", "dispersion": "d3zero"},
-    "df-wb97x-d3": {"label": "DF-wB97X-D3", "kind": "dft", "xc": "wb97x", "dispersion": "d3zero"},
+    "rhf": {"label": "RHF", "kind": "hf", "xc": None, "dispersion": None, "nlc": None},
+    "uhf": {"label": "UHF", "kind": "hf", "xc": None, "dispersion": None, "nlc": None},
+    "b3lyp-d3bj": {"label": "B3LYP-D3BJ", "kind": "dft", "xc": "b3lypg", "dispersion": "d3bj", "nlc": None},
+    "r2scan-d4": {"label": "r2SCAN-D4", "kind": "dft", "xc": "r2scan", "dispersion": "d4", "nlc": None},
+    "wb97x-v": {"label": "wB97X-V", "kind": "dft", "xc": "wb97x_v", "dispersion": None, "nlc": "vv10"},
+    "wb97m-v": {"label": "wB97M-V", "kind": "dft", "xc": "wb97m_v", "dispersion": None, "nlc": "vv10"},
 }
 
 SUPPORTED_BASIS_SETS: dict[str, str] = {
@@ -509,11 +512,64 @@ def _build_pyscf_mf(
     else:
         mf = (dft.UKS(mol) if unrestricted else dft.RKS(mol)).density_fit()
         mf.xc = method_spec["xc"]
-        if method_spec["dispersion"]:
-            mf.disp = method_spec["dispersion"]
+        nlc = method_spec.get("nlc")
+        disp = method_spec.get("dispersion")
+        if nlc and disp:
+            raise ValueError(
+                f"Method Matrix v4 Guard G7 violation: cannot combine nonlocal correlation {nlc!r} "
+                f"with empirical dispersion {disp!r}."
+            )
+        if nlc:
+            mf.nlc = nlc
+        elif disp:
+            mf.disp = disp
     mf = _apply_solvation(mf, solvation, solvent_name)
     mf.conv_tol = 1e-9
     return mf
+
+
+def compute_rotational_and_dipole_properties(mol: Any, mf: Any) -> dict[str, Any]:
+    """Compute principal rotational constants A_e/B_e/C_e (MHz) and principal-axis dipole (Debye)."""
+    import numpy as np
+
+    coords_ang = np.asarray(mol.atom_coords(unit="Angstrom"), dtype=np.float64)
+    masses_amu = np.asarray(mol.atom_mass_list(isotope_avg=True), dtype=np.float64)
+    total_mass = float(np.sum(masses_amu))
+    com = np.sum(coords_ang * masses_amu[:, None], axis=0) / total_mass
+    rel = coords_ang - com[None, :]
+    r2 = np.sum(rel * rel, axis=1)
+    inertia = np.zeros((3, 3), dtype=np.float64)
+    for m_i, r_i, r2_i in zip(masses_amu, rel, r2):
+        inertia += m_i * (r2_i * np.eye(3) - np.outer(r_i, r_i))
+    eigvals, eigvecs = np.linalg.eigh(inertia)
+    # Sort eigenvalues ascending: I_a <= I_b <= I_c -> A_e >= B_e >= C_e
+    order = np.argsort(eigvals)
+    eigvals = eigvals[order]
+    axes = eigvecs[:, order]
+    # Exact CODATA rotational constant conversion: h / (8 * pi^2 * amu * A^2) in MHz = 505379.04596
+    CONV_AMU_A2_TO_MHZ = 505379.04596
+    rot_mhz = [
+        float(CONV_AMU_A2_TO_MHZ / val) if val > 1e-9 else None
+        for val in eigvals
+    ]
+
+    dip_cart = np.asarray(mf.dip_moment(unit="Debye", verbose=0), dtype=np.float64)
+    dip_pa = axes.T @ dip_cart
+    return {
+        "rotational_constants_mhz": {
+            "A_e": rot_mhz[0],
+            "B_e": rot_mhz[1],
+            "C_e": rot_mhz[2],
+        },
+        "moments_of_inertia_amu_ang2": [float(v) for v in eigvals],
+        "dipole_principal_debye": {
+            "mu_a": float(abs(dip_pa[0])),
+            "mu_b": float(abs(dip_pa[1])),
+            "mu_c": float(abs(dip_pa[2])),
+            "mu_total": float(np.linalg.norm(dip_cart)),
+        },
+        "dipole_cartesian_debye": [float(v) for v in dip_cart],
+    }
 
 
 def refine_with_pyscf(
@@ -599,6 +655,8 @@ def refine_with_pyscf(
     lines.extend(f"{s} {x:.12f} {y:.12f} {z:.12f}" for s, (x, y, z) in zip(symbols, coords))
     (destination / "refined.xyz").write_text("\n".join(lines) + "\n", encoding="utf-8")
 
+    rot_dip = compute_rotational_and_dipole_properties(optimized, final_mf)
+
     summary: dict[str, Any] = {
         "energy_hartree": energy,
         "gradient_hartree_per_bohr": gradient.tolist(),
@@ -612,6 +670,7 @@ def refine_with_pyscf(
         "solvent_name": solvent_name if solvation != "gas" else None,
         "hessian_calculated": bool(run_frequencies),
         "n_imaginary_modes": n_imaginary_modes,
+        **rot_dip,
     }
     if freq_cm1 is not None:
         summary["frequencies_cm1"] = freq_cm1
@@ -638,6 +697,8 @@ def calculate(
     student_id: str | None = None,
     cores: int = 1,
     quick: bool = False,
+    energy_window_kcal: float = 4.0,
+    max_refine: int = 5,
 ) -> tuple[Path, Path, str, dict[str, Any]]:
     """Run XYZ -> CREST 3.0.2 -> AIMNet2/MACE -> CPU PySCF and seal a v2 handoff ZIP."""
     if workflow_type not in V2_ALLOWED_WORKFLOW_TYPES:
@@ -747,30 +808,124 @@ def calculate(
         ranking_model = "AIMNet2"
         ranking_sha = None
 
-    winner = min(range(len(results)), key=lambda i: results[i]["mlff"]["energy_hartree"])
+    HARTREE_TO_KCAL = 627.5094740631
+    sorted_indices = sorted(range(len(results)), key=lambda i: results[i]["mlff"]["energy_hartree"])
+    min_mlff_eh = results[sorted_indices[0]]["mlff"]["energy_hartree"]
+    window_limit = max(0.0, float(energy_window_kcal))
+    refine_cap = max(1, int(max_refine))
+    selected_indices = [
+        idx
+        for idx in sorted_indices
+        if (results[idx]["mlff"]["energy_hartree"] - min_mlff_eh) * HARTREE_TO_KCAL <= window_limit + 1e-9
+    ][:refine_cap]
+    if not selected_indices:
+        selected_indices = [sorted_indices[0]]
+
+    refined_records: list[dict[str, Any]] = []
+    if len(selected_indices) == 1:
+        idx0 = selected_indices[0]
+        pyscf_summary = refine_with_pyscf(
+            ensemble[idx0],
+            payload,
+            charge=charge,
+            multiplicity=multiplicity,
+            method=method,
+            basis=basis,
+            solvation=solvation,
+            solvent_name=solvent_name,
+            run_frequencies=run_frequencies,
+            cores=cores,
+        )
+        winner = idx0
+        refined_records.append(
+            {
+                "conformer_index": idx0 + 1,
+                "source_xyz": results[idx0]["xyz"],
+                "refined_xyz": "refined.xyz",
+                "mlff_energy_hartree": results[idx0]["mlff"]["energy_hartree"],
+                "dft_energy_hartree": pyscf_summary["energy_hartree"],
+                "rotational_constants_mhz": pyscf_summary["rotational_constants_mhz"],
+                "dipole_principal_debye": pyscf_summary["dipole_principal_debye"],
+                "n_imaginary_modes": pyscf_summary["n_imaginary_modes"],
+            }
+        )
+    else:
+        conf_root = payload / "refined_conformers"
+        conf_root.mkdir(exist_ok=True)
+        per_conf_summaries: list[tuple[int, Path, dict[str, Any]]] = []
+        for idx in selected_indices:
+            cdir = conf_root / f"conf-{idx + 1:03d}"
+            cdir.mkdir(exist_ok=True)
+            c_summary = refine_with_pyscf(
+                ensemble[idx],
+                cdir,
+                charge=charge,
+                multiplicity=multiplicity,
+                method=method,
+                basis=basis,
+                solvation=solvation,
+                solvent_name=solvent_name,
+                run_frequencies=run_frequencies,
+                cores=cores,
+            )
+            per_conf_summaries.append((idx, cdir, c_summary))
+            refined_records.append(
+                {
+                    "conformer_index": idx + 1,
+                    "source_xyz": results[idx]["xyz"],
+                    "refined_xyz": f"refined_conformers/conf-{idx + 1:03d}/refined.xyz",
+                    "mlff_energy_hartree": results[idx]["mlff"]["energy_hartree"],
+                    "dft_energy_hartree": c_summary["energy_hartree"],
+                    "rotational_constants_mhz": c_summary["rotational_constants_mhz"],
+                    "dipole_principal_debye": c_summary["dipole_principal_debye"],
+                    "n_imaginary_modes": c_summary["n_imaginary_modes"],
+                }
+            )
+        best_idx, best_dir, pyscf_summary = min(per_conf_summaries, key=lambda item: item[2]["energy_hartree"])
+        winner = best_idx
+        for fname in ("refined.xyz", "pyscf.json", "pyscf.log"):
+            src_f = best_dir / fname
+            if src_f.is_file():
+                shutil.copyfile(src_f, payload / fname)
+
+    # Compute exact Boltzmann weights at 298.15 K and 2.0 K (supersonic jet)
+    R_KCAL_MOL_K = 0.00198720425864083
+    min_dft_eh = min(r["dft_energy_hartree"] for r in refined_records)
+    for rec in refined_records:
+        rec["rel_energy_kcal_mol"] = (rec["dft_energy_hartree"] - min_dft_eh) * HARTREE_TO_KCAL
+    for temp_key, temp_k in (("boltzmann_weight_298K", 298.15), ("boltzmann_weight_2K", 2.0)):
+        raw_w = [math.exp(-r["rel_energy_kcal_mol"] / (R_KCAL_MOL_K * temp_k)) for r in refined_records]
+        z_sum = sum(raw_w) or 1.0
+        for rec, w in zip(refined_records, raw_w):
+            rec[temp_key] = w / z_sum
+    refined_records.sort(key=lambda r: r["dft_energy_hartree"])
+    save_json(
+        payload / "boltzmann_summary.json",
+        {
+            "schema": "cochem.boltzmann-conformers/1",
+            "energy_window_kcal_mol": window_limit,
+            "max_refine": refine_cap,
+            "refined_count": len(refined_records),
+            "method": pyscf_summary["method"],
+            "basis": pyscf_summary["basis"],
+            "temperatures_k": [298.15, 2.0],
+            "conformers": refined_records,
+        },
+    )
+
     save_json(
         payload / "ranking.json",
         {
             "backend": chosen_mlff,
             "model": ranking_model,
             "model_sha256": ranking_sha,
-            "selection": f"lowest {ranking_model} single-point energy; first CREST index breaks exact ties",
+            "energy_window_kcal_mol": window_limit,
+            "max_refine": refine_cap,
+            "refined_count": len(refined_records),
+            "selection": f"all conformers within {window_limit:.2f} kcal/mol of {ranking_model} minimum (up to {refine_cap}) refined at {pyscf_summary['method']}/{pyscf_summary['basis']}; lowest DFT energy selected",
             "selected": results[winner]["xyz"],
             "candidates": results,
         },
-    )
-
-    pyscf_summary = refine_with_pyscf(
-        ensemble[winner],
-        payload,
-        charge=charge,
-        multiplicity=multiplicity,
-        method=method,
-        basis=basis,
-        solvation=solvation,
-        solvent_name=solvent_name,
-        run_frequencies=run_frequencies,
-        cores=cores,
     )
 
     pkg_versions: dict[str, str] = {}
@@ -830,12 +985,14 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument("--charge", type=int, default=0, choices=list(V2_ALLOWED_CHARGES))
     parser.add_argument("--multiplicity", type=int, default=1, choices=list(V2_ALLOWED_MULTIPLICITIES))
     parser.add_argument("--mlff", default="auto", choices=["auto", "aimnet2", "mace"])
-    parser.add_argument("--method", default="B3LYP-D3BJ", help="PySCF method: RHF, UHF, B3LYP-D3BJ, wB97X-D3")
+    parser.add_argument("--method", default="B3LYP-D3BJ", help="PySCF method: RHF, UHF, B3LYP-D3BJ, r2SCAN-D4, wB97X-V, wB97M-V")
     parser.add_argument("--basis", default="def2-SVP", help="PySCF basis: STO-3G, def2-SVP, def2-TZVP, def2-TZVPP")
     parser.add_argument("--solvation", default="gas", choices=list(V2_ALLOWED_SOLVATIONS))
     parser.add_argument("--solvent-name", default=None, help="Solvent name when solvation is pcm/ddcosmo")
     parser.add_argument("--frequencies", action="store_true", help="Compute harmonic Hessian and imaginary mode count")
     parser.add_argument("--quick", action="store_true", help="Pass --quick to CREST 3.0.2 (off by default for full conformer search)")
+    parser.add_argument("--energy-window", type=float, default=4.0, help="MLFF energy window (kcal/mol) for multi-conformer DFT refinement (default: 4.0)")
+    parser.add_argument("--max-refine", type=int, default=5, help="Maximum conformers within energy window to refine with PySCF (default: 5)")
     parser.add_argument("--workflow-type", default="conformer", choices=list(V2_ALLOWED_WORKFLOW_TYPES))
     parser.add_argument("--course-id", default="CHEM312", choices=list(V2_ALLOWED_COURSE_IDS))
     parser.add_argument("--target-continuation", default="workstation", choices=list(V2_ALLOWED_TARGET_CONTINUATIONS))
@@ -883,6 +1040,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         student_id=args.student_id,
         cores=args.cores,
         quick=bool(args.quick),
+        energy_window_kcal=float(args.energy_window),
+        max_refine=int(args.max_refine),
     )
     print(json.dumps({"zip_path": str(zip_path), "sha256_path": str(sha_path), "archive_sha256": archive_sha}, indent=2))
     return 0

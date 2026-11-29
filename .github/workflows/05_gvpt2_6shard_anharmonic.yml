@@ -21,11 +21,11 @@ on:
         type: choice
         options: ['1', '2', '3']
       method:
-        description: CPU PySCF DFT method for equilibrium and displaced Hessians
+        description: CPU PySCF DFT method for equilibrium and displaced Hessians (Method Matrix v4; VV10 excluded on CPU 6-shard Hessians)
         required: true
         default: B3LYP-D3BJ
         type: choice
-        options: [B3LYP-D3BJ, wB97X-D3]
+        options: [B3LYP-D3BJ, r2SCAN-D4]
       basis:
         description: CPU PySCF basis set
         required: true
@@ -219,6 +219,7 @@ jobs:
                       "pre_optimized": pre_optimize,
                       "n_imaginary_modes": 0,
                       "harmonic_cm1": freqs,
+                      "masses_amu": masses_amu.tolist(),
                       "displacement_vectors": disp_ang.tolist(),
                       "dx_bohr": dx_bohr.tolist(),
                       "eq_hessian_q": eq_hess_q,

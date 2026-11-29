@@ -66,7 +66,7 @@ permissions:
 jobs:
   rxn_profile:
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
+    timeout-minutes: 180
     env:
       INPUT_DIR: ${{ inputs.input_dir }}
       INPUT_NAME: ${{ inputs.input_name }}
@@ -78,9 +78,9 @@ jobs:
       STAGE: ${{ inputs.stage }}
       COURSE_ID: ${{ inputs.course_id }}
       TARGET_CONTINUATION: ${{ inputs.target_continuation }}
-      OMP_NUM_THREADS: '2'
-      OPENBLAS_NUM_THREADS: '2'
-      MKL_NUM_THREADS: '2'
+      OMP_NUM_THREADS: '4'
+      OPENBLAS_NUM_THREADS: '4'
+      MKL_NUM_THREADS: '4'
       PYTHONUNBUFFERED: '1'
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
@@ -101,6 +101,7 @@ jobs:
           "$py" -m pip install -c "$RUNNER_TEMP/cpu-constraints.txt" --extra-index-url https://download.pytorch.org/whl/cpu \
             'git+https://github.com/ProfJJK-CoChem/CoChem-KINETIC.git@90c0de02c89cc3ff8bbcc6dfa85e766a1e4a3b97'
           "$py" -c 'import torch; assert torch.version.cuda is None'
+          "$py" -c 'from cochem_kinetic import rxn_profile; assert hasattr(rxn_profile, "resolve_dft_dispersion"), "CoChem-KINETIC pin must include VV10 Guard G7 commit (>= f872d7d) before running DF-wB97M-V"'
           "$RUNNER_TEMP/kinetic/bin/cochem-kinetic" rxn-profile --help > /dev/null
       - name: Stage normalized reaction-profile inputs
         run: |
@@ -139,7 +140,7 @@ jobs:
                   shutil.copyfile(cand, dst / opt_name)
           print("Staged inputs:", sorted(p.name for p in dst.glob("*.xyz")))
           PY
-      - name: Execute AIMNet2 CI-NEB, TS polish, IRC, and PySCF DF-wB97X-D3 + PCM
+      - name: Execute AIMNet2 CI-NEB, TS polish, IRC, and PySCF DF-wB97M-V + PCM
         run: |
           "$RUNNER_TEMP/kinetic/bin/cochem-kinetic" rxn-profile \
             --input-dir "$RUNNER_TEMP/rxn_input" \
@@ -148,6 +149,8 @@ jobs:
             --multiplicity "$MULTIPLICITY" \
             --solvent "$SOLVENT_NAME" \
             --temp-k "$TEMP_K" \
+            --xc wb97m_v \
+            --disp none \
             --basis "$DFT_BASIS" \
             --dft-engine cpu \
             --stage "$STAGE"
@@ -330,7 +333,8 @@ jobs:
           hessian_done = n_imag is not None
 
           if run_stage == "all":
-              method_label = "AIMNet2 + DF-wB97X-D3"
+              dft_reported = results_data.get("dft_method") or results_data.get("metadata", {}).get("dft_method") or "DF-wB97M-V"
+              method_label = f"AIMNet2 + {dft_reported}"
               basis_label = os.environ["DFT_BASIS"]
               solv_label = "pcm"
               solvent_label = os.environ["SOLVENT_NAME"]

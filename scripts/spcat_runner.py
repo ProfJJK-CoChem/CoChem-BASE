@@ -71,6 +71,63 @@ def compute_ray_asymmetry_parameter(a: float, b: float, c: float) -> float:
     return (2.0 * b - a - c) / (a - c)
 
 
+def compute_asymmetric_top_partition_function(
+    a_mhz: float,
+    b_mhz: float,
+    c_mhz: float,
+    temperature_k: float,
+    *,
+    j_max: int = 100,
+    symmetry_number: int = 1,
+) -> float:
+    """Compute exact quantum asymmetric-top rotational partition function Q_rot(T).
+
+    Diagonalizes the rigid-rotor Hamiltonian in the prolate symmetric-top basis (I^r)
+    for J = 0..j_max and sums (2J+1) * exp(-E_{J,tau} / k_B T). Falls back to the
+    exact high-T classical limit sqrt(pi * (k_B T / h)^3 / (A * B * C)) / sigma only
+    when the J=j_max tail has not converged below 1e-6 of Q.
+    """
+    import math
+    import numpy as np
+
+    # Exact CODATA 2018 k_B / h in MHz/K: 20836.61912 MHz/K
+    KB_OVER_H_MHZ_PER_K = 20836.61912332757
+    kbt_mhz = KB_OVER_H_MHZ_PER_K * float(temperature_k)
+    if kbt_mhz <= 0.0:
+        raise ValueError(f"temperature_k must be positive, got {temperature_k}")
+
+    b_bar = 0.5 * (b_mhz + c_mhz)
+    delta_bc = 0.25 * (b_mhz - c_mhz)
+    a_minus_bbar = a_mhz - b_bar
+
+    q_total = 0.0
+    converged = False
+    for j in range(0, j_max + 1):
+        dim = 2 * j + 1
+        ks = np.arange(-j, j + 1, dtype=np.float64)
+        jj1 = float(j * (j + 1))
+        h_mat = np.diag(b_bar * jj1 + a_minus_bbar * (ks * ks))
+        if abs(delta_bc) > 0.0 and dim > 2:
+            for idx in range(dim - 2):
+                k = ks[idx]
+                f_val = math.sqrt(
+                    (jj1 - k * (k + 1.0)) * (jj1 - (k + 1.0) * (k + 2.0))
+                )
+                h_mat[idx, idx + 2] = delta_bc * f_val
+                h_mat[idx + 2, idx] = delta_bc * f_val
+        eigvals = np.linalg.eigvalsh(h_mat)
+        contrib = float(dim) * float(np.sum(np.exp(-eigvals / kbt_mhz)))
+        q_total += contrib
+        if j >= 10 and contrib < 1e-10 * max(q_total, 1.0):
+            converged = True
+            break
+
+    if not converged:
+        q_classical = math.sqrt(math.pi * (kbt_mhz ** 3) / (a_mhz * b_mhz * c_mhz))
+        q_total = max(q_total, q_classical)
+    return q_total / max(1, int(symmetry_number))
+
+
 def _write_parquet_records(records: list[dict[str, Any]], out_p: Path) -> Path:
     """Lazy-import pandas/pyarrow only when Apache Parquet output is requested."""
     try:
@@ -130,9 +187,15 @@ def write_pickett_decks(
     ]
     var_path.write_text("\n".join(var_lines) + "\n", encoding="utf-8")
 
+    q_rot = compute_asymmetric_top_partition_function(
+        config.a_mhz,
+        config.b_mhz,
+        config.c_mhz,
+        config.temperature_k,
+    )
     int_lines = [
-        f"CoChem Dipole Setup T_rot={config.temperature_k:.2f} K",
-        f"   0   91   100.0000   0   30  -10.0  -10.0  {freq_max_ghz:.3f}  {config.temperature_k:.3f}",
+        f"CoChem Dipole Setup T_rot={config.temperature_k:.2f} K Q_rot={q_rot:.4f}",
+        f"   0   91 {q_rot:10.4f}   0   30  -10.0  -10.0  {freq_max_ghz:.3f}  {config.temperature_k:.3f}",
         f"   1   {config.mu_a:.4f}",
         f"   2   {config.mu_b:.4f}",
         f"   3   {config.mu_c:.4f}",

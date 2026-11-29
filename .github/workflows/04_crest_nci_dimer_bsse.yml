@@ -38,11 +38,17 @@ on:
         type: choice
         options: ['-2', '-1', '0', '1', '2']
       method:
-        description: CPU PySCF DFT method for counterpoise BSSE
+        description: CPU PySCF DFT method for 3-leg counterpoise BSSE (Method Matrix v4 T5-1h default wB97M-V)
         required: true
-        default: wB97X-D3
+        default: wB97M-V
         type: choice
-        options: [wB97X-D3, B3LYP-D3BJ]
+        options: [wB97M-V, wB97X-V, r2SCAN-D4, B3LYP-D3BJ]
+      opt_method:
+        description: CPU PySCF DFT dimer pre-optimization method before counterpoise BSSE (Method Matrix v4)
+        required: false
+        default: r2SCAN-D4
+        type: choice
+        options: [r2SCAN-D4, B3LYP-D3BJ, none]
       basis:
         description: CPU PySCF basis set
         required: true
@@ -79,7 +85,7 @@ permissions:
 jobs:
   nci_dimer_bsse:
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
+    timeout-minutes: 180
     env:
       XYZ: ${{ inputs.xyz }}
       MONOMER_A_ATOMS: ${{ inputs.monomer_a_atoms }}
@@ -88,14 +94,15 @@ jobs:
       MONOMER_A_CHARGE: ${{ inputs.monomer_a_charge }}
       MONOMER_B_CHARGE: ${{ inputs.monomer_b_charge }}
       METHOD: ${{ inputs.method }}
+      OPT_METHOD: ${{ inputs.opt_method }}
       BASIS: ${{ inputs.basis }}
       SOLVATION: ${{ inputs.solvation }}
       SOLVENT_NAME: ${{ inputs.solvent_name }}
       COURSE_ID: ${{ inputs.course_id }}
       TARGET_CONTINUATION: ${{ inputs.target_continuation }}
-      OMP_NUM_THREADS: '2'
-      OPENBLAS_NUM_THREADS: '2'
-      MKL_NUM_THREADS: '2'
+      OMP_NUM_THREADS: '4'
+      OPENBLAS_NUM_THREADS: '4'
+      MKL_NUM_THREADS: '4'
       PYTHONUNBUFFERED: '1'
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
@@ -163,32 +170,75 @@ jobs:
 
           ens = handoff.frames((bundle / "crest_conformers.xyz").read_text(encoding="utf-8"), energy=True, charge=charge, multiplicity=mult)
           best = ens[0]
-          (bundle / "refined.xyz").write_text(best["text"], encoding="utf-8")
 
           method_spec, basis_label = conformers.normalize_method_and_basis(os.environ["METHOD"], os.environ["BASIS"])
+          opt_method_raw = os.environ.get("OPT_METHOD", "r2SCAN-D4").strip()
           solv = os.environ["SOLVATION"]
           solvent_name = os.environ["SOLVENT_NAME"] if solv != "gas" else None
-          lib.num_threads(2)
+          n_threads = max(1, int(os.environ.get("OMP_NUM_THREADS", "4")))
+          lib.num_threads(n_threads)
 
-          atoms_all = list(zip(best["symbols"], best["coords"]))
+          pyscf_log_path = bundle / "pyscf.log"
+          dimer_opt_used = None
+          e_dimer_opt = None
+          if opt_method_raw.lower() != "none":
+              from pyscf.geomopt import geometric_solver
+
+              opt_spec, _ = conformers.normalize_method_and_basis(opt_method_raw, os.environ["BASIS"])
+              mol_opt_in = gto.M(
+                  atom=list(zip(best["symbols"], best["coords"])),
+                  unit="Angstrom",
+                  basis=basis_label,
+                  charge=charge,
+                  spin=mult - 1,
+                  verbose=4,
+                  output=str(pyscf_log_path),
+              )
+              mf_opt = conformers._build_pyscf_mf(mol_opt_in, opt_spec, solvation=solv, solvent_name=solvent_name)
+              opt_conv, mol_opt = geometric_solver.kernel(mf_opt, maxsteps=80, assert_convergence=True)
+              if not opt_conv:
+                  raise RuntimeError(f"PySCF {opt_spec['label']}/{basis_label} dimer optimization did not converge")
+              mf_opt_final = conformers._build_pyscf_mf(mol_opt, opt_spec, solvation=solv, solvent_name=solvent_name)
+              e_dimer_opt = float(mf_opt_final.kernel())
+              if not mf_opt_final.converged:
+                  raise RuntimeError("Optimized dimer SCF did not converge")
+              opt_coords = mol_opt.atom_coords(unit="Angstrom").tolist()
+              dimer_opt_used = f"{opt_spec['label']}/{basis_label}"
+              lines = [
+                  str(len(best["symbols"])),
+                  f"{e_dimer_opt:.14f} {dimer_opt_used} ({solv}) hartree; coordinates in angstrom",
+              ]
+              lines.extend(f"{s} {x:.12f} {y:.12f} {z:.12f}" for s, (x, y, z) in zip(best["symbols"], opt_coords))
+              (bundle / "refined.xyz").write_text("\n".join(lines) + "\n", encoding="utf-8")
+              atoms_all = list(zip(best["symbols"], opt_coords))
+          else:
+              (bundle / "refined.xyz").write_text(best["text"], encoding="utf-8")
+              atoms_all = list(zip(best["symbols"], best["coords"]))
+
           atoms_a = atoms_all[:na]
           atoms_b = atoms_all[na:]
           ghost_b = [(f"X-{s}", c) for s, c in atoms_b]
           ghost_a = [(f"X-{s}", c) for s, c in atoms_a]
 
-          def sp_energy(atom_list, q, spin=0):
-              mol = gto.M(atom=atom_list, unit="Angstrom", basis=basis_label, charge=q, spin=spin, verbose=2)
+          def sp_energy(atom_list, q, spin=0, leg_name="sp"):
+              leg_log = work / f"pyscf_{leg_name}.log"
+              mol = gto.M(atom=atom_list, unit="Angstrom", basis=basis_label, charge=q, spin=spin, verbose=4, output=str(leg_log))
               mf = conformers._build_pyscf_mf(mol, method_spec, solvation=solv, solvent_name=solvent_name)
               e = float(mf.kernel())
               if not mf.converged:
-                  raise RuntimeError("PySCF SCF failed to converge during counterpoise BSSE")
-              return e
+                  raise RuntimeError(f"PySCF SCF failed to converge during counterpoise BSSE leg {leg_name}")
+              rot_dip = conformers.compute_rotational_and_dipole_properties(mol, mf) if leg_name == "dimer" else None
+              if leg_log.is_file():
+                  with pyscf_log_path.open("a", encoding="utf-8") as out_fh:
+                      out_fh.write(f"\n=== Counterpoise BSSE Leg: {leg_name} ===\n")
+                      out_fh.write(leg_log.read_text(encoding="utf-8", errors="replace"))
+              return e, rot_dip
 
-          e_ab = sp_energy(atoms_all, charge, spin=mult - 1)
-          e_a_mon = sp_energy(atoms_a, qa, spin=0)
-          e_b_mon = sp_energy(atoms_b, qb, spin=0)
-          e_a_dcbs = sp_energy(atoms_a + ghost_b, qa, spin=0)
-          e_b_dcbs = sp_energy(ghost_a + atoms_b, qb, spin=0)
+          e_ab, dimer_props = sp_energy(atoms_all, charge, spin=mult - 1, leg_name="dimer")
+          e_a_mon, _ = sp_energy(atoms_a, qa, spin=0, leg_name="monomer_a")
+          e_b_mon, _ = sp_energy(atoms_b, qb, spin=0, leg_name="monomer_b")
+          e_a_dcbs, _ = sp_energy(atoms_a + ghost_b, qa, spin=0, leg_name="monomer_a_dcbs")
+          e_b_dcbs, _ = sp_energy(ghost_a + atoms_b, qb, spin=0, leg_name="monomer_b_dcbs")
 
           e_int_raw_eh = e_ab - (e_a_mon + e_b_mon)
           e_int_cp_eh = e_ab - (e_a_dcbs + e_b_dcbs)
@@ -198,6 +248,8 @@ jobs:
           bsse_report = {
               "method": method_spec["label"],
               "basis": basis_label,
+              "dimer_opt_method": dimer_opt_used,
+              "e_dimer_opt_hartree": e_dimer_opt,
               "solvation": solv,
               "solvent_name": solvent_name,
               "e_dimer_hartree": e_ab,
@@ -208,6 +260,7 @@ jobs:
               "e_int_raw_kcal_mol": e_int_raw_eh * eh_to_kcal,
               "e_int_counterpoise_kcal_mol": e_int_cp_eh * eh_to_kcal,
               "bsse_correction_kcal_mol": bsse_eh * eh_to_kcal,
+              **(dimer_props or {}),
           }
           conformers.save_json(bundle / "bsse_counterpoise.json", bsse_report)
 

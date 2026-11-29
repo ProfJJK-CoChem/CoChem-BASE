@@ -4,10 +4,10 @@ Welcome to **CHEM 312 / 312L Organic Chemistry II Laboratory** at **Cumberland U
 
 This is your **single end-to-end guide** from Day 1 through Milestone 4 (`M1`–`M4`). Every local WSL2 activation command, script path, CREST flag, and handoff step below matches the live `CoChem-BASE` repository verbatim.
 
-> **2026-11-27 Course Architecture & Boundaries (Read First):**
-> - **Primary Execution Stack (Local WSL2):** CHEM 312L runs locally in **WSL2 Ubuntu** (`source ~/CoChem_Workstation_Direct/activate_cochem_wsl.sh`) using authentic open-source engines (`PySCF`, `xTB`, `CREST 3.0.2`, `AIMNet2`, `SPCAT`, `TOPOS`, `TORQ`, `CoChem-KINETIC`).
-> - **Deprecated / Retired Compute Surfaces & `CoChem-CURE` Authority:** Legacy `classroom50`, GitHub Codespaces, and GitHub Actions compute workflows are **deprecated** in favor of local WSL2 execution (historical workflow references are kept at the bottom strictly for archival compatibility). **`ProfJJK-CoChem/CoChem-CURE`** is the authoritative source of truth for course profiles, milestones, and pathways (loaded dynamically when you answer **Yes** to *"Is this a course?"* in `CoChem-BASE` `1 · Setup` or `python -m cochem_base.course_loader`; this file is a local reference mirror), and `CoChem-ORACLE` is redesigned as the **zero-LLM Student Data Auditing Model**.
-> - **All Submissions Go to Canvas:** Every Milestone PDF (`M1`–`M4`) and verified `cochem.student-handoff/2` `.zip` + `.zip.sha256` bundle is submitted through your **Canvas** assignment.
+> **Spring 2027 Course Architecture & Boundaries (Read First):**
+> - **Primary Classroom Stack (Public Fork GitHub Actions + Browser Codespaces):** CHEM 312L runs on your **Public Fork of `ProfJJK-CoChem/CoChem-BASE`** using **GitHub Actions** (`workflow_dispatch`, 4-thread CPU PySCF/CREST/AIMNet2 runners) for heavy DFT, counterpoise BSSE, 6-shard Barone GVPT2 (`timeout-minutes: 300`, `OMP_NUM_THREADS=4`), reaction profiles, and SPCAT predictions, paired with **GitHub Codespaces** (or optional local **WSL2 Ubuntu** via `source ~/CoChem_Workstation_Direct/activate_cochem_wsl.sh`) for M2–M4 local Python analysis scripts and Voilà visualization.
+> - **Validated Method Matrix v4 DFT Defaults (Zero Licensed Engines):** CHEM 312L uses **open-source engines only** (`PySCF 2.14.0`, `xTB`, `CREST 3.0.2`, `AIMNet2`, `calpgm spcat/spfit`, `CoChem-KINETIC`). Validated DFT methods are **`B3LYP-D3BJ`** and **`r2SCAN-D4`** (fast geometry optimization & 6-shard GVPT2 Hessians) plus **`wB97M-V`** / **`wB97X-V`** (range-separated VV10 nonlocal correlation for 3-leg counterpoise BSSE and PCM reaction barrier single points).
+> - **`CoChem-CURE` Authority & Canvas Submission:** **`ProfJJK-CoChem/CoChem-CURE`** is the authoritative source of course profiles and milestones (`CoChem-ORACLE` performs zero-LLM Student Data Auditing Model checks). Every Milestone PDF (`M1`–`M4`) and verified `cochem.student-handoff/2` `.zip` + `.zip.sha256` bundle is submitted through your **Canvas** assignment.
 > - **Standardized Lab Conventions:** Nicolet iS50 diamond ATR-FTIR spectra are recorded at **`0.5 cm^-1` resolution** (`n_1 = 2.417`, `45.0 deg`). Your AI disclosure log is **`AI_Usage_Log.md`** (starter template committed at the root of `CoChem-BASE`).
 
 ---
@@ -231,20 +231,20 @@ python student/handoff.py path/to/CoChem-bundle.zip \
 
 ---
 
-## Deprecated / Legacy GitHub Actions Workflows (Historical Archive Reference Only)
+## Active GitHub Actions Workflows (`workflow_dispatch` on Public Fork)
 
-> **Deprecated Notice:** GitHub Actions compute runners, GitHub Codespaces, and `classroom50` are **deprecated** for CHEM 312L. Execute all calculations locally in WSL2 above. The historical `workflow_dispatch` filenames below are retained strictly for reading archived artifacts:
-> - `student_conformers.yml` (legacy M1 conformer workflow)
-> - `04_crest_nci_dimer_bsse.yml` (legacy M3 dimer NCI & counterpoise BSSE workflow)
-> - `05_gvpt2_6shard_anharmonic.yml` (legacy M3 6-shard GVPT2 workflow)
-> - `06_aimnet2_neb_pyscf_rxn_profile.yml` (legacy Week 10 NAS reaction-profile workflow)
-> - `07_spcat_8_18ghz_prediction.yml` (legacy M4 8–18 GHz SPCAT prediction workflow)
+> **Primary Classroom Compute Workflows:** Trigger each workflow from the **Actions** tab of your Public Fork of `CoChem-BASE` (4-thread CPU runners, Method Matrix v4 defaults, verified `cochem.student-handoff/2` ZIP + `.sha256` artifacts):
+> - `student_conformers.yml` — M1 conformers (CREST 3.0.2 + AIMNet2/MACE + multi-conformer `< 4 kcal/mol` DFT refinement, Boltzmann `298.15 K`/`2.0 K`, `A_e/B_e/C_e`, dipole; `timeout: 180 min`, `4` threads)
+> - `04_crest_nci_dimer_bsse.yml` — M3 1:1 NCI dimer (`r2SCAN-D4` DFT optimization + `wB97M-V` 3-leg Boys–Bernardi counterpoise BSSE; `timeout: 180 min`, `4` threads)
+> - `05_gvpt2_6shard_anharmonic.yml` — M3 6-shard Barone GVPT2 (`B3LYP-D3BJ` or `r2SCAN-D4`, `timeout: 300 min/shard`, `4` threads, outputting anharmonic fundamentals, $\Delta B_{\text{vib}}$, $A_0/B_0/C_0$, and Watson quartic distortion)
+> - `06_aimnet2_neb_pyscf_rxn_profile.yml` — Week 10 NAS reaction profile (AIMNet2 CI-NEB/TS/IRC + PySCF `DF-wB97M-V` + PCM; `timeout: 180 min`, `4` threads)
+> - `07_spcat_8_18ghz_prediction.yml` — M4 8–18 GHz CP-FTMW SPCAT prediction (`T_rot = 2.0 K`, exact quantum $Q_{\text{rot}}(T)$, Watson A-reduction)
 
 ---
 
 ## Pre-Submission Checklist (Every Milestone `M1`–`M4`)
 
-1. All calculations ran authentically in local WSL2 (`source ~/CoChem_Workstation_Direct/activate_cochem_wsl.sh`).
+1. All calculations ran authentically via Public Fork GitHub Actions / Browser Codespaces (or verified local WSL2).
 2. Local Commit SHA and `FactLedger` SHA-256 are pasted into your Milestone PDF.
 3. `python scripts/fact_ledger.py --verify results/FactLedger.json` prints `"verified": true`.
 4. `python student/handoff.py <bundle.zip> --sidecar <bundle.zip.sha256> --stage ./received` exits `0`.

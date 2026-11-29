@@ -27,11 +27,11 @@ on:
         type: choice
         options: [auto, aimnet2, mace]
       method:
-        description: CPU PySCF electronic-structure method
+        description: CPU PySCF electronic-structure method (Method Matrix v4 validated)
         required: true
         default: B3LYP-D3BJ
         type: choice
-        options: [B3LYP-D3BJ, wB97X-D3, RHF]
+        options: [B3LYP-D3BJ, r2SCAN-D4, wB97M-V, wB97X-V, RHF]
       basis:
         description: CPU PySCF basis set
         required: true
@@ -54,6 +54,16 @@ on:
         required: false
         default: false
         type: boolean
+      energy_window_kcal:
+        description: MLFF conformer energy window (kcal/mol) for multi-conformer DFT refinement & Boltzmann weighting
+        required: false
+        default: '4.0'
+        type: string
+      max_refine:
+        description: Maximum conformers within energy window to refine with PySCF
+        required: false
+        default: '5'
+        type: string
       course_id:
         description: Course identifier (Tennessee Tech University)
         required: true
@@ -73,7 +83,7 @@ permissions:
 jobs:
   calculate:
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 180
     env:
       XYZ: ${{ inputs.xyz }}
       CHARGE: ${{ inputs.charge }}
@@ -84,11 +94,13 @@ jobs:
       SOLVATION: ${{ inputs.solvation }}
       SOLVENT_NAME: ${{ inputs.solvent_name }}
       RUN_FREQUENCIES: ${{ inputs.frequencies }}
+      ENERGY_WINDOW_KCAL: ${{ inputs.energy_window_kcal }}
+      MAX_REFINE: ${{ inputs.max_refine }}
       COURSE_ID: ${{ inputs.course_id }}
       TARGET_CONTINUATION: ${{ inputs.target_continuation }}
-      OMP_NUM_THREADS: '2'
-      OPENBLAS_NUM_THREADS: '2'
-      MKL_NUM_THREADS: '2'
+      OMP_NUM_THREADS: '4'
+      OPENBLAS_NUM_THREADS: '4'
+      MKL_NUM_THREADS: '4'
       OMP_STACKSIZE: 512M
       PYTHONUNBUFFERED: '1'
     steps:
@@ -145,7 +157,9 @@ jobs:
             --solvent-name "$SOLVENT_NAME" \
             --course-id "$COURSE_ID" \
             --target-continuation "$TARGET_CONTINUATION" \
-            --cores 2 \
+            --cores 4 \
+            --energy-window "$ENERGY_WINDOW_KCAL" \
+            --max-refine "$MAX_REFINE" \
             $freq_flag
       - name: Verify sealed cochem.student-handoff/2 archive with pure stdlib CLI
         run: |

@@ -31,6 +31,28 @@ import numpy as np
 
 DEFAULT_N_SHARDS = 6
 HARTREE_TO_CM1 = 219474.63136320
+# Exact CODATA constants for rotational-vibrational spectroscopy:
+# B_unit = h / (8 * pi^2 * c) in cm^-1 * amu * Angstrom^2
+B_UNIT_CM1_AMU_A2 = 16.857629206
+CM1_TO_MHZ = 29979.2458
+CM1_TO_KHZ = 29979245.8
+BOHR_TO_ANGSTROM = 0.529177210903
+AMU_TO_ELECTRON_MASS = 1822.888486209
+
+# Standard atomic weights (amu) fallback when masses_amu is not embedded in plan
+STANDARD_ATOMIC_MASSES_AMU: dict[str, float] = {
+    "H": 1.00794,
+    "B": 10.811,
+    "C": 12.0107,
+    "N": 14.0067,
+    "O": 15.9994,
+    "F": 18.9984032,
+    "Si": 28.0855,
+    "P": 30.973762,
+    "S": 32.065,
+    "Cl": 35.453,
+    "Br": 79.904,
+}
 
 
 def parse_harmonic_frequencies_cm1(raw_freqs: Sequence[Any]) -> list[float]:
@@ -142,6 +164,7 @@ def build_gvpt2_plan(
     harmonic_cm1: list[float] | None = None
     eq_hessian_q: list[list[float]] | None = None
     dx_bohr: list[list[float]] | None = None
+    masses_amu: list[float] | None = None
     disp_vectors: list[np.ndarray] = []
 
     if normal_modes_json is not None:
@@ -163,6 +186,8 @@ def build_gvpt2_plan(
                     f"Expected dx_bohr shape {(len(harmonic_cm1), 3 * n_atoms)}, got {dx_arr.shape}."
                 )
             dx_bohr = dx_arr.tolist()
+        if "masses_amu" in nm_data and nm_data["masses_amu"] is not None:
+            masses_amu = [float(m) for m in nm_data["masses_amu"]]
         coord_basis = "normal_mode"
     else:
         for atom_idx in range(n_atoms):
@@ -213,6 +238,8 @@ def build_gvpt2_plan(
         "equilibrium_xyz_sha256": sha256_file(resolved_xyz),
         "equilibrium_comment": comment,
         "symbols": symbols,
+        "eq_coords_ang": coords.tolist(),
+        "masses_amu": masses_amu,
         "n_atoms": n_atoms,
         "n_modes": n_modes,
         "total_displacements": 2 * n_modes,
@@ -382,6 +409,215 @@ def compute_gvpt2_from_reduced_hessians(
         "zpve_harmonic_cm1": zpve_harm,
         "zpve_anharmonic_cm1": zpve_anharm,
         "fermi_resonances": fermi_resonances,
+        "_phi3_tensor": phi3,
+    }
+
+
+def compute_rovibrational_constants(
+    symbols: Sequence[str],
+    eq_coords_ang: np.ndarray,
+    harmonic_cm1: Sequence[float],
+    dx_bohr: np.ndarray,
+    phi3_cm1: np.ndarray,
+    *,
+    masses_amu: Sequence[float] | None = None,
+) -> dict[str, Any]:
+    """Compute equilibrium (A_e, B_e, C_e), VPT2 alpha_k, Delta B_vib, (A_0, B_0, C_0),
+    and Watson A-/S-reduction quartic centrifugal distortion constants (I^r representation).
+
+    Implements Mills (1972) / Barone (2005) vibration-rotation coupling with exact
+    resonance-free Watson Coriolis summation for Delta B_vib, and Kivelson-Wilson /
+    Watson (1977) quartic distortion from equilibrium inertia derivatives a_k^(ab).
+    """
+    coords = np.asarray(eq_coords_ang, dtype=np.float64)
+    n_at = len(symbols)
+    if coords.shape != (n_at, 3):
+        raise ValueError(f"Expected eq_coords_ang shape {(n_at, 3)}, got {coords.shape}")
+    if masses_amu is not None and len(masses_amu) == n_at:
+        masses = np.asarray(masses_amu, dtype=np.float64)
+    else:
+        masses = np.asarray([STANDARD_ATOMIC_MASSES_AMU.get(s, 12.0) for s in symbols], dtype=np.float64)
+
+    omega = np.asarray(harmonic_cm1, dtype=np.float64)
+    n_modes = int(omega.size)
+    dx = np.asarray(dx_bohr, dtype=np.float64)
+    if dx.shape != (n_modes, 3 * n_at):
+        raise ValueError(f"Expected dx_bohr shape {(n_modes, 3 * n_at)}, got {dx.shape}")
+
+    # Shift to center of mass and diagonalize equilibrium inertia tensor (I_a <= I_b <= I_c)
+    com = np.sum(coords * masses[:, None], axis=0) / float(np.sum(masses))
+    rel = coords - com[None, :]
+    inertia = np.zeros((3, 3), dtype=np.float64)
+    for m_i, r_i in zip(masses, rel):
+        inertia += m_i * (float(np.dot(r_i, r_i)) * np.eye(3) - np.outer(r_i, r_i))
+    eigvals, eigvecs = np.linalg.eigh(inertia)
+    order = np.argsort(eigvals)
+    I_pa = eigvals[order]  # [I_a, I_b, I_c] in amu * A^2
+    axes = eigvecs[:, order]
+    if np.linalg.det(axes) < 0.0:
+        axes[:, 2] *= -1.0
+    if float(I_pa[0]) < 1e-6:
+        return {"status": "LINEAR_NOT_SUPPORTED"}
+
+    r_pa = rel @ axes  # (n_at, 3) in principal axes [a, b, c] (Angstrom)
+    B_e_cm1 = B_UNIT_CM1_AMU_A2 / I_pa  # [A_e, B_e, C_e] in cm^-1
+    B_e_mhz = B_e_cm1 * CM1_TO_MHZ
+
+    # Reconstruct dimensionless unit-norm mass-weighted eigenvectors L_mw in principal-axis frame
+    omega_au = omega / HARTREE_TO_CM1
+    sqrt_m_me = np.repeat(np.sqrt(masses * AMU_TO_ELECTRON_MASS), 3)
+    l_mw_cart = dx * (np.sqrt(omega_au)[:, None] * sqrt_m_me[None, :])
+    l_mw_cart /= np.linalg.norm(l_mw_cart, axis=1, keepdims=True)
+    # Rotate each atom's 3-vector from lab Cartesian to principal-axis frame
+    l_pa = np.einsum("kia,ab->kib", l_mw_cart.reshape(n_modes, n_at, 3), axes)  # (n_modes, n_at, 3)
+
+    # Inertia derivatives a_k^(alpha, beta) in amu^(1/2) * Angstrom
+    sqrt_m = np.sqrt(masses)
+    a_ten = np.zeros((n_modes, 3, 3), dtype=np.float64)
+    for k in range(n_modes):
+        for alpha in range(3):
+            for beta in range(3):
+                if alpha == beta:
+                    other = [g for g in range(3) if g != alpha]
+                    a_ten[k, alpha, alpha] = 2.0 * float(
+                        np.sum(sqrt_m * (r_pa[:, other[0]] * l_pa[k, :, other[0]] + r_pa[:, other[1]] * l_pa[k, :, other[1]]))
+                    )
+                else:
+                    a_ten[k, alpha, beta] = -float(
+                        np.sum(sqrt_m * (r_pa[:, alpha] * l_pa[k, :, beta] + r_pa[:, beta] * l_pa[k, :, alpha]))
+                    )
+
+    # Coriolis coupling constants zeta_{kl}^(alpha)
+    zeta = np.zeros((3, n_modes, n_modes), dtype=np.float64)
+    eps_pairs = ((0, 1, 2), (1, 2, 0), (2, 0, 1))
+    for alpha, b1, b2 in eps_pairs:
+        zeta[alpha] = np.einsum("ki,li->kl", l_pa[:, :, b1], l_pa[:, :, b2]) - np.einsum(
+            "ki,li->kl", l_pa[:, :, b2], l_pa[:, :, b1]
+        )
+
+    # Vibration-rotation interaction constants alpha_k^(beta) (cm^-1 -> MHz)
+    alpha_cm1 = np.zeros((n_modes, 3), dtype=np.float64)
+    delta_b_vib_cm1 = np.zeros(3, dtype=np.float64)
+    inv_sqrt_2b = 1.0 / math.sqrt(2.0 * B_UNIT_CM1_AMU_A2)
+
+    for beta in range(3):
+        b_sq = float(B_e_cm1[beta] ** 2)
+        for k in range(n_modes):
+            wk = float(omega[k])
+            # 1. Inertial derivative term
+            inert_term = sum(0.75 * (float(a_ten[k, beta, g]) ** 2) / float(I_pa[g]) for g in range(3))
+            # 2. Coriolis term (deperturbed for near-degenerate |wk - wl| < 10 cm^-1)
+            cor_term = 0.0
+            for l_idx in range(n_modes):
+                if l_idx == k:
+                    continue
+                wl = float(omega[l_idx])
+                z_sq = float(zeta[beta, k, l_idx] ** 2)
+                if z_sq < 1e-16:
+                    continue
+                if abs(wk - wl) < 10.0:
+                    cor_term += z_sq * (-1.0 + 2.0 * wk / (wk + wl))
+                else:
+                    cor_term += z_sq * (3.0 * wk * wk + wl * wl) / (wk * wk - wl * wl)
+            # 3. Cubic anharmonicity term (exact dimensionless phi_{kkl} in cm^-1)
+            anh_term = -b_sq * inv_sqrt_2b * sum(
+                float(a_ten[l_idx, beta, beta]) * float(phi3_cm1[k, k, l_idx]) / (float(omega[l_idx]) ** 1.5)
+                for l_idx in range(n_modes)
+            )
+            alpha_cm1[k, beta] = (-2.0 * b_sq / wk) * (inert_term + cor_term) + anh_term
+
+        # Exact resonance-free Delta B_vib^(beta) = -0.5 * sum_k alpha_k^(beta):
+        # For every pair (k < l), (1/wk)*(3wk^2+wl^2)/(wk^2-wl^2) + (1/wl)*(3wl^2+wk^2)/(wl^2-wk^2)
+        # simplifies identically to -(wk - wl)^2 / (wk * wl * (wk + wl)) (zero pole!).
+        inert_sum = sum(
+            (-2.0 * b_sq / float(omega[k])) * sum(0.75 * (float(a_ten[k, beta, g]) ** 2) / float(I_pa[g]) for g in range(3))
+            for k in range(n_modes)
+        )
+        cor_pair_sum = 0.0
+        for k in range(n_modes):
+            wk = float(omega[k])
+            for l_idx in range(k + 1, n_modes):
+                wl = float(omega[l_idx])
+                z_sq = float(zeta[beta, k, l_idx] ** 2)
+                cor_pair_sum += (-2.0 * b_sq) * z_sq * (-((wk - wl) ** 2) / (wk * wl * (wk + wl)))
+        anh_sum = sum(
+            -b_sq * inv_sqrt_2b * float(a_ten[l_idx, beta, beta]) * float(phi3_cm1[k, k, l_idx]) / (float(omega[l_idx]) ** 1.5)
+            for k in range(n_modes)
+            for l_idx in range(n_modes)
+        )
+        delta_b_vib_cm1[beta] = -0.5 * (inert_sum + cor_pair_sum + anh_sum)
+
+    alpha_mhz = alpha_cm1 * CM1_TO_MHZ
+    delta_b_vib_mhz = delta_b_vib_cm1 * CM1_TO_MHZ
+    B_0_mhz = B_e_mhz + delta_b_vib_mhz
+
+    # Quartic centrifugal distortion tensor tau_{a,b,g,d} in cm^-1 -> kHz
+    # tau_{abgd} = -4 * B_unit^3 / (I_a I_b I_g I_d) * sum_k a_k^(ab) a_k^(gd) / omega_k^2
+    prefac = -4.0 * (B_UNIT_CM1_AMU_A2 ** 3)
+    inv_w2 = 1.0 / (omega * omega)
+
+    def _tau_khz(i1: int, i2: int, i3: int, i4: int) -> float:
+        s = float(np.sum(a_ten[:, i1, i2] * a_ten[:, i3, i4] * inv_w2))
+        return (prefac / float(I_pa[i1] * I_pa[i2] * I_pa[i3] * I_pa[i4])) * s * CM1_TO_KHZ
+
+    # I^r representation mapping: z = a (0), x = b (1), y = c (2)
+    ix, iy, iz = 1, 2, 0
+    T_xx = 0.25 * _tau_khz(ix, ix, ix, ix)
+    T_yy = 0.25 * _tau_khz(iy, iy, iy, iy)
+    T_zz = 0.25 * _tau_khz(iz, iz, iz, iz)
+    T_xy = 0.25 * (_tau_khz(ix, ix, iy, iy) + 2.0 * _tau_khz(ix, iy, ix, iy))
+    T_xz = 0.25 * (_tau_khz(ix, ix, iz, iz) + 2.0 * _tau_khz(ix, iz, ix, iz))
+    T_yz = 0.25 * (_tau_khz(iy, iy, iz, iz) + 2.0 * _tau_khz(iy, iz, iy, iz))
+
+    # Watson S-reduction (kHz): D_J, D_JK, D_K, d_1, d_2
+    D_J_s = -(3.0 * T_xx + 3.0 * T_yy + 2.0 * T_xy) / 8.0
+    D_JK_s = -(T_xz + T_yz) - 2.0 * D_J_s
+    D_K_s = -T_zz - D_J_s - D_JK_s
+    R_6 = (T_xx + T_yy - 2.0 * T_xy) / 16.0
+    d1_s = 0.25 * (T_xx - T_yy)
+    d2_s = -R_6
+
+    # Watson A-reduction (kHz): Delta_J, Delta_JK, Delta_K, delta_J, delta_K
+    # Exact Watson (1977) relation: Delta_J = D_J - 2*R_6, Delta_JK = D_JK + 12*R_6, Delta_K = D_K - 10*R_6
+    Delta_J_a = D_J_s - 2.0 * R_6
+    Delta_JK_a = D_JK_s + 12.0 * R_6
+    Delta_K_a = D_K_s - 10.0 * R_6
+    delta_J_a = -0.25 * (T_xx - T_yy)
+    bx, by, bz = float(B_e_cm1[ix]), float(B_e_cm1[iy]), float(B_e_cm1[iz])
+    if abs(bx - by) > 1e-12:
+        sigma_w = (2.0 * bz - bx - by) / (bx - by)
+        delta_K_a = -0.5 * (T_xz - T_yz) - delta_J_a - 4.0 * sigma_w * R_6
+    else:
+        delta_K_a = 0.0
+
+    return {
+        "status": "COMPLETE",
+        "representation": "I^r",
+        "B_e_mhz": {"A": float(B_e_mhz[0]), "B": float(B_e_mhz[1]), "C": float(B_e_mhz[2])},
+        "delta_B_vib_mhz": {
+            "Delta_A_vib": float(delta_b_vib_mhz[0]),
+            "Delta_B_vib": float(delta_b_vib_mhz[1]),
+            "Delta_C_vib": float(delta_b_vib_mhz[2]),
+        },
+        "B_0_mhz": {"A": float(B_0_mhz[0]), "B": float(B_0_mhz[1]), "C": float(B_0_mhz[2])},
+        "alpha_mhz": [
+            {"mode_index": k, "omega_cm1": float(omega[k]), "alpha_A": float(alpha_mhz[k, 0]), "alpha_B": float(alpha_mhz[k, 1]), "alpha_C": float(alpha_mhz[k, 2])}
+            for k in range(n_modes)
+        ],
+        "quartic_distortion_A_reduction_khz": {
+            "Delta_J": float(Delta_J_a),
+            "Delta_JK": float(Delta_JK_a),
+            "Delta_K": float(Delta_K_a),
+            "delta_J": float(delta_J_a),
+            "delta_K": float(delta_K_a),
+        },
+        "quartic_distortion_S_reduction_khz": {
+            "D_J": float(D_J_s),
+            "D_JK": float(D_JK_s),
+            "D_K": float(D_K_s),
+            "d_1": float(d1_s),
+            "d_2": float(d2_s),
+        },
     }
 
 
@@ -481,6 +717,26 @@ def aggregate_shards(
                 fermi_delta_cm1=fermi_delta_cm1,
                 fermi_martin_cm1=fermi_martin_cm1,
             )
+            phi3_tensor = gvpt2_res.pop("_phi3_tensor", None)
+            if (
+                phi3_tensor is not None
+                and plan.get("dx_bohr") is not None
+                and plan.get("symbols") is not None
+            ):
+                eq_coords = plan.get("eq_coords_ang")
+                if eq_coords is None and plan.get("equilibrium_xyz"):
+                    eq_p = Path(plan["equilibrium_xyz"])
+                    if eq_p.is_file():
+                        _, eq_coords, _ = parse_xyz_single(eq_p)
+                if eq_coords is not None:
+                    gvpt2_res["rotational_spectroscopy"] = compute_rovibrational_constants(
+                        symbols=plan["symbols"],
+                        eq_coords_ang=np.asarray(eq_coords, dtype=np.float64),
+                        harmonic_cm1=harmonic_cm1,
+                        dx_bohr=np.asarray(plan["dx_bohr"], dtype=np.float64),
+                        phi3_cm1=phi3_tensor,
+                        masses_amu=plan.get("masses_amu"),
+                    )
             gvpt2_res["status"] = "COMPLETE"
             manifest["status"] = "COMPLETE"
             manifest["gvpt2_results"] = gvpt2_res

@@ -28,7 +28,6 @@ for rel in (
     "scripts/setup_devcontainer.sh",
     "scripts/module-distribution.json",
     "pyproject.toml",
-    ".devcontainer/devcontainer.json",
 ):
     p = root / rel
     if p.is_file():
@@ -204,7 +203,10 @@ fi
 [ -x "$ui_env_bin/cochem-scribe" ] && ln -sf "$ui_env_bin/cochem-scribe" "$artifact_bin/cochem-scribe"
 [ -x "$geom_env/bin/cochem-geom" ] && ln -sf "$geom_env/bin/cochem-geom" "$artifact_bin/cochem-geom"
 
-# Expose cochem-spycfit on PATH: delegates to optional CoChem-SPYFY if installed, else scripts/spcat_runner.py.
+# Expose cochem-spycfit on PATH: delegates to optional CoChem-SPYFY if installed, else workspace or bundled spcat_runner.py.
+if [ -f "$repo_root/scripts/spcat_runner.py" ]; then
+  cp -f -- "$repo_root/scripts/spcat_runner.py" "$artifact_bin/spcat_runner.py"
+fi
 rm -f -- "$artifact_bin/cochem-spycfit"
 cat > "$artifact_bin/cochem-spycfit" <<EOF
 #!/usr/bin/env bash
@@ -212,7 +214,13 @@ set -euo pipefail
 if [ -x "$artifact_bin/cochem-spyfy" ]; then
   exec "$artifact_bin/cochem-spyfy" "\$@"
 fi
-exec "$ui_env_bin/python" -B "$repo_root/scripts/spcat_runner.py" "\$@"
+for candidate in "\${PWD}/scripts/spcat_runner.py" "$artifact_bin/spcat_runner.py"; do
+  if [ -f "\$candidate" ]; then
+    exec "$ui_env_bin/python" -B "\$candidate" "\$@"
+  fi
+done
+echo "spcat_runner.py not found in workspace or $artifact_bin" >&2
+exit 1
 EOF
 chmod 0755 "$artifact_bin/cochem-spycfit"
 

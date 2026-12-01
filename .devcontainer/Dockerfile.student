@@ -28,6 +28,7 @@ USER vscode
 RUN COCHEM_SKIP_DASHBOARD_START=1 \
     COCHEM_FORCE_DEVCONTAINER_SETUP=1 \
     bash /tmp/cochem_prebuild_src/scripts/setup_devcontainer.sh \
+    && /home/vscode/CoChem_Artifacts/ui-env/bin/python -m pip install --no-cache-dir --no-deps --force-reinstall /tmp/cochem_prebuild_src \
     && rm -rf /tmp/cochem_prebuild_src /tmp/cochem* /home/vscode/.cache
 
 ENV PATH="/home/vscode/CoChem_Artifacts/bin:/home/vscode/CoChem_Artifacts/ui-env/bin:${PATH}"

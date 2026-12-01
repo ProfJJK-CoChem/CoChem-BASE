@@ -3,7 +3,7 @@
   "files": {
     ".cochem/student-actions-admission.json": "8b5fb21585563c78e073df98df5b40d69b2f91c88b018612dbb2c69a40d39d91",
     ".devcontainer/Dockerfile": "eeef7e14d1b5558dde1fd1dcb52dc4a4d4a116195db486aa625a3a522860a90f",
-    ".devcontainer/Dockerfile.student": "bf5b41f44c5b65f608400b71249359f16e7924164d1940a2ac4b7f7d274c44c2",
+    ".devcontainer/Dockerfile.student": "0da18550f3dfb770f277550d6bfba9fb9bfa1dc27ad3aa5c01dd08d9d10409f8",
     ".devcontainer/devcontainer.json": "97f4f22aa764ad1ab95d005a66eae1c84fd6d8633a86f534129380902d245b51",
     ".devcontainer/setup_tmpfs.sh": "6b0c13cf51ebd5bf719b8b8ecb0e6d10ad3892b5c2ae471b3bac7e15883610af",
     ".gitattributes": "acb8f8602e8028ccee1406adfa8430827b95ab498435c90c1e82845bbf42b1e8",
@@ -97,7 +97,7 @@
     "scripts/module-distribution-expert-main-6160117.json": "de1e7e7ec0ed037fbdb4eaa72318f5fa0bebf12558affae2bb92228019ec4b30",
     "scripts/module-distribution-expert-main-828e759.json": "49c303d3f9074ef09f1a1e2bfb5b9a708a7d2948850135b5b6d95cceb0da9a82",
     "scripts/module-distribution-legacy-kit-1.0.1.json": "64058c414416deebb8d13468e656d6b69e01e0cbf4d7f85663d7ac74a3c65678",
-    "scripts/module-distribution.json": "f39daf3f9f6f2a625c9c4301c84680fcfed5f483e11215de83a567df0c239c84",
+    "scripts/module-distribution.json": "455d9674c966f6620c32b1ebe85cc95b954840f225b885d26c79563d51b6ff47",
     "scripts/module_adapter_topos.py": "b55cde3271c083ca838346c36a0fb982547a64c4d1071cc0745c3b85c203ae9d",
     "scripts/module_adapter_torq.py": "6ab5612d40fe9c3c31c115b20e86e26ba5bd783722e7441aee7c8b20557351d8",
     "scripts/module_request.py": "6c39c38408823ad4eaf652da7412636aef82fc58f8fb7082957242351e3b5534",

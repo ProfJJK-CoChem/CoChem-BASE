@@ -104,6 +104,21 @@ SOLVENT_DIELECTRICS: dict[str, float] = {
 
 HARTREE_TO_EV = 27.211386245988
 BOHR_TO_ANGSTROM = 0.529177210903
+V2_MAX_REFINE = 25
+
+
+def validate_refinement_bounds(energy_window_kcal: float, max_refine: int) -> tuple[float, int]:
+    """Fail closed on non-finite/negative energy windows or out-of-range max_refine values."""
+    if isinstance(energy_window_kcal, bool) or not isinstance(energy_window_kcal, (int, float)):
+        raise ValueError(f"energy_window_kcal must be a finite non-negative number, got {energy_window_kcal!r}")
+    window_limit = float(energy_window_kcal)
+    if not math.isfinite(window_limit) or window_limit < 0.0:
+        raise ValueError(f"energy_window_kcal must be finite and >= 0.0, got {energy_window_kcal!r}")
+    if isinstance(max_refine, bool) or not isinstance(max_refine, int):
+        raise ValueError(f"max_refine must be an integer in 1..{V2_MAX_REFINE}, got {max_refine!r}")
+    if not (1 <= max_refine <= V2_MAX_REFINE):
+        raise ValueError(f"max_refine must be in 1..{V2_MAX_REFINE}, got {max_refine!r}")
+    return window_limit, max_refine
 
 
 def save_json(path: Path, data: Any) -> None:
@@ -244,11 +259,15 @@ def _probe_binary_version(exe_path: str) -> str | None:
     except OSError:
         return None
     combined = "\n".join(part for part in (proc.stdout, proc.stderr) if part)
+    non_border: list[str] = []
     for line in combined.splitlines():
         cleaned = line.strip()
-        if cleaned:
+        if not cleaned or not any(ch.isalnum() for ch in cleaned):
+            continue
+        if "version" in cleaned.lower():
             return cleaned[:200]
-    return None
+        non_border.append(cleaned[:200])
+    return non_border[0] if non_border else None
 
 
 def _resolve_free_engines(payload_dir: Path) -> tuple[str, str, dict[str, str]]:
@@ -302,7 +321,7 @@ def _resolve_free_engines(payload_dir: Path) -> tuple[str, str, dict[str, str]]:
     if not xtb_path or not crest_path:
         raise RuntimeError(
             "Unable to locate authentic xTB and CREST binaries. "
-            "Activate WSL2 (`source ~/CoChem_Workstation_Direct/activate_cochem_wsl.sh`) "
+            "Run inside GitHub Codespaces or GitHub Actions (with scripts/install_free_engines.py), "
             "or set COCHEM_FREE_ROOT / COCHEM_XTB_BIN / COCHEM_CREST_BIN."
         )
 
@@ -824,6 +843,11 @@ def compute_boltzmann_ensemble(
     """Compute equilibrium Boltzmann weights excluding verified saddle points (n_imaginary_modes > 0)."""
     hartree_to_kcal = 627.5094740631
     r_kcal_mol_k = 0.00198720425864083
+    if not refined_records:
+        raise ValueError("Cannot compute Boltzmann ensemble from empty conformer records.")
+    for temp_k in temperatures_k:
+        if isinstance(temp_k, bool) or not isinstance(temp_k, (int, float)) or not math.isfinite(float(temp_k)) or float(temp_k) <= 0.0:
+            raise ValueError(f"Boltzmann temperature must be finite and > 0 K, got {temp_k!r}")
     records = [dict(rec) for rec in refined_records]
     all_frequencies_checked = bool(records) and all(rec.get("n_imaginary_modes") is not None for rec in records)
     any_verified_minimum = any(
@@ -917,6 +941,7 @@ def calculate(
         raise ValueError(f"Unsupported course_id {course_id!r}")
     if target_continuation not in V2_ALLOWED_TARGET_CONTINUATIONS:
         raise ValueError(f"Unsupported target_continuation {target_continuation!r}")
+    window_limit, refine_cap = validate_refinement_bounds(energy_window_kcal, max_refine)
 
     source = input_file(filename)
     original = read_input(source, charge=charge, multiplicity=multiplicity)
@@ -1021,8 +1046,7 @@ def calculate(
     HARTREE_TO_KCAL = 627.5094740631
     sorted_indices = sorted(range(len(results)), key=lambda i: results[i]["mlff"]["energy_hartree"])
     min_mlff_eh = results[sorted_indices[0]]["mlff"]["energy_hartree"]
-    window_limit = max(0.0, float(energy_window_kcal))
-    refine_cap = max(1, int(max_refine))
+    # window_limit and refine_cap were validated fail-closed at entry.
     selected_indices = [
         idx
         for idx in sorted_indices
@@ -1064,6 +1088,9 @@ def calculate(
                 "rotational_constants_mhz": pyscf_summary["rotational_constants_mhz"],
                 "dipole_principal_debye": pyscf_summary["dipole_principal_debye"],
                 "n_imaginary_modes": pyscf_summary["n_imaginary_modes"],
+                "saddle_escape_attempted": bool(pyscf_summary.get("saddle_escape_attempted", False)),
+                "saddle_escape_attempts": int(pyscf_summary.get("saddle_escape_attempts", 0)),
+                "saddle_escape_succeeded": bool(pyscf_summary.get("saddle_escape_succeeded", False)),
             }
         )
     else:
@@ -1096,6 +1123,9 @@ def calculate(
                     "rotational_constants_mhz": c_summary["rotational_constants_mhz"],
                     "dipole_principal_debye": c_summary["dipole_principal_debye"],
                     "n_imaginary_modes": c_summary["n_imaginary_modes"],
+                    "saddle_escape_attempted": bool(c_summary.get("saddle_escape_attempted", False)),
+                    "saddle_escape_attempts": int(c_summary.get("saddle_escape_attempts", 0)),
+                    "saddle_escape_succeeded": bool(c_summary.get("saddle_escape_succeeded", False)),
                 }
             )
         best_idx, best_dir, pyscf_summary = select_winner_conformer(
@@ -1107,6 +1137,8 @@ def calculate(
             src_f = best_dir / fname
             if src_f.is_file():
                 shutil.copyfile(src_f, payload / fname)
+        for esc_log in sorted(best_dir.glob("pyscf_saddle_escape_*.log")):
+            shutil.copyfile(esc_log, payload / esc_log.name)
 
     # Compute exact equilibrium Boltzmann weights at 298.15 K and 2.0 K, excluding verified saddle points
     boltz = compute_boltzmann_ensemble(refined_records, temperatures_k=(298.15, 2.0))

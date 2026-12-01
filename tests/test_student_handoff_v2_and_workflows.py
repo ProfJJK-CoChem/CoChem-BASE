@@ -403,7 +403,7 @@ def test_module_distribution_manifest_has_verified_adapters_and_passes_loader() 
     expected = {
         "bench": ("bench_provider", "cochem_bench.provider:bench_provider", "b903ca63713deba093edce57afd9ffd94d1e9564"),
         "topos": ("topos_provider", "topos.base_provider:provider", "b2ad5fc3dec6097a91f121ca8e65261ac4775b5a"),
-        "torq": ("torq_provider", "cochem_torq.ecosystem:module_provider", "bdf871fcc6b4bca8fc3b9e873f5b912206880b72"),
+        "torq": ("torq_provider", "cochem_torq.ecosystem:module_provider", "bbb18055e9d0150145a28164542ff9fb3a6ea0c8"),
         "geom": ("geom_provider", "cochem_geom.provider:geom_provider", "9935c513a455ab1f3f9615162bc1671626ff15ce"),
         "spyfy": ("spyfy_provider", "cochem_spyfy.module_provider:spyfy_provider", "4372dbf448471d8bc7b51feb0bbf7d7a53f400d5"),
         "kinetic": ("kinetic_provider", "cochem_kinetic.provider:kinetic_provider", "f872d7d35e9dd4b7035013b2233619bc4b184ad3"),

@@ -391,7 +391,7 @@ def test_codespace_setup_voila_hygiene_and_chem490_guide() -> None:
         "--course-id CHEM490",
         "professor_orca_return_h2o_ccsd.out",
         "Tennessee Tech University",
-        "~10–15 minutes",
+        "~12.85–20.04 minutes",
     ):
         assert cmd_tok in guide, f"CHEM490 guide missing {cmd_tok}"
     assert "SpycFit" not in guide and "spycfit" not in guide

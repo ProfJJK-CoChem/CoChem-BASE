@@ -21,7 +21,7 @@
     },
     "cure": {
       "repository": "ProfJJK-CoChem/CoChem-CURE",
-      "revision": "1112eff0dd343dcaaa53c1d2efea4183eb567298",
+      "revision": "5a00cc887b3f78f3a39ab1ea45c310ad3fe55aa1",
       "distribution": "cochem-cure",
       "adapter": "cure_provider",
       "entry_point": "cochem_cure.provider:cure_provider",
@@ -233,7 +233,7 @@
     },
     "torq": {
       "repository": "ProfJJK-CoChem/CoChem-TORQ",
-      "revision": "bdf871fcc6b4bca8fc3b9e873f5b912206880b72",
+      "revision": "bbb18055e9d0150145a28164542ff9fb3a6ea0c8",
       "distribution": "CoChem-TORQ",
       "adapter": "torq_provider",
       "entry_point": "cochem_torq.ecosystem:module_provider",

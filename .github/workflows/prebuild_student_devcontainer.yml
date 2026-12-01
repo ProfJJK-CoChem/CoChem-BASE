@@ -1,0 +1,84 @@
+name: Prebuild Student Codespace Image (GHCR)
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+      - fix/priority1-student-repairs-20261128
+    paths:
+      - '.devcontainer/Dockerfile.student'
+      - '.devcontainer/devcontainer.json'
+      - 'scripts/setup_devcontainer.sh'
+      - 'scripts/module-distribution.json'
+      - 'pyproject.toml'
+      - '.github/workflows/prebuild_student_devcontainer.yml'
+
+concurrency:
+  group: prebuild-student-devcontainer-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-publish-student-image:
+    if: github.repository == 'ProfJJK-CoChem/CoChem-BASE'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+
+      - name: Free runner disk space before container build
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android || true
+          df -h
+
+      - name: Build prebuilt student Codespace image
+        env:
+          IMAGE_REPO: ghcr.io/profjjk-cochem/cochem-base-student
+        run: |
+          set -euo pipefail
+          SHORT_SHA="${GITHUB_SHA:0:12}"
+          docker build \
+            -f .devcontainer/Dockerfile.student \
+            -t "${IMAGE_REPO}:sha-${SHORT_SHA}" \
+            -t "${IMAGE_REPO}:latest" \
+            .
+          docker images "${IMAGE_REPO}"
+
+      - name: Run zero-mock smoke verification inside built student image
+        env:
+          IMAGE_REPO: ghcr.io/profjjk-cochem/cochem-base-student
+        run: |
+          set -euo pipefail
+          SHORT_SHA="${GITHUB_SHA:0:12}"
+          docker run --rm --user vscode "${IMAGE_REPO}:sha-${SHORT_SHA}" bash -lc '
+            set -euo pipefail
+            python -c "import cochem_base, pyscf, cochem_bench, cochem_scribe; print(\"PySCF\", pyscf.__version__)"
+            which xtb crest spfit spcat topos cochem-bench cochem-torq cochem-geom cochem-scribe
+            test -f /home/vscode/CoChem_Artifacts/dashboard/devcontainer-setup-sentinel.json
+            cat /home/vscode/CoChem_Artifacts/dashboard/devcontainer-setup-sentinel.json
+            topos capabilities >/dev/null
+            cochem-torq recipes >/dev/null
+            echo "PREBUILT_STUDENT_IMAGE_SMOKE_OK"
+          '
+
+      - name: Push verified student prebuild image to GHCR
+        env:
+          IMAGE_REPO: ghcr.io/profjjk-cochem/cochem-base-student
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          SHORT_SHA="${GITHUB_SHA:0:12}"
+          echo "$GHCR_TOKEN" | docker login ghcr.io -u "${GITHUB_ACTOR}" --password-stdin
+          docker push "${IMAGE_REPO}:sha-${SHORT_SHA}"
+          docker push "${IMAGE_REPO}:latest"
+          {
+            echo "## Prebuilt Student Codespace Image Published"
+            echo "- Image: \`${IMAGE_REPO}:sha-${SHORT_SHA}\` and \`${IMAGE_REPO}:latest\`"
+            echo "- Commit: \`${GITHUB_SHA}\`"
+            echo "- Smoke check: PySCF, xTB, CREST, spfit/spcat, TOPOS, TORQ, BENCH, GEOM, SCRIBE verified inside container."
+            echo "- Note: Verify package visibility is set to **Public** under Org Packages before pointing \`.devcontainer/devcontainer.json\` at this image."
+          } >> "$GITHUB_STEP_SUMMARY"

@@ -15,19 +15,51 @@ case "$artifact_root" in
     ;;
 esac
 
-# Warm-resume / prebuild sentinel: skip redundant 10-18 min reinstalls when this exact revision is already provisioned.
+# Warm-resume / prebuild sentinel: skip redundant 10-18 min reinstalls when this exact revision
+# or identical dependency/setup fingerprint (e.g. student fork or template copy using a prebuilt image)
+# is already provisioned.
 sentinel_path="$artifact_root/dashboard/devcontainer-setup-sentinel.json"
 repo_head="$(git -C "$repo_root" rev-parse HEAD 2>/dev/null || echo "")"
-if [ "${COCHEM_FORCE_DEVCONTAINER_SETUP:-0}" != "1" ] && [ -n "$repo_head" ] && [ -f "$sentinel_path" ] \
+env_fingerprint="$(python3 - "$repo_root" <<'PY' 2>/dev/null || true
+import hashlib, pathlib, sys
+root = pathlib.Path(sys.argv[1])
+h = hashlib.sha256()
+for rel in (
+    "scripts/setup_devcontainer.sh",
+    "scripts/module-distribution.json",
+    "pyproject.toml",
+    ".devcontainer/devcontainer.json",
+):
+    p = root / rel
+    if p.is_file():
+        h.update(rel.encode("utf-8"))
+        h.update(b"\0")
+        h.update(p.read_bytes())
+        h.update(b"\0")
+print(h.hexdigest())
+PY
+)"
+if [ "${COCHEM_FORCE_DEVCONTAINER_SETUP:-0}" != "1" ] && [ -f "$sentinel_path" ] \
    && [ -x "$artifact_root/ui-env/bin/python" ] \
    && [ -x "$artifact_root/bin/cochem-topos" ] \
    && [ -x "$artifact_root/bin/topos" ] \
    && [ -x "$artifact_root/bin/cochem-torq" ] \
    && [ -x "$artifact_root/bin/cochem-spycfit" ]; then
-  sentinel_rev="$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1])).get("repo_head", ""))' "$sentinel_path" 2>/dev/null || true)"
-  if [ "$sentinel_rev" = "$repo_head" ]; then
-    echo "CoChem devcontainer sentinel matches HEAD ($repo_head); skipping redundant reinstall."
-    python3 scripts/hosted_dashboard.py start --ensure-setup </dev/null
+  sentinel_match="$(python3 - "$sentinel_path" "$repo_head" "$env_fingerprint" <<'PY' 2>/dev/null || true
+import json, sys
+data = json.load(open(sys.argv[1], encoding="utf-8"))
+head, fp = sys.argv[2], sys.argv[3]
+if head and data.get("repo_head") == head:
+    print(f"HEAD ({head})")
+elif fp and data.get("env_fingerprint") == fp:
+    print(f"prebuilt env_fingerprint ({fp[:12]})")
+PY
+)"
+  if [ -n "$sentinel_match" ]; then
+    echo "CoChem devcontainer sentinel matches $sentinel_match; skipping redundant reinstall."
+    if [ "${COCHEM_SKIP_DASHBOARD_START:-0}" != "1" ]; then
+      python3 scripts/hosted_dashboard.py start --ensure-setup </dev/null
+    fi
     exit 0
   fi
 fi
@@ -222,18 +254,22 @@ fi
 rm -rf -- "$artifact_root/free-engines/downloads" "$artifact_root/dashboard/cache/pip" "${HOME}/.cache/pip" 2>/dev/null || true
 find "$artifact_root" -type d -name "__pycache__" -prune -exec rm -rf {} + 2>/dev/null || true
 
-# Start and verify the dashboard BEFORE stamping the warm-resume sentinel.
-python3 scripts/hosted_dashboard.py start --ensure-setup
+# Start and verify the dashboard BEFORE stamping the warm-resume sentinel
+# (unless baking a prebuilt container image where no background daemon should remain running).
+if [ "${COCHEM_SKIP_DASHBOARD_START:-0}" != "1" ]; then
+  python3 scripts/hosted_dashboard.py start --ensure-setup
+fi
 
-if [ -n "$repo_head" ]; then
+if [ -n "$repo_head" ] || [ -n "$env_fingerprint" ]; then
   mkdir -p -- "$artifact_root/dashboard"
-  python3 - "$sentinel_path" "$repo_head" "$ui_python" <<'PY'
+  python3 - "$sentinel_path" "$repo_head" "$ui_python" "$env_fingerprint" <<'PY'
 import datetime, json, pathlib, sys
 pathlib.Path(sys.argv[1]).write_text(
     json.dumps(
         {
             "schema": "cochem.devcontainer-setup-sentinel/1",
             "repo_head": sys.argv[2],
+            "env_fingerprint": sys.argv[4],
             "ui_python": sys.argv[3],
             "completed_at_utc": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         },

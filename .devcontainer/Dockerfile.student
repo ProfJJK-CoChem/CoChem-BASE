@@ -1,0 +1,33 @@
+# syntax=docker/dockerfile:1
+# Prebuilt student Codespace image for CoChem-BASE (CHEM 312L CURE & CHEM 490 Research).
+# Built via GitHub Actions on ProfJJK-CoChem/CoChem-BASE and published to GHCR so every
+# student fork and private template repository boots with PySCF, xTB, CREST 3.0.2,
+# spfit/spcat, TOPOS, TORQ, BENCH, GEOM, and SCRIBE already provisioned.
+FROM mcr.microsoft.com/devcontainers/python:3.12-bookworm
+
+LABEL org.opencontainers.image.source="https://github.com/ProfJJK-CoChem/CoChem-BASE"
+LABEL org.opencontainers.image.description="Prebuilt CoChem-BASE student Codespace environment (PySCF 2.14.0, xTB, CREST 3.0.2, calpgm spfit/spcat, TOPOS, TORQ, BENCH, GEOM, SCRIBE)"
+LABEL org.opencontainers.image.licenses="Apache-2.0"
+
+ENV COCHEM_ARTIFACT_DIR=/home/vscode/CoChem_Artifacts \
+    QT_QPA_PLATFORM=offscreen \
+    COCHEM_HEADLESS=1 \
+    OMP_NUM_THREADS=4 \
+    OPENBLAS_NUM_THREADS=4 \
+    MKL_NUM_THREADS=4 \
+    PIP_NO_CACHE_DIR=1 \
+    PYTHONDONTWRITEBYTECODE=1 \
+    COCHEM_STUDENT_AUTO_SETUP=true \
+    COCHEM_STUDENT_AUTO_REMOTE_CHECK=false \
+    COCHEM_MODULES="topos torq" \
+    COCHEM_UPDATE_CHANNEL=canonical-default-branch
+
+COPY --chown=vscode:vscode . /tmp/cochem_prebuild_src
+
+USER vscode
+RUN COCHEM_SKIP_DASHBOARD_START=1 \
+    COCHEM_FORCE_DEVCONTAINER_SETUP=1 \
+    bash /tmp/cochem_prebuild_src/scripts/setup_devcontainer.sh \
+    && rm -rf /tmp/cochem_prebuild_src /tmp/cochem* /home/vscode/.cache
+
+ENV PATH="/home/vscode/CoChem_Artifacts/bin:/home/vscode/CoChem_Artifacts/ui-env/bin:${PATH}"

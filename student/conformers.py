@@ -1,23 +1,32 @@
-"""Generalized student workflow: XYZ -> CREST 3.0.2 -> AIMNet2 / MACE-OFF24 -> CPU PySCF -> v2 Handoff.
+"""Generalized student workflow: XYZ -> Multi-Seed CREST 3.0.2 -> Stage-B Dedup -> CPU PySCF -> v2 Handoff.
 
 Supports all 11 CoChem v2 elements (H, B, C, N, O, F, Si, P, S, Cl, Br),
 charges in {-2..+2}, multiplicities in {1..3}, 1..64 atoms, and up to 256 frames.
 
-Scientific routing invariants:
-- CREST 3.0.2 invokes external xTB via `--gfn2 --legacy --xnam <xtb> --nocross --chrg <Q> --uhf <mult-1>`.
-- Neutral-only MACE-OFF24 is strictly forbidden for charged (Q != 0), open-shell
-  (multiplicity != 1), or heteroatom (F/S/Cl/Br/P/Si/B) systems; those route
-  exclusively to charge-aware AIMNet2.
-- CPU PySCF supports RHF/UHF and validated Method Matrix v4 DFT functionals
-  (`B3LYP-D3BJ`, `r2SCAN-D4`, `wB97X-V`, `wB97M-V`) with STO-3G, def2-SVP,
-  def2-TZVP, or def2-TZVPP, optional PCM/ddCOSMO solvation, multi-conformer
-  Boltzmann refinement, principal rotational constants (`A_e/B_e/C_e`), dipole
-  components (`mu_a/mu_b/mu_c`), and optional harmonic frequency calculation.
+Scientific routing invariants (Wave 1 DEC-01..DEC-04):
+- CPU GitHub Actions runs multi-seed randomized parallel CREST 3.0.2 (K=4 default,
+  configurable 1..6 via distinct RDKit ETKDGv3 or deterministic seeded perturbations,
+  invoking external xTB via `--gfn2 --legacy --xnam <xtb> --nocross --chrg <Q> --uhf <mult-1>`),
+  merges all shards with Stage-B ANDed deduplication (|dE| <= 0.05 kcal/mol,
+  |dB|/B <= 0.1%, RMSD <= 0.125 A), computes an honest Chao-Jost / Good-Turing
+  sampling coverage heuristic (explicitly labeled as a heuristic, NOT a completeness
+  proof), and refines top conformers directly with `r2SCAN-D4` PySCF.
+- Adaptive 5-MLFF GPU Sobol jiggle-quench runs on professor Colab GPU in Wave 2;
+  CPU MLFF scoring (`aimnet2`/`mace`) remains available only when explicitly requested
+  (neutral-only MACE-OFF24 remains strictly forbidden for charged, open-shell, or
+  heteroatom F/S/Cl/Br/P/Si/B systems).
+- CPU PySCF defaults to `r2SCAN-D4` (preserving `B3LYP-D3BJ`, `wB97X-V`, `wB97M-V`,
+  `RHF`, `UHF`) with explicit `grids.level = 4` (`5` for Hessians/frequencies),
+  `nlcgrids.level = 2` for VV10, unified `C-PCM` solvation default, exact principal
+  monoisotopic nuclear masses (`isotope_avg=False`, `COMMON_ISOTOPE_MASSES`) for
+  microwave rotational constants (`A_e/B_e/C_e`) and harmonic thermochemistry, and
+  G(298.15 K) / E_0(2.0 K) Boltzmann weights when frequencies are computed.
 - Emits a sealed, self-verified `cochem.student-handoff/2` ZIP + `.sha256` sidecar.
 """
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import importlib.metadata as md
 import json
@@ -29,7 +38,7 @@ import runpy
 import shutil
 import subprocess
 import sys
-from typing import Any, Sequence
+from typing import Any, Mapping, Sequence
 import urllib.request
 
 try:
@@ -86,8 +95,20 @@ SUPPORTED_METHODS: dict[str, dict[str, Any]] = {
 SUPPORTED_BASIS_SETS: dict[str, str] = {
     "sto-3g": "STO-3G",
     "def2-svp": "def2-SVP",
+    "def2-svpd": "def2-SVPD",
     "def2-tzvp": "def2-TZVP",
+    "def2-tzvpd": "def2-TZVPD",
+    "ma-def2-tzvp": "ma-def2-TZVP",
     "def2-tzvpp": "def2-TZVPP",
+}
+
+SUPPORTED_PCM_VARIANTS: dict[str, str] = {
+    "c-pcm": "C-PCM",
+    "cpcm": "C-PCM",
+    "ief-pcm": "IEF-PCM",
+    "iefpcm": "IEF-PCM",
+    "ss(v)pe": "SS(V)PE",
+    "cosmo": "COSMO",
 }
 
 SOLVENT_DIELECTRICS: dict[str, float] = {
@@ -102,8 +123,33 @@ SOLVENT_DIELECTRICS: dict[str, float] = {
     "toluene": 2.3741,
 }
 
+DEFAULT_STUDENT_METHOD = "r2SCAN-D4"
+DEFAULT_PCM_VARIANT = "C-PCM"
+DEFAULT_CREST_SEEDS = 4
+MIN_CREST_SEEDS = 1
+MAX_CREST_SEEDS = 6
+STAGE_B_ENERGY_TOL_KCAL = 0.05
+STAGE_B_ROT_REL_TOL = 0.001  # 0.1%
+STAGE_B_RMSD_TOL_ANG = 0.125
+CHAO_JOST_CONVERGENCE_THRESHOLD = 0.95
+WAVE2_GPU_MLFF_NOTE = (
+    "Adaptive 5-MLFF GPU Sobol jiggle-quench runs on professor Colab GPU in Wave 2; "
+    "CPU GitHub Actions runs multi-seed CREST 3.0.2 -> Stage-B ANDed dedup -> "
+    "Chao-Jost heuristic -> direct r2SCAN-D4 PySCF refinement."
+)
+
+# Exact CODATA 2018 / SI physical constants
 HARTREE_TO_EV = 27.211386245988
+HARTREE_TO_KCAL_MOL = 627.5094740631
+HARTREE_TO_CM1 = 219474.63136320
 BOHR_TO_ANGSTROM = 0.529177210903
+CONV_AMU_A2_TO_MHZ = 505379.04596
+PLANCK_SI = 6.62607015e-34
+BOLTZMANN_SI = 1.380649e-23
+SPEED_OF_LIGHT_CM_S = 2.99792458e10
+ATOMIC_MASS_KG = 1.66053906660e-27
+HARTREE_TO_J = 4.3597447222071e-18
+KB_HARTREE_PER_K = BOLTZMANN_SI / HARTREE_TO_J
 V2_MAX_REFINE = 25
 
 
@@ -150,21 +196,47 @@ def requires_charge_aware_aimnet2(
     return not elem_set.issubset(MACE_NEUTRAL_ONLY_ELEMENTS)
 
 
+def normalize_pcm_variant(pcm_variant: str | None = DEFAULT_PCM_VARIANT) -> str:
+    """Resolve and validate the PySCF PCM variant (`C-PCM` default matching CoChem-KINETIC)."""
+    key = (pcm_variant or DEFAULT_PCM_VARIANT).strip().lower()
+    if key not in SUPPORTED_PCM_VARIANTS:
+        raise ValueError(
+            f"Unsupported pcm_variant {pcm_variant!r}; supported: {sorted(set(SUPPORTED_PCM_VARIANTS.values()))}"
+        )
+    return SUPPORTED_PCM_VARIANTS[key]
+
+
+def validate_crest_seeds(n_seeds: int) -> int:
+    """Fail closed on invalid multi-seed CREST shard counts outside 1..6."""
+    if isinstance(n_seeds, bool) or not isinstance(n_seeds, int):
+        raise ValueError(f"crest_seeds must be an integer in {MIN_CREST_SEEDS}..{MAX_CREST_SEEDS}, got {n_seeds!r}")
+    if not (MIN_CREST_SEEDS <= n_seeds <= MAX_CREST_SEEDS):
+        raise ValueError(f"crest_seeds must be in {MIN_CREST_SEEDS}..{MAX_CREST_SEEDS}, got {n_seeds!r}")
+    return int(n_seeds)
+
+
 def select_mlff_backend(
     elements: Sequence[str],
     charge: int = 0,
     multiplicity: int = 1,
     requested: str = "auto",
 ) -> str:
-    """Resolve and validate the MLFF scoring engine (`aimnet2` or `mace`).
+    """Resolve and validate the MLFF scoring engine (`none`, `aimnet2`, or `mace`).
 
+    `requested="none"` (or `"crest_direct"`) selects direct CREST -> PySCF refinement
+    per DEC-03 (CPU GitHub Actions skips heavy CPU PyTorch/MLFF install; Wave 2 runs
+    adaptive 5-MLFF GPU Sobol jiggle-quench on professor Colab GPU).
     Strictly rejects `requested="mace"` for charged (Q != 0), open-shell
     (multiplicity != 1), or F/S/Cl/Br/P/Si/B molecules, routing them exclusively
     to charge-aware `aimnet2`.
     """
     choice = (requested or "auto").strip().lower()
+    if choice in {"none", "crest_direct", "direct"}:
+        # Still validate charge/multiplicity/elements fail-closed.
+        requires_charge_aware_aimnet2(elements, charge=charge, multiplicity=multiplicity)
+        return "none"
     if choice not in {"auto", "aimnet2", "mace"}:
-        raise ValueError(f"Unsupported MLFF backend {requested!r}; expected 'auto', 'aimnet2', or 'mace'")
+        raise ValueError(f"Unsupported MLFF backend {requested!r}; expected 'none', 'auto', 'aimnet2', or 'mace'")
     needs_aimnet2 = requires_charge_aware_aimnet2(elements, charge=charge, multiplicity=multiplicity)
     if needs_aimnet2:
         if choice == "mace":
@@ -495,7 +567,13 @@ def _download_verified_mace_model(work: Path) -> Path:
     return model
 
 
-def _apply_solvation(mf: Any, solvation: str, solvent_name: str | None) -> Any:
+def _apply_solvation(
+    mf: Any,
+    solvation: str,
+    solvent_name: str | None,
+    *,
+    pcm_variant: str = DEFAULT_PCM_VARIANT,
+) -> Any:
     if solvation == "gas":
         return mf
     eps_key = (solvent_name or "water").strip().lower()
@@ -505,8 +583,9 @@ def _apply_solvation(mf: Any, solvation: str, solvent_name: str | None) -> Any:
         )
     eps = SOLVENT_DIELECTRICS[eps_key]
     if solvation == "pcm":
+        variant = normalize_pcm_variant(pcm_variant)
         mf = mf.PCM()
-        mf.with_solvent.method = "IEF-PCM"
+        mf.with_solvent.method = variant
         mf.with_solvent.eps = eps
         return mf
     if solvation == "ddcosmo":
@@ -522,8 +601,16 @@ def _build_pyscf_mf(
     *,
     solvation: str,
     solvent_name: str | None,
+    grid_level: int = 4,
+    nlcgrid_level: int = 2,
+    pcm_variant: str = DEFAULT_PCM_VARIANT,
 ) -> Any:
     from pyscf import dft, scf
+
+    if isinstance(grid_level, bool) or not isinstance(grid_level, int) or grid_level < 1:
+        raise ValueError(f"grid_level must be an integer >= 1, got {grid_level!r}")
+    if isinstance(nlcgrid_level, bool) or not isinstance(nlcgrid_level, int) or nlcgrid_level < 1:
+        raise ValueError(f"nlcgrid_level must be an integer >= 1, got {nlcgrid_level!r}")
 
     unrestricted = mol.spin != 0 or method_spec["label"] == "UHF"
     if method_spec["kind"] == "hf":
@@ -531,6 +618,7 @@ def _build_pyscf_mf(
     else:
         mf = (dft.UKS(mol) if unrestricted else dft.RKS(mol)).density_fit()
         mf.xc = method_spec["xc"]
+        mf.grids.level = int(grid_level)
         nlc = method_spec.get("nlc")
         disp = method_spec.get("dispersion")
         if nlc and disp:
@@ -540,19 +628,132 @@ def _build_pyscf_mf(
             )
         if nlc:
             mf.nlc = nlc
+            mf.nlcgrids.level = int(nlcgrid_level)
         elif disp:
             mf.disp = disp
-    mf = _apply_solvation(mf, solvation, solvent_name)
+    mf = _apply_solvation(mf, solvation, solvent_name, pcm_variant=pcm_variant)
     mf.conv_tol = 1e-9
     return mf
 
 
+def get_monoisotopic_masses_amu(mol: Any) -> Any:
+    """Return exact principal monoisotopic nuclear masses (amu) for a PySCF Mole.
+
+    Explicitly calls `mol.atom_mass_list(isotope_avg=False, mass_table=elements.COMMON_ISOTOPE_MASSES)`
+    so PySCF uses exact physical principal-isotope nuclear masses (e.g., ^1H = 1.007825,
+    ^16O = 15.994915, ^35Cl = 34.968853 amu) rather than either natural abundance-averaged
+    atomic weights (Cl = 35.45) or integer mass numbers (ISOTOPE_MAIN: H=1, Cl=35).
+    """
+    import numpy as np
+    from pyscf.data import elements
+
+    mass_table = getattr(elements, "COMMON_ISOTOPE_MASSES", None)
+    if mass_table is not None:
+        return np.asarray(
+            mol.atom_mass_list(isotope_avg=False, mass_table=mass_table),
+            dtype=np.float64,
+        )
+    return np.asarray(mol.atom_mass_list(isotope_avg=False), dtype=np.float64)
+
+
+def resolve_monoisotopic_masses_for_symbols(symbols: Sequence[str]) -> Any:
+    """Resolve exact principal monoisotopic masses (amu) for element symbols (never isotope-averaged)."""
+    import numpy as np
+
+    try:
+        from cochem_base.core_engine.cochem_mass_resolver import get_dynamic_atomic_mass  # type: ignore[import-not-found]
+
+        return np.asarray([float(get_dynamic_atomic_mass(s)) for s in symbols], dtype=np.float64)
+    except Exception:
+        pass
+    try:
+        from pyscf.data import elements as pyscf_elements
+
+        table = getattr(pyscf_elements, "COMMON_ISOTOPE_MASSES", None)
+        if table is not None:
+            return np.asarray(
+                [float(table[pyscf_elements.charge(s)]) for s in symbols],
+                dtype=np.float64,
+            )
+    except Exception:
+        pass
+    try:
+        from mendeleev import element as mendeleev_element  # type: ignore[import-not-found]
+
+        resolved: list[float] = []
+        for s in symbols:
+            el = mendeleev_element(s)
+            candidates = [
+                iso
+                for iso in el.isotopes
+                if iso.mass is not None and iso.abundance is not None and float(iso.abundance) > 0.0
+            ]
+            if not candidates:
+                raise RuntimeError(f"No natural principal isotope with abundance found for {s!r}")
+            principal = max(candidates, key=lambda iso: (float(iso.abundance), -int(iso.mass_number)))
+            resolved.append(float(principal.mass))
+        return np.asarray(resolved, dtype=np.float64)
+    except Exception as exc:
+        raise RuntimeError(
+            "Unable to resolve monoisotopic nuclear masses dynamically; install cochem_base, pyscf, or mendeleev."
+        ) from exc
+
+
+def compute_validated_pyscf_hessian(
+    mf: Any,
+    *,
+    enforce_asr: bool = True,
+) -> tuple[Any, dict[str, Any]]:
+    """Compute PySCF Cartesian Hessian and enforce exact translational acoustic sum rule (ASR).
+
+    PySCF 2.14.0 (`pyscf-dispersion`) includes D3BJ/D4 dispersion 2nd derivatives in
+    `mf.Hessian().kernel()` via `get_dispersion()`. However, meta-GGA functionals such as
+    `r2SCAN` exhibit a nuclear-cusp Becke grid quadrature error strictly on the atom self-block
+    `H[A, A]` (~2.4e-2 Eh/bohr^2 on O in H2O at `grids.level=5`) that violates translational
+    invariance (`sum_B H[A, B] = 0`). Because translational invariance holds identically at every
+    point on the PES (both equilibrium and displaced GVPT2 geometries), setting
+    `H[A, A] = -sum_{B != A} H[A, B]` followed by symmetrization eliminates >99% of that
+    quadrature error (~1e-4 Eh/bohr^2 vs central FD of complete gradients).
+    """
+    import numpy as np
+
+    hess_raw = np.asarray(mf.Hessian().kernel(), dtype=np.float64)
+    natm = int(mf.mol.natm)
+    raw_tr_res = float(np.max(np.abs(hess_raw.sum(axis=0)))) if natm > 0 else 0.0
+    raw_asymm = float(np.max(np.abs(hess_raw - hess_raw.transpose(1, 0, 3, 2)))) if natm > 0 else 0.0
+
+    hess = hess_raw.copy()
+    asr_applied = False
+    if enforce_asr and natm >= 2:
+        for a in range(natm):
+            hess[a, a] = -np.sum([hess[a, b] for b in range(natm) if b != a], axis=0)
+        hess = 0.5 * (hess + hess.transpose(1, 0, 3, 2))
+        asr_applied = True
+    elif natm == 1:
+        hess = np.zeros_like(hess_raw)
+
+    post_tr_res = float(np.max(np.abs(hess.sum(axis=0)))) if natm > 0 else 0.0
+    post_asymm = float(np.max(np.abs(hess - hess.transpose(1, 0, 3, 2)))) if natm > 0 else 0.0
+    diag_meta = {
+        "asr_applied": asr_applied,
+        "raw_translational_residual_eh_bohr2": raw_tr_res,
+        "post_translational_residual_eh_bohr2": post_tr_res,
+        "raw_max_asymmetry_eh_bohr2": raw_asymm,
+        "post_max_asymmetry_eh_bohr2": post_asymm,
+    }
+    return hess, diag_meta
+
+
 def compute_rotational_and_dipole_properties(mol: Any, mf: Any) -> dict[str, Any]:
-    """Compute principal rotational constants A_e/B_e/C_e (MHz) and principal-axis dipole (Debye)."""
+    """Compute principal rotational constants A_e/B_e/C_e (MHz) and principal-axis dipole (Debye).
+
+    Uses exact principal monoisotopic nuclear masses (`isotope_avg=False`, `COMMON_ISOTOPE_MASSES`)
+    matching rotational/microwave spectroscopy conventions.
+    """
     import numpy as np
 
     coords_ang = np.asarray(mol.atom_coords(unit="Angstrom"), dtype=np.float64)
-    masses_amu = np.asarray(mol.atom_mass_list(isotope_avg=True), dtype=np.float64)
+    masses_amu = get_monoisotopic_masses_amu(mol)
     total_mass = float(np.sum(masses_amu))
     com = np.sum(coords_ang * masses_amu[:, None], axis=0) / total_mass
     rel = coords_ang - com[None, :]
@@ -565,8 +766,6 @@ def compute_rotational_and_dipole_properties(mol: Any, mf: Any) -> dict[str, Any
     order = np.argsort(eigvals)
     eigvals = eigvals[order]
     axes = eigvecs[:, order]
-    # Exact CODATA rotational constant conversion: h / (8 * pi^2 * amu * A^2) in MHz = 505379.04596
-    CONV_AMU_A2_TO_MHZ = 505379.04596
     rot_mhz = [
         float(CONV_AMU_A2_TO_MHZ / val) if val > 1e-9 else None
         for val in eigvals
@@ -575,6 +774,8 @@ def compute_rotational_and_dipole_properties(mol: Any, mf: Any) -> dict[str, Any
     dip_cart = np.asarray(mf.dip_moment(unit="Debye", verbose=0), dtype=np.float64)
     dip_pa = axes.T @ dip_cart
     return {
+        "mass_convention": "monoisotopic_principal_isotope",
+        "atomic_masses_amu": [float(m) for m in masses_amu],
         "rotational_constants_mhz": {
             "A_e": rot_mhz[0],
             "B_e": rot_mhz[1],
@@ -588,6 +789,157 @@ def compute_rotational_and_dipole_properties(mol: Any, mf: Any) -> dict[str, Any
             "mu_total": float(np.linalg.norm(dip_cart)),
         },
         "dipole_cartesian_debye": [float(v) for v in dip_cart],
+    }
+
+
+def compute_rrho_qrrho_thermochemistry(
+    mol: Any,
+    energy_hartree: float,
+    freqs_cm1: Sequence[float],
+    *,
+    temperature_k: float = 298.15,
+    pressure_pa: float = 101325.0,
+    qrrho_cutoff_cm1: float = 100.0,
+    qrrho_alpha: float = 4.0,
+    b_av_si: float = 1.0e-44,
+    symmetry_number: int | None = None,
+) -> dict[str, Any]:
+    """Compute exact monoisotopic harmonic ZPE, E_0, RRHO, and Grimme (2012) qRRHO G(T).
+
+    Uses exact principal monoisotopic masses (`isotope_avg=False`, `COMMON_ISOTOPE_MASSES`)
+    rather than PySCF `thermo.thermo`'s hardcoded `isotope_avg=True`.
+    """
+    import numpy as np
+
+    temp = float(temperature_k)
+    press = float(pressure_pa)
+    if not math.isfinite(temp) or temp <= 0.0:
+        raise ValueError(f"temperature_k must be finite and > 0, got {temperature_k!r}")
+    if not math.isfinite(press) or press <= 0.0:
+        raise ValueError(f"pressure_pa must be finite and > 0, got {pressure_pa!r}")
+
+    masses_amu = get_monoisotopic_masses_amu(mol)
+    coords_ang = np.asarray(mol.atom_coords(unit="Angstrom"), dtype=np.float64)
+    total_mass_amu = float(np.sum(masses_amu))
+    com = np.sum(coords_ang * masses_amu[:, None], axis=0) / total_mass_amu
+    rel = coords_ang - com[None, :]
+    inertia_amu_a2 = np.zeros((3, 3), dtype=np.float64)
+    for m_i, r_i in zip(masses_amu, rel):
+        inertia_amu_a2 += m_i * (float(np.dot(r_i, r_i)) * np.eye(3) - np.outer(r_i, r_i))
+    eigvals_amu_a2 = np.sort(np.linalg.eigvalsh(inertia_amu_a2))
+    eigvals_si = eigvals_amu_a2 * ATOMIC_MASS_KG * 1.0e-20  # kg * m^2
+
+    # Electronic contribution
+    mult = int(getattr(mol, "spin", 0)) + 1
+    s_elec = KB_HARTREE_PER_K * math.log(max(1, mult))
+
+    # Translational contribution (Sackur-Tetrode ideal gas at T, P)
+    mass_si = total_mass_amu * ATOMIC_MASS_KG
+    q_trans = (
+        ((2.0 * math.pi * mass_si * BOLTZMANN_SI * temp) / (PLANCK_SI ** 2)) ** 1.5
+        * (BOLTZMANN_SI * temp / press)
+    )
+    e_trans = 1.5 * KB_HARTREE_PER_K * temp
+    h_trans = 2.5 * KB_HARTREE_PER_K * temp
+    s_trans = KB_HARTREE_PER_K * (2.5 + math.log(max(q_trans, 1e-300)))
+
+    # Rotational contribution
+    if symmetry_number is None:
+        try:
+            from pyscf.hessian import thermo as pyscf_thermo
+
+            sigma = int(pyscf_thermo.rotational_symmetry_number(mol))
+        except Exception:
+            sigma = 1
+    else:
+        sigma = max(1, int(symmetry_number))
+
+    if float(eigvals_amu_a2[2]) < 1e-9:
+        rotor_type = "atom"
+        e_rot = 0.0
+        s_rot = 0.0
+    elif float(eigvals_amu_a2[0]) < 1e-6:
+        rotor_type = "linear"
+        i_lin_si = float(eigvals_si[1])
+        theta_rot = (PLANCK_SI ** 2) / (8.0 * (math.pi ** 2) * i_lin_si * BOLTZMANN_SI)
+        q_rot = temp / (sigma * theta_rot)
+        e_rot = KB_HARTREE_PER_K * temp
+        s_rot = KB_HARTREE_PER_K * (1.0 + math.log(max(q_rot, 1e-300)))
+    else:
+        rotor_type = "nonlinear"
+        thetas = [
+            (PLANCK_SI ** 2) / (8.0 * (math.pi ** 2) * float(i_si) * BOLTZMANN_SI)
+            for i_si in eigvals_si
+        ]
+        q_rot = math.sqrt(math.pi * (temp ** 3) / (thetas[0] * thetas[1] * thetas[2])) / float(sigma)
+        e_rot = 1.5 * KB_HARTREE_PER_K * temp
+        s_rot = KB_HARTREE_PER_K * (1.5 + math.log(max(q_rot, 1e-300)))
+    h_rot = e_rot
+
+    # Vibrational contribution (positive real modes only) + Grimme (2012) qRRHO entropy damping
+    pos_freqs = [float(f) for f in freqs_cm1 if math.isfinite(float(f)) and float(f) > 0.0]
+    cm1_to_eh = 1.0 / HARTREE_TO_CM1
+    zpe_eh = 0.5 * sum(pos_freqs) * cm1_to_eh
+    e_vib_therm = 0.0
+    s_vib_rrho = 0.0
+    s_vib_qrrho = 0.0
+    omega0 = float(qrrho_cutoff_cm1)
+    alpha = float(qrrho_alpha)
+
+    for nu in pos_freqs:
+        freq_hz = nu * SPEED_OF_LIGHT_CM_S
+        x = (PLANCK_SI * freq_hz) / (BOLTZMANN_SI * temp)
+        if x < 700.0:
+            ex = math.exp(x)
+            emx = math.exp(-x)
+            e_vib_therm += KB_HARTREE_PER_K * temp * (x / (ex - 1.0))
+            s_rrho_i = KB_HARTREE_PER_K * (x / (ex - 1.0) - math.log(1.0 - emx))
+        else:
+            s_rrho_i = 0.0
+        # Grimme (2012) free-rotor entropy S_R(omega)
+        mu_i = PLANCK_SI / (8.0 * (math.pi ** 2) * freq_hz)
+        mu_prime = (mu_i * b_av_si) / (mu_i + b_av_si)
+        s_rot_i = KB_HARTREE_PER_K * (
+            0.5 + 0.5 * math.log((8.0 * (math.pi ** 3) * mu_prime * BOLTZMANN_SI * temp) / (PLANCK_SI ** 2))
+        )
+        weight_i = 1.0 / (1.0 + (omega0 / nu) ** alpha)
+        s_vib_rrho += s_rrho_i
+        s_vib_qrrho += weight_i * s_rrho_i + (1.0 - weight_i) * s_rot_i
+
+    h_vib = zpe_eh + e_vib_therm
+    e_elec = float(energy_hartree)
+    e0_eh = e_elec + zpe_eh
+    h_corr_eh = h_trans + h_rot + h_vib
+    h_tot_eh = e_elec + h_corr_eh
+
+    s_tot_rrho = s_elec + s_trans + s_rot + s_vib_rrho
+    s_tot_qrrho = s_elec + s_trans + s_rot + s_vib_qrrho
+    g_corr_rrho = h_corr_eh - temp * s_tot_rrho
+    g_corr_qrrho = h_corr_eh - temp * s_tot_qrrho
+    g_rrho_eh = e_elec + g_corr_rrho
+    g_qrrho_eh = e_elec + g_corr_qrrho
+
+    return {
+        "mass_convention": "monoisotopic_principal_isotope",
+        "temperature_k": temp,
+        "pressure_pa": press,
+        "rotor_type": rotor_type,
+        "symmetry_number": sigma,
+        "qrrho_cutoff_cm1": omega0,
+        "qrrho_alpha": alpha,
+        "n_positive_modes": len(pos_freqs),
+        "zpe_hartree": zpe_eh,
+        "e0_hartree": e0_eh,
+        "h_corr_298_hartree": h_corr_eh,
+        "h_298_hartree": h_tot_eh,
+        "s_rrho_eh_per_k": s_tot_rrho,
+        "s_qrrho_eh_per_k": s_tot_qrrho,
+        "g_corr_rrho_298_hartree": g_corr_rrho,
+        "g_corr_298_hartree": g_corr_qrrho,
+        "g_rrho_298_hartree": g_rrho_eh,
+        "g_qrrho_298_hartree": g_qrrho_eh,
+        "g_298_hartree": g_qrrho_eh,
+        "delta_g_298_hartree": g_qrrho_eh,
     }
 
 
@@ -623,12 +975,13 @@ def _harmonic_frequencies_and_imag_mode(
     *,
     imag_threshold_cm1: float = 10.0,
 ) -> tuple[int, list[float], Any | None]:
-    """Run PySCF harmonic analysis and return (n_imag, freqs_cm1, most_negative_mode_vec)."""
+    """Run PySCF harmonic analysis with monoisotopic masses and ASR-validated Hessian."""
     import numpy as np
     from pyscf.hessian import thermo
 
-    hess = final_mf.Hessian().kernel()
-    h_info = thermo.harmonic_analysis(optimized, hess)
+    hess, _ = compute_validated_pyscf_hessian(final_mf)
+    masses_mono = get_monoisotopic_masses_amu(optimized)
+    h_info = thermo.harmonic_analysis(optimized, hess, mass=masses_mono)
     raw_freqs = h_info["freq_wavenumber"]
     raw_modes = h_info.get("norm_mode")
     parsed_freqs: list[float] = []
@@ -666,16 +1019,19 @@ def refine_with_pyscf(
     *,
     charge: int = 0,
     multiplicity: int = 1,
-    method: str = "B3LYP-D3BJ",
+    method: str = DEFAULT_STUDENT_METHOD,
     basis: str = "def2-SVP",
     solvation: str = "gas",
     solvent_name: str | None = None,
+    pcm_variant: str = DEFAULT_PCM_VARIANT,
+    grid_level: int = 4,
+    nlcgrid_level: int = 2,
     run_frequencies: bool = False,
     cores: int = 1,
     max_saddle_escape_attempts: int = 2,
     saddle_escape_step_ang: float = 0.10,
 ) -> dict[str, Any]:
-    """Optimize geometry with CPU PySCF + geomeTRIC, compute harmonic frequencies, and escape saddle points."""
+    """Optimize geometry with CPU PySCF + geomeTRIC, compute monoisotopic frequencies/qRRHO G(298 K), and escape saddle points."""
     import numpy as np
     from pyscf import gto, lib
     from pyscf.geomopt import geometric_solver
@@ -683,6 +1039,8 @@ def refine_with_pyscf(
     method_spec, basis_label = normalize_method_and_basis(method, basis)
     if solvation not in V2_ALLOWED_SOLVATIONS:
         raise ValueError(f"Unsupported solvation {solvation!r}")
+    pcm_variant_canon = normalize_pcm_variant(pcm_variant) if solvation == "pcm" else None
+    final_grid_level = max(5, int(grid_level)) if run_frequencies else int(grid_level)
 
     lib.num_threads(max(1, int(cores)))
     spin = multiplicity - 1
@@ -698,11 +1056,27 @@ def refine_with_pyscf(
             verbose=4,
             output=str(destination / log_name),
         )
-        mf_in = _build_pyscf_mf(mol_in, method_spec, solvation=solvation, solvent_name=solvent_name)
+        mf_in = _build_pyscf_mf(
+            mol_in,
+            method_spec,
+            solvation=solvation,
+            solvent_name=solvent_name,
+            grid_level=int(grid_level),
+            nlcgrid_level=int(nlcgrid_level),
+            pcm_variant=pcm_variant,
+        )
         conv, opt_mol = geometric_solver.kernel(mf_in, maxsteps=80, assert_convergence=True)
         if not conv:
             raise RuntimeError("geomeTRIC geometry optimization did not converge")
-        mf_fin = _build_pyscf_mf(opt_mol, method_spec, solvation=solvation, solvent_name=solvent_name)
+        mf_fin = _build_pyscf_mf(
+            opt_mol,
+            method_spec,
+            solvation=solvation,
+            solvent_name=solvent_name,
+            grid_level=final_grid_level,
+            nlcgrid_level=int(nlcgrid_level),
+            pcm_variant=pcm_variant,
+        )
         e_fin = float(mf_fin.kernel())
         if not mf_fin.converged or not math.isfinite(e_fin):
             raise RuntimeError(f"Final PySCF {method_spec['label']}/{basis_label} SCF did not converge")
@@ -716,6 +1090,7 @@ def refine_with_pyscf(
 
     n_imaginary_modes: int | None = None
     freq_cm1: list[float] | None = None
+    thermo_298: dict[str, Any] | None = None
     saddle_escape_attempted = False
     saddle_escape_attempts = 0
     saddle_escape_succeeded = False
@@ -759,6 +1134,12 @@ def refine_with_pyscf(
                         break
                 if n_imaginary_modes == 0 or not improved:
                     break
+        thermo_298 = compute_rrho_qrrho_thermochemistry(
+            optimized,
+            energy,
+            freq_cm1 or [],
+            temperature_k=298.15,
+        )
 
     method_label = method_spec["label"]
     if method_label == "RHF" and spin != 0:
@@ -779,9 +1160,12 @@ def refine_with_pyscf(
         "scf_converged": True,
         "method": method_label,
         "basis": basis_label,
+        "grid_level": final_grid_level if method_spec["kind"] == "dft" else None,
+        "nlcgrid_level": int(nlcgrid_level) if method_spec.get("nlc") else None,
         "charge": int(charge),
         "multiplicity": int(multiplicity),
         "solvation": solvation,
+        "pcm_variant": pcm_variant_canon,
         "solvent_name": solvent_name if solvation != "gas" else None,
         "hessian_calculated": bool(run_frequencies),
         "n_imaginary_modes": n_imaginary_modes,
@@ -794,8 +1178,544 @@ def refine_with_pyscf(
     }
     if freq_cm1 is not None:
         summary["frequencies_cm1"] = freq_cm1
+    if thermo_298 is not None:
+        summary["zpe_hartree"] = thermo_298["zpe_hartree"]
+        summary["e0_hartree"] = thermo_298["e0_hartree"]
+        summary["h_298_hartree"] = thermo_298["h_298_hartree"]
+        summary["g_corr_298_hartree"] = thermo_298["g_corr_298_hartree"]
+        summary["g_rrho_298_hartree"] = thermo_298["g_rrho_298_hartree"]
+        summary["g_qrrho_298_hartree"] = thermo_298["g_qrrho_298_hartree"]
+        summary["g_298_hartree"] = thermo_298["g_298_hartree"]
+        summary["delta_g_298_hartree"] = thermo_298["delta_g_298_hartree"]
+        summary["thermochemistry_298K"] = thermo_298
     save_json(destination / "pyscf.json", summary)
     return summary
+
+
+def _format_xyz_text(symbols: Sequence[str], coords_ang: Any, comment: str) -> str:
+    import numpy as np
+
+    arr = np.asarray(coords_ang, dtype=np.float64)
+    lines = [str(len(symbols)), comment]
+    for sym, (x, y, z) in zip(symbols, arr):
+        lines.append(f"{sym} {x:.12f} {y:.12f} {z:.12f}")
+    return "\n".join(lines) + "\n"
+
+
+def compute_monoisotopic_rotational_constants_mhz(
+    symbols: Sequence[str],
+    coords_ang: Any,
+    *,
+    masses_amu: Sequence[float] | None = None,
+) -> tuple[float | None, float | None, float | None]:
+    """Compute equilibrium rotational constants (A_e, B_e, C_e) in MHz using principal monoisotopic masses."""
+    import numpy as np
+
+    coords = np.asarray(coords_ang, dtype=np.float64)
+    if coords.shape != (len(symbols), 3):
+        raise ValueError(f"Expected coords shape {(len(symbols), 3)}, got {coords.shape}")
+    masses = (
+        np.asarray(masses_amu, dtype=np.float64)
+        if masses_amu is not None
+        else resolve_monoisotopic_masses_for_symbols(symbols)
+    )
+    total_mass = float(np.sum(masses))
+    if not math.isfinite(total_mass) or total_mass <= 0.0:
+        raise ValueError("Total molecular mass must be finite and positive")
+    com = np.sum(coords * masses[:, None], axis=0) / total_mass
+    rel = coords - com[None, :]
+    inertia = np.zeros((3, 3), dtype=np.float64)
+    for m_i, r_i in zip(masses, rel):
+        inertia += m_i * (float(np.dot(r_i, r_i)) * np.eye(3) - np.outer(r_i, r_i))
+    eigvals = np.sort(np.linalg.eigvalsh(inertia))
+    rot = tuple(
+        float(CONV_AMU_A2_TO_MHZ / val) if float(val) > 1e-9 else None
+        for val in eigvals
+    )
+    return rot  # type: ignore[return-value]
+
+
+def compute_kabsch_rmsd_angstrom(
+    coords_a: Any,
+    coords_b: Any,
+    *,
+    allow_reflection: bool = False,
+) -> float:
+    """Compute exact optimal Kabsch-aligned heavy+H all-atom RMSD (Angstrom)."""
+    import numpy as np
+
+    a = np.asarray(coords_a, dtype=np.float64)
+    b = np.asarray(coords_b, dtype=np.float64)
+    if a.shape != b.shape or a.ndim != 2 or a.shape[1] != 3:
+        raise ValueError(f"Mismatched coordinate shapes for Kabsch RMSD: {a.shape} vs {b.shape}")
+    if a.shape[0] == 0:
+        return 0.0
+    a_c = a - np.mean(a, axis=0, keepdims=True)
+    b_c = b - np.mean(b, axis=0, keepdims=True)
+    cov = a_c.T @ b_c
+    u, _, vt = np.linalg.svd(cov)
+    d = np.linalg.det(vt.T @ u.T)
+    diag = np.array([1.0, 1.0, -1.0 if (not allow_reflection and d < 0.0) else 1.0], dtype=np.float64)
+    rot = vt.T @ np.diag(diag) @ u.T
+    aligned = a_c @ rot.T
+    diff = aligned - b_c
+    return float(math.sqrt(float(np.mean(np.sum(diff * diff, axis=1)))))
+
+
+def _max_relative_rot_const_diff(
+    abc_a: Sequence[float | None],
+    abc_b: Sequence[float | None],
+) -> float:
+    rel_diffs: list[float] = []
+    for va, vb in zip(abc_a, abc_b):
+        if va is None and vb is None:
+            continue
+        if va is None or vb is None:
+            return float("inf")
+        denom = max(abs(float(va)), abs(float(vb)), 1e-9)
+        rel_diffs.append(abs(float(va) - float(vb)) / denom)
+    return max(rel_diffs) if rel_diffs else 0.0
+
+
+def deduplicate_conformers_stage_b(
+    candidates: Sequence[Mapping[str, Any]],
+    *,
+    energy_tol_kcal: float = STAGE_B_ENERGY_TOL_KCAL,
+    rot_rel_tol: float = STAGE_B_ROT_REL_TOL,
+    rmsd_tol_ang: float = STAGE_B_RMSD_TOL_ANG,
+    masses_amu: Sequence[float] | None = None,
+) -> dict[str, Any]:
+    """Merge multi-seed conformers using strict Stage-B ANDed deduplication.
+
+    Two conformers are merged into the same unique basin IF AND ONLY IF all three
+    criteria hold simultaneously:
+      1. |dE| <= energy_tol_kcal (default 0.05 kcal/mol)
+      2. max_alpha |dB_alpha| / B_alpha <= rot_rel_tol (default 0.001 = 0.1%)
+      3. Kabsch RMSD <= rmsd_tol_ang (default 0.125 A)
+
+    Tracks per-cluster observation counts and distinct seed_ids for Chao-Jost coverage.
+    """
+    if not candidates:
+        raise ValueError("Cannot deduplicate an empty conformer candidate list.")
+
+    enriched: list[dict[str, Any]] = []
+    ref_symbols: list[str] | None = None
+    resolved_masses = None
+    for idx, raw in enumerate(candidates):
+        rec = dict(raw)
+        syms = list(rec["symbols"])
+        if ref_symbols is None:
+            ref_symbols = syms
+            resolved_masses = (
+                list(masses_amu)
+                if masses_amu is not None
+                else resolve_monoisotopic_masses_for_symbols(syms).tolist()
+            )
+        elif syms != ref_symbols:
+            raise ValueError(f"Conformer candidate {idx} atom sequence {syms} differs from reference {ref_symbols}")
+        energy_eh = rec.get("energy_hartree", rec.get("crest_energy_hartree"))
+        if energy_eh is None or not math.isfinite(float(energy_eh)):
+            raise ValueError(f"Conformer candidate {idx} missing finite energy_hartree")
+        rec["energy_hartree"] = float(energy_eh)
+        abc = rec.get("rotational_constants_abc_mhz")
+        if abc is None:
+            abc = list(
+                compute_monoisotopic_rotational_constants_mhz(
+                    syms,
+                    rec["coords"],
+                    masses_amu=resolved_masses,
+                )
+            )
+        rec["rotational_constants_abc_mhz"] = [None if v is None else float(v) for v in abc]
+        rec.setdefault("seed_id", 0)
+        enriched.append(rec)
+
+    # Sort ascending by energy so lowest-energy representative anchors each unique cluster
+    enriched.sort(key=lambda item: float(item["energy_hartree"]))
+
+    clusters: list[dict[str, Any]] = []
+    for cand in enriched:
+        matched_cluster: dict[str, Any] | None = None
+        for cl in clusters:
+            rep = cl["representative"]
+            de_kcal = abs(float(cand["energy_hartree"]) - float(rep["energy_hartree"])) * HARTREE_TO_KCAL_MOL
+            if de_kcal > float(energy_tol_kcal):
+                continue
+            rel_db = _max_relative_rot_const_diff(
+                cand["rotational_constants_abc_mhz"],
+                rep["rotational_constants_abc_mhz"],
+            )
+            if rel_db > float(rot_rel_tol):
+                continue
+            rmsd = compute_kabsch_rmsd_angstrom(cand["coords"], rep["coords"], allow_reflection=False)
+            if rmsd <= float(rmsd_tol_ang):
+                matched_cluster = cl
+                break
+
+        if matched_cluster is not None:
+            matched_cluster["observation_count"] += 1
+            matched_cluster["seed_ids"].add(int(cand["seed_id"]))
+        else:
+            clusters.append(
+                {
+                    "representative": cand,
+                    "observation_count": 1,
+                    "seed_ids": {int(cand["seed_id"])},
+                }
+            )
+
+    unique_frames: list[dict[str, Any]] = []
+    cluster_summaries: list[dict[str, Any]] = []
+    seed_incidence_counts: list[int] = []
+    for cl_idx, cl in enumerate(clusters, start=1):
+        rep = dict(cl["representative"])
+        seeds_sorted = sorted(cl["seed_ids"])
+        rep["cluster_id"] = cl_idx
+        rep["observation_count"] = int(cl["observation_count"])
+        rep["seed_incidence_count"] = len(seeds_sorted)
+        rep["seed_ids"] = seeds_sorted
+        unique_frames.append(rep)
+        seed_incidence_counts.append(len(seeds_sorted))
+        cluster_summaries.append(
+            {
+                "cluster_id": cl_idx,
+                "energy_hartree": float(rep["energy_hartree"]),
+                "rotational_constants_abc_mhz": rep["rotational_constants_abc_mhz"],
+                "observation_count": int(cl["observation_count"]),
+                "seed_incidence_count": len(seeds_sorted),
+                "seed_ids": seeds_sorted,
+            }
+        )
+
+    return {
+        "input_count": len(candidates),
+        "unique_count": len(unique_frames),
+        "duplicates_removed": len(candidates) - len(unique_frames),
+        "thresholds": {
+            "energy_tol_kcal_mol": float(energy_tol_kcal),
+            "rot_const_rel_tol": float(rot_rel_tol),
+            "rmsd_tol_angstrom": float(rmsd_tol_ang),
+            "logic": "AND",
+        },
+        "unique_frames": unique_frames,
+        "clusters": cluster_summaries,
+        "seed_incidence_counts": seed_incidence_counts,
+    }
+
+
+def compute_chao_jost_coverage(
+    incidence_counts: Sequence[int],
+    *,
+    n_seeds: int,
+    threshold: float = CHAO_JOST_CONVERGENCE_THRESHOLD,
+) -> dict[str, Any]:
+    """Compute honest Chao-Jost / Good-Turing sample-coverage heuristic over multi-seed conformer clusters.
+
+    Explicitly labeled as a sampling coverage heuristic (`is_completeness_proof: False`),
+    NEVER a mathematical proof of global potential energy surface completeness.
+    """
+    t_seeds = int(n_seeds)
+    if t_seeds < 1:
+        raise ValueError(f"n_seeds must be >= 1, got {n_seeds!r}")
+    counts = [int(c) for c in incidence_counts if int(c) > 0]
+    s_obs = len(counts)
+    u_total = sum(counts)
+    q1 = sum(1 for c in counts if c == 1)
+    q2 = sum(1 for c in counts if c == 2)
+
+    if u_total == 0 or t_seeds < 2:
+        gt_cov = 0.0
+        cj_cov = 0.0
+        status = "BUDGET_CAPPED"
+        note = (
+            "Single-seed run (K=1): cross-seed rediscovery coverage cannot be estimated; "
+            "run >= 2 independent CREST seeds for Chao-Jost coverage."
+            if t_seeds < 2
+            else "No observed conformers."
+        )
+    else:
+        gt_cov = max(0.0, min(1.0, 1.0 - (q1 / float(u_total))))
+        if q1 == 0:
+            cj_cov = 1.0
+        elif q2 > 0:
+            # Chao & Jost (2012) incidence-based sample coverage estimator
+            adj = ((t_seeds - 1.0) * q1) / ((t_seeds - 1.0) * q1 + 2.0 * q2)
+            cj_cov = 1.0 - (q1 / float(u_total)) * adj
+        else:
+            # Bias-corrected Chao fallback when Q2 == 0 and Q1 > 0
+            if q1 == 1:
+                cj_cov = gt_cov
+            else:
+                adj = ((t_seeds - 1.0) * (q1 - 1.0)) / ((t_seeds - 1.0) * (q1 - 1.0) + 2.0)
+                cj_cov = 1.0 - (q1 / float(u_total)) * adj
+        cj_cov = max(0.0, min(1.0, float(cj_cov)))
+        status = "CONVERGED_95" if cj_cov >= float(threshold) else "BUDGET_CAPPED"
+        note = (
+            f"Multi-seed sampling heuristic reached >= {float(threshold) * 100.0:.1f}% estimated incidence coverage."
+            if status == "CONVERGED_95"
+            else f"Multi-seed sampling heuristic below {float(threshold) * 100.0:.1f}% threshold within K={t_seeds} seed budget."
+        )
+
+    return {
+        "estimator": "chao_jost_good_turing_sampling_heuristic",
+        "is_completeness_proof": False,
+        "scientific_disclaimer": (
+            "Chao-Jost / Good-Turing sample coverage is a statistical sampling heuristic over "
+            "observed multi-seed CREST basins; it is NOT a proof of global conformational completeness."
+        ),
+        "n_seeds": t_seeds,
+        "unique_conformers": s_obs,
+        "total_incidences": u_total,
+        "singletons_q1": q1,
+        "doubletons_q2": q2,
+        "good_turing_coverage": float(gt_cov),
+        "coverage_estimate": float(cj_cov),
+        "threshold": float(threshold),
+        "status": status,
+        "note": note,
+    }
+
+
+def generate_seeded_start_geometries(
+    symbols: Sequence[str],
+    coords_ang: Any,
+    *,
+    n_seeds: int = DEFAULT_CREST_SEEDS,
+    base_seed: int = 20261202,
+    charge: int = 0,
+    perturbation_sigma_ang: float = 0.08,
+) -> list[dict[str, Any]]:
+    """Generate K distinct starting geometries for parallel multi-seed CREST 3.0.2 runs.
+
+    Seed 0 preserves the canonical starting geometry verbatim. Seeds 1..K-1 attempt
+    distinct RDKit ETKDGv3 random-seed 3D embeddings (preserving exact atom ordering)
+    and fall back deterministically to bounded seeded Cartesian perturbations when
+    RDKit is unavailable or cannot embed a complex/radical/ion without altering order.
+    """
+    import numpy as np
+
+    k_seeds = validate_crest_seeds(n_seeds)
+    base_coords = np.asarray(coords_ang, dtype=np.float64)
+    syms = list(symbols)
+    n_atoms = len(syms)
+    if base_coords.shape != (n_atoms, 3):
+        raise ValueError(f"Expected coords shape {(n_atoms, 3)}, got {base_coords.shape}")
+
+    starts: list[dict[str, Any]] = [
+        {
+            "seed_id": 0,
+            "random_seed": int(base_seed),
+            "seed_method": "canonical_input",
+            "coords": base_coords.tolist(),
+        }
+    ]
+    if k_seeds == 1:
+        return starts
+
+    rdkit_template = None
+    try:
+        from rdkit import Chem
+        from rdkit.Chem import AllChem, rdDetermineBonds
+
+        xyz_block = _format_xyz_text(syms, base_coords, "rdkit_seed_template")
+        mol = Chem.MolFromXYZBlock(xyz_block)
+        if mol is not None and mol.GetNumAtoms() == n_atoms:
+            try:
+                rdDetermineBonds.DetermineBonds(mol, charge=int(charge))
+            except Exception:
+                rdDetermineBonds.DetermineConnectivity(mol)
+            if mol.GetNumBonds() > 0:
+                rdkit_template = (Chem, AllChem, mol)
+    except Exception:
+        rdkit_template = None
+
+    for k in range(1, k_seeds):
+        seed_val = int(base_seed) + 1009 * k
+        embedded_coords = None
+        seed_method = "seeded_cartesian_perturbation"
+
+        if rdkit_template is not None:
+            Chem, AllChem, tmpl = rdkit_template
+            try:
+                cand_mol = Chem.Mol(tmpl)
+                cand_mol.RemoveAllConformers()
+                params = AllChem.ETKDGv3()
+                params.randomSeed = seed_val
+                params.useRandomCoords = True
+                status = AllChem.EmbedMolecule(cand_mol, params)
+                if status == 0 and cand_mol.GetNumConformers() == 1:
+                    conf = cand_mol.GetConformer()
+                    arr = np.asarray(
+                        [[conf.GetAtomPosition(i).x, conf.GetAtomPosition(i).y, conf.GetAtomPosition(i).z] for i in range(n_atoms)],
+                        dtype=np.float64,
+                    )
+                    if arr.shape == (n_atoms, 3) and np.isfinite(arr).all():
+                        # Verify atom order matches verbatim
+                        if [a.GetSymbol() for a in cand_mol.GetAtoms()] == syms:
+                            embedded_coords = arr
+                            seed_method = "rdkit_etkdgv3"
+            except Exception:
+                embedded_coords = None
+
+        if embedded_coords is None:
+            rng = np.random.default_rng(seed_val)
+            delta = rng.normal(loc=0.0, scale=float(perturbation_sigma_ang), size=(n_atoms, 3))
+            # Remove net translation & cap per-atom shift at 0.15 A to preserve covalent bonding
+            delta -= np.mean(delta, axis=0, keepdims=True)
+            norms = np.linalg.norm(delta, axis=1)
+            max_shift = float(np.max(norms)) if norms.size else 0.0
+            if max_shift > 0.15:
+                delta *= 0.15 / max_shift
+            embedded_coords = base_coords + delta
+
+        starts.append(
+            {
+                "seed_id": k,
+                "random_seed": seed_val,
+                "seed_method": seed_method,
+                "coords": embedded_coords.tolist(),
+            }
+        )
+
+    return starts
+
+
+def run_multiseed_crest(
+    crest_exe: str | Path,
+    xtb_exe: str | Path,
+    original_frame: Mapping[str, Any],
+    native_root: Path,
+    env: dict[str, str],
+    *,
+    charge: int = 0,
+    multiplicity: int = 1,
+    cores: int = 4,
+    n_seeds: int = DEFAULT_CREST_SEEDS,
+    nci: bool = False,
+    quick: bool = False,
+    base_seed: int = 20261202,
+    timeout: int = 900,
+) -> dict[str, Any]:
+    """Run K parallel randomized-seed CREST 3.0.2 shards, merge with Stage-B ANDed dedup, and compute Chao-Jost coverage."""
+    sys.path.insert(0, str(ROOT / "scripts"))
+    from verify_free_engines import execute
+
+    k_seeds = validate_crest_seeds(n_seeds)
+    symbols = list(original_frame["symbols"])
+    starts = generate_seeded_start_geometries(
+        symbols,
+        original_frame["coords"],
+        n_seeds=k_seeds,
+        base_seed=base_seed,
+        charge=charge,
+    )
+
+    max_workers = min(k_seeds, max(1, int(cores)))
+    threads_per_shard = max(1, int(cores) // max_workers)
+    shard_env = dict(env)
+    shard_env["OMP_NUM_THREADS"] = str(threads_per_shard)
+    shard_env["OPENBLAS_NUM_THREADS"] = str(threads_per_shard)
+    shard_env["MKL_NUM_THREADS"] = str(threads_per_shard)
+
+    argv_template = build_crest_argv(
+        crest_exe,
+        xtb_exe,
+        charge=charge,
+        multiplicity=multiplicity,
+        cores=threads_per_shard,
+        nci=nci,
+        quick=quick,
+    )
+
+    def _run_one_seed(start_spec: dict[str, Any]) -> dict[str, Any]:
+        sid = int(start_spec["seed_id"])
+        sdir = native_root / f"seed_{sid:02d}"
+        sdir.mkdir(parents=True, exist_ok=True)
+        (sdir / "input.xyz").write_text(
+            _format_xyz_text(
+                symbols,
+                start_spec["coords"],
+                f"CREST seed={sid} random_seed={start_spec['random_seed']} method={start_spec['seed_method']}",
+            ),
+            encoding="utf-8",
+        )
+        log = execute(argv_template, sdir, "crest.log", shard_env, timeout=timeout)
+        if "CREST terminated normally" not in log or str(xtb_exe) not in log or "Use of GFN2-xTB requested" not in log:
+            raise RuntimeError(f"CREST seed {sid} did not confirm external GFN2-xTB and normal termination")
+        ens = frames(
+            (sdir / "crest_conformers.xyz").read_text(encoding="utf-8"),
+            energy=True,
+            charge=charge,
+            multiplicity=multiplicity,
+        )
+        for frame in ens:
+            if frame["symbols"] != symbols:
+                raise ValueError(f"CREST seed {sid} changed the atom sequence")
+            frame["seed_id"] = sid
+        return {
+            "seed_id": sid,
+            "random_seed": int(start_spec["random_seed"]),
+            "seed_method": start_spec["seed_method"],
+            "n_conformers": len(ens),
+            "frames": ens,
+            "log_text": log,
+            "shard_dir": str(sdir),
+        }
+
+    if max_workers == 1:
+        shard_results = [_run_one_seed(spec) for spec in starts]
+    else:
+        with ThreadPoolExecutor(max_workers=max_workers) as pool:
+            shard_results = list(pool.map(_run_one_seed, starts))
+    shard_results.sort(key=lambda item: int(item["seed_id"]))
+
+    all_candidates: list[dict[str, Any]] = []
+    per_seed_meta: list[dict[str, Any]] = []
+    combined_logs: list[str] = []
+    for sr in shard_results:
+        all_candidates.extend(sr["frames"])
+        per_seed_meta.append(
+            {
+                "seed_id": sr["seed_id"],
+                "random_seed": sr["random_seed"],
+                "seed_method": sr["seed_method"],
+                "raw_conformer_count": sr["n_conformers"],
+            }
+        )
+        combined_logs.append(f"=== CREST Seed {sr['seed_id']} ({sr['seed_method']}, seed={sr['random_seed']}) ===\n{sr['log_text']}")
+
+    dedup = deduplicate_conformers_stage_b(all_candidates)
+    coverage = compute_chao_jost_coverage(dedup["seed_incidence_counts"], n_seeds=k_seeds)
+
+    unique_frames = dedup["unique_frames"]
+    if len(unique_frames) > V2_MAX_FRAMES:
+        unique_frames = unique_frames[:V2_MAX_FRAMES]
+
+    merged_xyz = "".join(frame["text"] for frame in unique_frames)
+    (native_root / "crest_conformers.xyz").write_text(merged_xyz, encoding="utf-8")
+    (native_root / "crest.log").write_text("\n".join(combined_logs), encoding="utf-8")
+
+    summary = {
+        "schema": "cochem.crest-multiseed-summary/1",
+        "n_seeds": k_seeds,
+        "threads_per_shard": threads_per_shard,
+        "crest_options": argv_template[1:],
+        "seeds": per_seed_meta,
+        "stage_b_deduplication": {
+            "input_count": dedup["input_count"],
+            "unique_count": dedup["unique_count"],
+            "retained_count": len(unique_frames),
+            "duplicates_removed": dedup["duplicates_removed"],
+            "thresholds": dedup["thresholds"],
+        },
+        "coverage_heuristic": coverage,
+        "wave2_gpu_mlff_note": WAVE2_GPU_MLFF_NOTE,
+    }
+    return {
+        "ensemble": unique_frames,
+        "summary": summary,
+        "argv": argv_template,
+    }
 
 
 def select_winner_conformer(
@@ -805,7 +1725,8 @@ def select_winner_conformer(
 ) -> tuple[int, Path, dict[str, Any]]:
     """Select the lowest-energy winner in strict 3-tier priority:
 
-    1. Verified true minima (`n_imaginary_modes == 0`)
+    1. Verified true minima (`n_imaginary_modes == 0`) — ranked by G_298 when present
+       on all verified minima, else electronic `energy_hartree`
     2. Unverified structures (`n_imaginary_modes is None`)
     3. Verified saddle points (`n_imaginary_modes > 0`)
 
@@ -819,6 +1740,15 @@ def select_winner_conformer(
         if item[2].get("n_imaginary_modes") is not None and int(item[2]["n_imaginary_modes"]) == 0
     ]
     if verified_minima:
+        all_have_g298 = all(
+            item[2].get("g_298_hartree") is not None or item[2].get("delta_g_298_hartree") is not None
+            for item in verified_minima
+        )
+        if all_have_g298:
+            return min(
+                verified_minima,
+                key=lambda item: float(item[2].get("g_298_hartree", item[2]["delta_g_298_hartree"])),
+            )
         return min(verified_minima, key=lambda item: float(item[2]["energy_hartree"]))
     if require_verified_minimum:
         imag_counts = [item[2].get("n_imaginary_modes") for item in per_conf_summaries]
@@ -835,13 +1765,50 @@ def select_winner_conformer(
     return min(per_conf_summaries, key=lambda item: float(item[2]["energy_hartree"]))
 
 
+def _resolve_conformer_gibbs_298(rec: Mapping[str, Any]) -> float | None:
+    """Resolve G(298.15 K) in Hartree from conformer thermochemistry fields if present."""
+    for key in ("g_298_hartree", "g_qrrho_298_hartree", "g_rrho_298_hartree", "delta_g_298_hartree"):
+        if rec.get(key) is not None:
+            val = float(rec[key])
+            if math.isfinite(val):
+                return val
+    if rec.get("g_corr_298_hartree") is not None and rec.get("dft_energy_hartree") is not None:
+        val = float(rec["dft_energy_hartree"]) + float(rec["g_corr_298_hartree"])
+        if math.isfinite(val):
+            return val
+    return None
+
+
+def _resolve_conformer_e0(rec: Mapping[str, Any]) -> float | None:
+    """Resolve E_0 = E_elec + ZPE in Hartree from conformer thermochemistry fields if present."""
+    if rec.get("e0_hartree") is not None:
+        val = float(rec["e0_hartree"])
+        if math.isfinite(val):
+            return val
+    if rec.get("zpe_hartree") is not None and rec.get("dft_energy_hartree") is not None:
+        val = float(rec["dft_energy_hartree"]) + float(rec["zpe_hartree"])
+        if math.isfinite(val):
+            return val
+    return None
+
+
 def compute_boltzmann_ensemble(
     refined_records: list[dict[str, Any]],
     *,
     temperatures_k: Sequence[float] = (298.15, 2.0),
 ) -> dict[str, Any]:
-    """Compute equilibrium Boltzmann weights excluding verified saddle points (n_imaginary_modes > 0)."""
-    hartree_to_kcal = 627.5094740631
+    """Compute equilibrium Boltzmann weights excluding verified saddle points (n_imaginary_modes > 0).
+
+    When harmonic thermochemistry (G_298 and E_0 = E_elec + ZPE) is present on all eligible
+    conformers:
+      - Ambient/elevated temperatures (T > 20 K, e.g., 298.15 K) use G_298 (`delta_g_298_hartree`).
+      - Supersonic jet cryogenic temperatures (T <= 20 K, e.g., 2.0 K) use E_0 = E_elec + ZPE (`e0_hartree`).
+      - Sets `"boltzmann_energy_basis": "gibbs_298K_and_E0_2K"`.
+
+    Falls back to electronic `dft_energy_hartree` ONLY when frequencies/thermochemistry were not
+    computed, setting `"boltzmann_energy_basis": "electronic_only_no_zpe"`.
+    """
+    hartree_to_kcal = HARTREE_TO_KCAL_MOL
     r_kcal_mol_k = 0.00198720425864083
     if not refined_records:
         raise ValueError("Cannot compute Boltzmann ensemble from empty conformer records.")
@@ -887,10 +1854,38 @@ def compute_boltzmann_ensemble(
     for rec in records:
         rec["rel_energy_kcal_mol"] = (float(rec["dft_energy_hartree"]) - min_dft_eh) * hartree_to_kcal
 
+    has_thermo_basis = bool(eligible) and all(
+        _resolve_conformer_gibbs_298(r) is not None and _resolve_conformer_e0(r) is not None
+        for r in eligible
+    )
+    if has_thermo_basis:
+        boltzmann_energy_basis = "gibbs_298K_and_E0_2K"
+        min_g298_eh = min(float(_resolve_conformer_gibbs_298(r)) for r in eligible)  # type: ignore[arg-type]
+        min_e0_eh = min(float(_resolve_conformer_e0(r)) for r in eligible)  # type: ignore[arg-type]
+        for rec in records:
+            g298_val = _resolve_conformer_gibbs_298(rec)
+            e0_val = _resolve_conformer_e0(rec)
+            rec["rel_g_298_kcal_mol"] = (
+                (g298_val - min_g298_eh) * hartree_to_kcal if g298_val is not None else None
+            )
+            rec["rel_e0_kcal_mol"] = (
+                (e0_val - min_e0_eh) * hartree_to_kcal if e0_val is not None else None
+            )
+    else:
+        boltzmann_energy_basis = "electronic_only_no_zpe"
+
     for temp_k in temperatures_k:
-        temp_key = f"boltzmann_weight_{int(round(temp_k))}K"
+        temp_f = float(temp_k)
+        temp_key = f"boltzmann_weight_{int(round(temp_f))}K"
         if eligible:
-            raw_w = [math.exp(-float(r["rel_energy_kcal_mol"]) / (r_kcal_mol_k * float(temp_k))) for r in eligible]
+            if has_thermo_basis:
+                rel_key = "rel_e0_kcal_mol" if temp_f <= 20.0 else "rel_g_298_kcal_mol"
+                rel_vals = [float(r[rel_key]) for r in eligible]
+            else:
+                rel_vals = [float(r["rel_energy_kcal_mol"]) for r in eligible]
+            # Shift by minimum for numerical stability at cryogenic 2.0 K
+            shift = min(rel_vals)
+            raw_w = [math.exp(-(v - shift) / (r_kcal_mol_k * temp_f)) for v in rel_vals]
             z_sum = sum(raw_w) or 1.0
             for rec, w in zip(eligible, raw_w):
                 rec[temp_key] = w / z_sum
@@ -901,8 +1896,18 @@ def compute_boltzmann_ensemble(
             for rec in records:
                 rec[temp_key] = 0.0
 
-    records.sort(key=lambda r: (bool(r["excluded_from_boltzmann"]), float(r["dft_energy_hartree"])))
+    if has_thermo_basis:
+        records.sort(
+            key=lambda r: (
+                bool(r["excluded_from_boltzmann"]),
+                float(_resolve_conformer_gibbs_298(r) or r["dft_energy_hartree"]),
+            )
+        )
+    else:
+        records.sort(key=lambda r: (bool(r["excluded_from_boltzmann"]), float(r["dft_energy_hartree"])))
+
     return {
+        "boltzmann_energy_basis": boltzmann_energy_basis,
         "eligible_count": len(eligible),
         "verified_minima_count": verified_minima_count,
         "unverified_count": unverified_count,
@@ -919,11 +1924,12 @@ def calculate(
     *,
     charge: int = 0,
     multiplicity: int = 1,
-    mlff: str = "auto",
-    method: str = "B3LYP-D3BJ",
+    mlff: str = "none",
+    method: str = DEFAULT_STUDENT_METHOD,
     basis: str = "def2-SVP",
     solvation: str = "gas",
     solvent_name: str | None = None,
+    pcm_variant: str = DEFAULT_PCM_VARIANT,
     run_frequencies: bool = False,
     workflow_type: str = "conformer",
     course_id: str = "CHEM312",
@@ -931,10 +1937,11 @@ def calculate(
     student_id: str | None = None,
     cores: int = 1,
     quick: bool = False,
+    crest_seeds: int = DEFAULT_CREST_SEEDS,
     energy_window_kcal: float = 4.0,
     max_refine: int = 5,
 ) -> tuple[Path, Path, str, dict[str, Any]]:
-    """Run XYZ -> CREST 3.0.2 -> AIMNet2/MACE -> CPU PySCF and seal a v2 handoff ZIP."""
+    """Run XYZ -> Multi-Seed CREST 3.0.2 -> Stage-B Dedup -> CPU PySCF and seal a v2 handoff ZIP."""
     if workflow_type not in V2_ALLOWED_WORKFLOW_TYPES:
         raise ValueError(f"Unsupported workflow_type {workflow_type!r}")
     if course_id not in V2_ALLOWED_COURSE_IDS:
@@ -942,6 +1949,8 @@ def calculate(
     if target_continuation not in V2_ALLOWED_TARGET_CONTINUATIONS:
         raise ValueError(f"Unsupported target_continuation {target_continuation!r}")
     window_limit, refine_cap = validate_refinement_bounds(energy_window_kcal, max_refine)
+    k_seeds = validate_crest_seeds(crest_seeds)
+    pcm_variant_canon = normalize_pcm_variant(pcm_variant) if solvation == "pcm" else None
 
     source = input_file(filename)
     original = read_input(source, charge=charge, multiplicity=multiplicity)
@@ -963,37 +1972,51 @@ def calculate(
     native.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(source, native / "input.xyz")
 
-    sys.path.insert(0, str(ROOT / "scripts"))
-    from verify_free_engines import execute
-
     xtb, crest, env = _resolve_free_engines(payload)
 
-    argv = build_crest_argv(
+    crest_run = run_multiseed_crest(
         crest,
         xtb,
+        original,
+        native,
+        env,
         charge=charge,
         multiplicity=multiplicity,
         cores=cores,
+        n_seeds=k_seeds,
         nci=(workflow_type == "nci_dimer"),
         quick=quick,
     )
-    log = execute(argv, native, "crest.log", env, timeout=900)
-    if "CREST terminated normally" not in log or xtb not in log or "Use of GFN2-xTB requested" not in log:
-        raise RuntimeError("CREST did not confirm external GFN2-xTB and normal termination")
+    argv = crest_run["argv"]
+    ensemble = crest_run["ensemble"]
+    crest_multiseed_summary = crest_run["summary"]
     for name in ("crest.log", "crest_conformers.xyz"):
         shutil.copyfile(native / name, payload / name)
+    save_json(payload / "crest_multiseed_summary.json", crest_multiseed_summary)
 
-    ensemble = frames(
-        (payload / "crest_conformers.xyz").read_text(encoding="utf-8"),
-        energy=True,
-        charge=charge,
-        multiplicity=multiplicity,
-    )
     if len(ensemble) > V2_MAX_FRAMES:
         raise ValueError(f"Ensemble ({len(ensemble)}) exceeds the {V2_MAX_FRAMES}-conformer v2 budget")
 
     results: list[dict[str, Any]] = []
-    if chosen_mlff == "mace":
+    if chosen_mlff == "none":
+        for index, frame in enumerate(ensemble, start=1):
+            if frame["symbols"] != original["symbols"]:
+                raise ValueError("CREST changed the atom sequence")
+            relative = f"isomers/crest-{index:03}.xyz"
+            (payload / relative).write_text(frame["text"], encoding="utf-8")
+            results.append(
+                {
+                    "xyz": relative,
+                    "crest_energy_hartree": frame["energy_hartree"],
+                    "ranking_energy_hartree": frame["energy_hartree"],
+                    "seed_incidence_count": frame.get("seed_incidence_count", 1),
+                    "seed_ids": frame.get("seed_ids", [0]),
+                    "mlff": None,
+                }
+            )
+        ranking_model = f"CREST-GFN2-xTB ({k_seeds}-seed)"
+        ranking_sha = None
+    elif chosen_mlff == "mace":
         model_path = _download_verified_mace_model(work)
         evaluate_mace = runpy.run_path(str(ROOT / "src/cochem_base/core_engine/mlff_worker.py"))["evaluate"]
         for index, frame in enumerate(ensemble, start=1):
@@ -1016,6 +2039,7 @@ def calculate(
                 {
                     "xyz": relative,
                     "crest_energy_hartree": frame["energy_hartree"],
+                    "ranking_energy_hartree": calc["energy_hartree"],
                     "mlff": calc,
                 }
             )
@@ -1037,23 +2061,53 @@ def calculate(
                 {
                     "xyz": relative,
                     "crest_energy_hartree": frame["energy_hartree"],
+                    "ranking_energy_hartree": calc["energy_hartree"],
                     "mlff": calc,
                 }
             )
         ranking_model = "AIMNet2"
         ranking_sha = None
 
-    HARTREE_TO_KCAL = 627.5094740631
-    sorted_indices = sorted(range(len(results)), key=lambda i: results[i]["mlff"]["energy_hartree"])
-    min_mlff_eh = results[sorted_indices[0]]["mlff"]["energy_hartree"]
+    sorted_indices = sorted(range(len(results)), key=lambda i: results[i]["ranking_energy_hartree"])
+    min_rank_eh = results[sorted_indices[0]]["ranking_energy_hartree"]
     # window_limit and refine_cap were validated fail-closed at entry.
     selected_indices = [
         idx
         for idx in sorted_indices
-        if (results[idx]["mlff"]["energy_hartree"] - min_mlff_eh) * HARTREE_TO_KCAL <= window_limit + 1e-9
+        if (results[idx]["ranking_energy_hartree"] - min_rank_eh) * HARTREE_TO_KCAL_MOL <= window_limit + 1e-9
     ][:refine_cap]
     if not selected_indices:
         selected_indices = [sorted_indices[0]]
+
+    def _build_refined_record(idx: int, refined_rel: str, summary: dict[str, Any]) -> dict[str, Any]:
+        rec: dict[str, Any] = {
+            "conformer_index": idx + 1,
+            "source_xyz": results[idx]["xyz"],
+            "refined_xyz": refined_rel,
+            "crest_energy_hartree": results[idx]["crest_energy_hartree"],
+            "mlff_energy_hartree": results[idx]["mlff"]["energy_hartree"] if results[idx]["mlff"] else None,
+            "dft_energy_hartree": summary["energy_hartree"],
+            "rotational_constants_mhz": summary["rotational_constants_mhz"],
+            "mass_convention": summary.get("mass_convention", "monoisotopic_principal_isotope"),
+            "dipole_principal_debye": summary["dipole_principal_debye"],
+            "n_imaginary_modes": summary["n_imaginary_modes"],
+            "saddle_escape_attempted": bool(summary.get("saddle_escape_attempted", False)),
+            "saddle_escape_attempts": int(summary.get("saddle_escape_attempts", 0)),
+            "saddle_escape_succeeded": bool(summary.get("saddle_escape_succeeded", False)),
+        }
+        for thermo_key in (
+            "zpe_hartree",
+            "e0_hartree",
+            "h_298_hartree",
+            "g_corr_298_hartree",
+            "g_rrho_298_hartree",
+            "g_qrrho_298_hartree",
+            "g_298_hartree",
+            "delta_g_298_hartree",
+        ):
+            if thermo_key in summary:
+                rec[thermo_key] = summary[thermo_key]
+        return rec
 
     refined_records: list[dict[str, Any]] = []
     if len(selected_indices) == 1:
@@ -1067,6 +2121,7 @@ def calculate(
             basis=basis,
             solvation=solvation,
             solvent_name=solvent_name,
+            pcm_variant=pcm_variant,
             run_frequencies=run_frequencies,
             cores=cores,
         )
@@ -1078,21 +2133,7 @@ def calculate(
                 "Zero verified true minima (n_imaginary_modes == 0) found among DFT-refined conformers "
                 f"(observed n_imaginary_modes={[pyscf_summary.get('n_imaginary_modes')]}); refusing to promote a saddle point or unverified structure."
             )
-        refined_records.append(
-            {
-                "conformer_index": idx0 + 1,
-                "source_xyz": results[idx0]["xyz"],
-                "refined_xyz": "refined.xyz",
-                "mlff_energy_hartree": results[idx0]["mlff"]["energy_hartree"],
-                "dft_energy_hartree": pyscf_summary["energy_hartree"],
-                "rotational_constants_mhz": pyscf_summary["rotational_constants_mhz"],
-                "dipole_principal_debye": pyscf_summary["dipole_principal_debye"],
-                "n_imaginary_modes": pyscf_summary["n_imaginary_modes"],
-                "saddle_escape_attempted": bool(pyscf_summary.get("saddle_escape_attempted", False)),
-                "saddle_escape_attempts": int(pyscf_summary.get("saddle_escape_attempts", 0)),
-                "saddle_escape_succeeded": bool(pyscf_summary.get("saddle_escape_succeeded", False)),
-            }
-        )
+        refined_records.append(_build_refined_record(idx0, "refined.xyz", pyscf_summary))
     else:
         conf_root = payload / "refined_conformers"
         conf_root.mkdir(exist_ok=True)
@@ -1109,24 +2150,13 @@ def calculate(
                 basis=basis,
                 solvation=solvation,
                 solvent_name=solvent_name,
+                pcm_variant=pcm_variant,
                 run_frequencies=run_frequencies,
                 cores=cores,
             )
             per_conf_summaries.append((idx, cdir, c_summary))
             refined_records.append(
-                {
-                    "conformer_index": idx + 1,
-                    "source_xyz": results[idx]["xyz"],
-                    "refined_xyz": f"refined_conformers/conf-{idx + 1:03d}/refined.xyz",
-                    "mlff_energy_hartree": results[idx]["mlff"]["energy_hartree"],
-                    "dft_energy_hartree": c_summary["energy_hartree"],
-                    "rotational_constants_mhz": c_summary["rotational_constants_mhz"],
-                    "dipole_principal_debye": c_summary["dipole_principal_debye"],
-                    "n_imaginary_modes": c_summary["n_imaginary_modes"],
-                    "saddle_escape_attempted": bool(c_summary.get("saddle_escape_attempted", False)),
-                    "saddle_escape_attempts": int(c_summary.get("saddle_escape_attempts", 0)),
-                    "saddle_escape_succeeded": bool(c_summary.get("saddle_escape_succeeded", False)),
-                }
+                _build_refined_record(idx, f"refined_conformers/conf-{idx + 1:03d}/refined.xyz", c_summary)
             )
         best_idx, best_dir, pyscf_summary = select_winner_conformer(
             per_conf_summaries,
@@ -1140,7 +2170,7 @@ def calculate(
         for esc_log in sorted(best_dir.glob("pyscf_saddle_escape_*.log")):
             shutil.copyfile(esc_log, payload / esc_log.name)
 
-    # Compute exact equilibrium Boltzmann weights at 298.15 K and 2.0 K, excluding verified saddle points
+    # Compute exact equilibrium Boltzmann weights at 298.15 K (G_298) and 2.0 K (E_0), excluding verified saddles
     boltz = compute_boltzmann_ensemble(refined_records, temperatures_k=(298.15, 2.0))
     refined_records = boltz["conformers"]
     save_json(
@@ -1155,8 +2185,12 @@ def calculate(
             "unverified_count": boltz["unverified_count"],
             "excluded_saddle_count": boltz["excluded_saddle_count"],
             "minima_only_filtered": boltz["minima_only_filtered"],
+            "boltzmann_energy_basis": boltz["boltzmann_energy_basis"],
+            "mass_convention": "monoisotopic_principal_isotope",
             "method": pyscf_summary["method"],
             "basis": pyscf_summary["basis"],
+            "solvation": solvation,
+            "pcm_variant": pcm_variant_canon,
             "temperatures_k": [298.15, 2.0],
             "conformers": refined_records,
         },
@@ -1171,14 +2205,19 @@ def calculate(
             "energy_window_kcal_mol": window_limit,
             "max_refine": refine_cap,
             "refined_count": len(refined_records),
-            "selection": f"all conformers within {window_limit:.2f} kcal/mol of {ranking_model} minimum (up to {refine_cap}) refined at {pyscf_summary['method']}/{pyscf_summary['basis']}; lowest DFT energy selected",
+            "crest_multiseed": crest_multiseed_summary,
+            "wave2_gpu_mlff_note": WAVE2_GPU_MLFF_NOTE,
+            "selection": (
+                f"all Stage-B deduplicated conformers within {window_limit:.2f} kcal/mol of {ranking_model} minimum "
+                f"(up to {refine_cap}) refined at {pyscf_summary['method']}/{pyscf_summary['basis']}; lowest verified minimum selected"
+            ),
             "selected": results[winner]["xyz"],
             "candidates": results,
         },
     )
 
     pkg_versions: dict[str, str] = {}
-    for pkg in ("torch", "aimnet", "mace-torch", "ase", "pyscf", "geometric"):
+    for pkg in ("pyscf", "pyscf-dispersion", "geometric", "rdkit", "numpy", "scipy", "torch", "aimnet", "mace-torch", "ase"):
         try:
             pkg_versions[pkg] = md.version(pkg)
         except md.PackageNotFoundError:
@@ -1216,6 +2255,12 @@ def calculate(
         "metadata": {
             "energy_hartree": pyscf_summary["energy_hartree"],
             "mlff_backend": chosen_mlff,
+            "pcm_variant": pcm_variant_canon,
+            "mass_convention": "monoisotopic_principal_isotope",
+            "boltzmann_energy_basis": boltz["boltzmann_energy_basis"],
+            "crest_seeds": k_seeds,
+            "chao_jost_coverage": crest_multiseed_summary["coverage_heuristic"],
+            "wave2_gpu_mlff_note": WAVE2_GPU_MLFF_NOTE,
             "crest_options": argv[1:],
             "packages": pkg_versions,
         },
@@ -1233,14 +2278,21 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument("--output-dir", dest="output_opt", type=Path, default=None, help="Optional named alias for output directory")
     parser.add_argument("--charge", type=int, default=0, choices=list(V2_ALLOWED_CHARGES))
     parser.add_argument("--multiplicity", type=int, default=1, choices=list(V2_ALLOWED_MULTIPLICITIES))
-    parser.add_argument("--mlff", default="auto", choices=["auto", "aimnet2", "mace"])
-    parser.add_argument("--method", default="B3LYP-D3BJ", help="PySCF method: RHF, UHF, B3LYP-D3BJ, r2SCAN-D4, wB97X-V, wB97M-V")
-    parser.add_argument("--basis", default="def2-SVP", help="PySCF basis: STO-3G, def2-SVP, def2-TZVP, def2-TZVPP")
+    parser.add_argument(
+        "--mlff",
+        default="none",
+        choices=["none", "auto", "aimnet2", "mace"],
+        help="Optional CPU MLFF scorer (default: none — direct multi-seed CREST -> r2SCAN-D4 PySCF per DEC-03)",
+    )
+    parser.add_argument("--method", default=DEFAULT_STUDENT_METHOD, help="PySCF method: r2SCAN-D4 (default), B3LYP-D3BJ, wB97X-V, wB97M-V, RHF, UHF")
+    parser.add_argument("--basis", default="def2-SVP", help="PySCF basis: def2-SVP, def2-TZVP, def2-TZVPD, ma-def2-TZVP, def2-TZVPP, STO-3G")
     parser.add_argument("--solvation", default="gas", choices=list(V2_ALLOWED_SOLVATIONS))
     parser.add_argument("--solvent-name", default=None, help="Solvent name when solvation is pcm/ddcosmo")
-    parser.add_argument("--frequencies", action="store_true", help="Compute harmonic Hessian and imaginary mode count")
+    parser.add_argument("--pcm-variant", default=DEFAULT_PCM_VARIANT, help="PySCF PCM variant (default: C-PCM matching CoChem-KINETIC)")
+    parser.add_argument("--frequencies", action="store_true", help="Compute harmonic Hessian (grids.level=5), ZPE, qRRHO G(298 K), and imaginary mode count")
     parser.add_argument("--quick", action="store_true", help="Pass --quick to CREST 3.0.2 (off by default for full conformer search)")
-    parser.add_argument("--energy-window", type=float, default=4.0, help="MLFF energy window (kcal/mol) for multi-conformer DFT refinement (default: 4.0)")
+    parser.add_argument("--crest-seeds", type=int, default=DEFAULT_CREST_SEEDS, choices=list(range(MIN_CREST_SEEDS, MAX_CREST_SEEDS + 1)), help="Parallel randomized CREST 3.0.2 seed count (1..6, default: 4)")
+    parser.add_argument("--energy-window", type=float, default=4.0, help="Energy window (kcal/mol) for multi-conformer DFT refinement (default: 4.0)")
     parser.add_argument("--max-refine", type=int, default=5, help="Maximum conformers within energy window to refine with PySCF (default: 5)")
     parser.add_argument("--workflow-type", default="conformer", choices=list(V2_ALLOWED_WORKFLOW_TYPES))
     parser.add_argument("--course-id", default="CHEM312", choices=list(V2_ALLOWED_COURSE_IDS))
@@ -1282,6 +2334,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         basis=args.basis,
         solvation=args.solvation,
         solvent_name=args.solvent_name,
+        pcm_variant=args.pcm_variant,
         run_frequencies=bool(args.frequencies),
         workflow_type=args.workflow_type,
         course_id=args.course_id,
@@ -1289,6 +2342,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         student_id=args.student_id,
         cores=args.cores,
         quick=bool(args.quick),
+        crest_seeds=int(args.crest_seeds),
         energy_window_kcal=float(args.energy_window),
         max_refine=int(args.max_refine),
     )

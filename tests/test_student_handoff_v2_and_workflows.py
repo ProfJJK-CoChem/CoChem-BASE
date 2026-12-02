@@ -448,13 +448,19 @@ def test_p8_student_qualification_fixes_devcontainer_workflows_and_examples() ->
     assert "ghcr.io/devcontainers/features/github-cli:1" in devcontainer["features"]
     assert "ghcr.io/devcontainers/features/sshd:1" in devcontainer["features"]
 
-    # Fix 2: CPU PyTorch constraint file + --extra-index-url + assert torch.version.cuda is None
-    for wf_name in ("student_conformers.yml", "06_aimnet2_neb_pyscf_rxn_profile.yml"):
-        raw = (REPO_ROOT / ".github" / "workflows" / wf_name).read_text(encoding="utf-8")
-        assert "cpu-constraints.txt" in raw
-        assert "torch==2.8.0+cpu" in raw
-        assert "--extra-index-url https://download.pytorch.org/whl/cpu" in raw
-        assert "assert torch.version.cuda is None" in raw
+    # Fix 2: CPU PyTorch constraint file on MLFF NEB workflow (06_aimnet2);
+    # DEC-03 removes heavy CPU PyTorch/MACE/AIMNet2 from student_conformers.yml in favor of multi-seed CREST -> r2SCAN-D4 PySCF.
+    wf06_torch_raw = (REPO_ROOT / ".github" / "workflows" / "06_aimnet2_neb_pyscf_rxn_profile.yml").read_text(encoding="utf-8")
+    assert "cpu-constraints.txt" in wf06_torch_raw
+    assert "torch==2.8.0+cpu" in wf06_torch_raw
+    assert "--extra-index-url https://download.pytorch.org/whl/cpu" in wf06_torch_raw
+    assert "assert torch.version.cuda is None" in wf06_torch_raw
+    wf_conf_raw = (REPO_ROOT / ".github" / "workflows" / "student_conformers.yml").read_text(encoding="utf-8")
+    assert "torch==2.8.0+cpu" not in wf_conf_raw
+    assert "mace-torch" not in wf_conf_raw
+    assert "aimnet>=" not in wf_conf_raw
+    assert "r2SCAN-D4" in wf_conf_raw
+    assert "crest_seeds" in wf_conf_raw
 
     # Fix 3: CoChem-KINETIC pinned SHA + Team 4 balanced C4H7O4- example geometries
     wf06_raw = (REPO_ROOT / ".github" / "workflows" / "06_aimnet2_neb_pyscf_rxn_profile.yml").read_text(encoding="utf-8")

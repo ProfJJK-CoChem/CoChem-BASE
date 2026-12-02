@@ -30,6 +30,13 @@ from typing import Any, Mapping, Sequence
 import numpy as np
 
 DEFAULT_N_SHARDS = 6
+DEFAULT_GVPT2_STEP_Q = 0.04
+MIN_GVPT2_STEP_Q = 0.025
+MAX_GVPT2_STEP_Q = 0.05
+DEFAULT_GVPT2_METHOD = "r2SCAN-D4"
+ANHARMONIC_SCOPE = (
+    "fermi_type_I_II_polyad_GVPT2_frequencies_harmonic_IR_intensities_no_darling_dennison"
+)
 HARTREE_TO_CM1 = 219474.63136320
 # Exact CODATA constants for rotational-vibrational spectroscopy:
 # B_unit = h / (8 * pi^2 * c) in cm^-1 * amu * Angstrom^2
@@ -41,36 +48,54 @@ AMU_TO_ELECTRON_MASS = 1822.888486209
 
 
 def _resolve_atomic_masses_amu(symbols: Sequence[str]) -> np.ndarray:
-    """Resolve standard atomic weights dynamically via authoritative provider (no static mass dicts)."""
-    try:
-        from cochem_base.core_engine.cochem_mass_resolver import resolve_atomic_mass  # type: ignore[import-not-found]
+    """Resolve exact principal monoisotopic nuclear masses (amu) dynamically.
 
-        return np.asarray([float(resolve_atomic_mass(s)) for s in symbols], dtype=np.float64)
+    Never falls back to terrestrial isotope-averaged atomic weights (`MASSES` / `atomic_weight`).
+    """
+    try:
+        from cochem_base.core_engine.cochem_mass_resolver import get_dynamic_atomic_mass  # type: ignore[import-not-found]
+
+        return np.asarray([float(get_dynamic_atomic_mass(s)) for s in symbols], dtype=np.float64)
     except Exception:
         pass
     try:
+        from pyscf import gto  # type: ignore[import-not-found]
         from pyscf.data import elements as pyscf_elements  # type: ignore[import-not-found]
 
-        return np.asarray(
-            [float(pyscf_elements.MASSES[pyscf_elements.charge(s)]) for s in symbols],
-            dtype=np.float64,
-        )
-    except Exception:
-        pass
-    try:
-        from ase.data import atomic_masses, atomic_numbers  # type: ignore[import-not-found]
-
-        return np.asarray([float(atomic_masses[atomic_numbers[s]]) for s in symbols], dtype=np.float64)
+        table = getattr(pyscf_elements, "COMMON_ISOTOPE_MASSES", None)
+        if table is not None:
+            return np.asarray(
+                [float(table[pyscf_elements.charge(s)]) for s in symbols],
+                dtype=np.float64,
+            )
+        mol_tmp = gto.Mole()
+        mol_tmp.atom = [(s, (0.0, 0.0, float(idx))) for idx, s in enumerate(symbols)]
+        mol_tmp.basis = "sto-3g"
+        mol_tmp.verbose = 0
+        mol_tmp.build(dump_input=False)
+        return np.asarray(mol_tmp.atom_mass_list(isotope_avg=False), dtype=np.float64)
     except Exception:
         pass
     try:
         from mendeleev import element as mendeleev_element  # type: ignore[import-not-found]
 
-        return np.asarray([float(mendeleev_element(s).atomic_weight) for s in symbols], dtype=np.float64)
+        masses_out: list[float] = []
+        for sym in symbols:
+            el = mendeleev_element(sym)
+            natural = [
+                iso
+                for iso in el.isotopes
+                if iso.mass is not None and iso.abundance is not None and float(iso.abundance) > 0.0
+            ]
+            if not natural:
+                raise RuntimeError(f"No natural principal isotope with abundance found for {sym!r}")
+            principal = max(natural, key=lambda iso: (float(iso.abundance), -int(iso.mass_number)))
+            masses_out.append(float(principal.mass))
+        return np.asarray(masses_out, dtype=np.float64)
     except Exception as exc:
         raise RuntimeError(
-            "Unable to resolve atomic masses dynamically: pass explicit masses_amu in gvpt2_plan.json "
-            "or install cochem_base / pyscf / ase / mendeleev."
+            "Unable to resolve exact monoisotopic nuclear masses dynamically: pass explicit masses_amu "
+            "in gvpt2_plan.json or install cochem_base / pyscf / mendeleev."
         ) from exc
 
 
@@ -163,12 +188,22 @@ def partition_displacements_deterministic(
     return shards
 
 
+def validate_gvpt2_step_q(step_size: float) -> float:
+    """Validate dimensionless reduced normal-coordinate displacement dq in [0.025, 0.05]."""
+    dq = float(step_size)
+    if not math.isfinite(dq) or not (MIN_GVPT2_STEP_Q <= dq <= MAX_GVPT2_STEP_Q):
+        raise ValueError(
+            f"Normal-mode dimensionless step_size (dq) must be within [{MIN_GVPT2_STEP_Q}, {MAX_GVPT2_STEP_Q}], got {step_size!r}."
+        )
+    return dq
+
+
 def build_gvpt2_plan(
     *,
     xyz_path: Path,
     output_dir: Path,
     n_shards: int = DEFAULT_N_SHARDS,
-    step_size: float = 0.01,
+    step_size: float = DEFAULT_GVPT2_STEP_Q,
     normal_modes_json: Path | None = None,
     write_xyz_files: bool = True,
 ) -> dict[str, Any]:
@@ -187,6 +222,7 @@ def build_gvpt2_plan(
     disp_vectors: list[np.ndarray] = []
 
     if normal_modes_json is not None:
+        validate_gvpt2_step_q(step_size)
         nm_path = normal_modes_json.resolve()
         nm_data = json.loads(nm_path.read_text(encoding="utf-8"))
         harmonic_cm1 = [float(w) for w in nm_data["harmonic_cm1"]]
@@ -253,6 +289,7 @@ def build_gvpt2_plan(
         "course_id": "CHEM312",
         "created_at_utc": _utc_now(),
         "coord_basis": coord_basis,
+        "mass_convention": "monoisotopic_principal_isotope",
         "equilibrium_xyz": str(resolved_xyz),
         "equilibrium_xyz_sha256": sha256_file(resolved_xyz),
         "equilibrium_comment": comment,
@@ -274,6 +311,182 @@ def build_gvpt2_plan(
     return plan
 
 
+def _diagonalize_fermi_polyads(
+    dvpt2_fundamentals: np.ndarray,
+    x_mat: np.ndarray,
+    phi3: np.ndarray,
+    fermi_resonances: Sequence[Mapping[str, Any]],
+) -> tuple[list[dict[str, Any]], np.ndarray]:
+    """Build connected Fermi Type-I & Type-II polyad Hamiltonians and diagonalize with `np.linalg.eigh`.
+
+    Diagonal elements use exact DVPT2 transition energies relative to |0>:
+      - Fundamental |1_k>:       E_0(1_k)       = nu_k^DVPT2
+      - First overtone |2_i>:    E_0(2_i)       = 2 * nu_i^DVPT2 + 2 * x_ii
+      - Combination |1_a + 1_b>: E_0(1_a + 1_b) = nu_a^DVPT2 + nu_b^DVPT2 + x_ab
+
+    Off-diagonal cubic V^(3) = (1/6) sum phi_abc q_a q_b q_c matrix elements
+    (verified directly against full harmonic-oscillator Fock-space diagonalization):
+      - Type-I  <1_k | V^(3) | 2_i>       = phi_iik / 4
+      - Type-II <1_k | V^(3) | 1_a + 1_b> = phi_abk / (2 * sqrt(2))
+    """
+    variational_fundamentals = dvpt2_fundamentals.copy()
+    if not fermi_resonances:
+        return [], variational_fundamentals
+
+    # State nodes and undirected weighted edges
+    # Key formats: ("F", k), ("O", i), ("C", a, b) with a < b
+    adj: dict[tuple[Any, ...], dict[tuple[Any, ...], float]] = {}
+
+    def _add_edge(u: tuple[Any, ...], v: tuple[Any, ...], coupling: float) -> None:
+        adj.setdefault(u, {})[v] = coupling
+        adj.setdefault(v, {})[u] = coupling
+
+    for res in fermi_resonances:
+        rtype = res["type"]
+        k = int(res["fundamental_mode"])
+        node_f = ("F", k)
+        if rtype == "Fermi_I":
+            i = int(res["overtone_mode"])
+            node_o = ("O", i)
+            w_signed = float(phi3[i, i, k]) / 4.0
+            _add_edge(node_f, node_o, w_signed)
+        elif rtype == "Fermi_II":
+            a, b = sorted(int(m) for m in res["combination_modes"])
+            node_c = ("C", a, b)
+            w_signed = float(phi3[a, b, k]) / (2.0 * math.sqrt(2.0))
+            _add_edge(node_f, node_c, w_signed)
+
+    def _state_info(node: tuple[Any, ...]) -> dict[str, Any]:
+        kind = node[0]
+        if kind == "F":
+            k = int(node[1])
+            return {
+                "state_key": f"F:{k}",
+                "state_label": f"1*nu_{k}",
+                "state_type": "fundamental",
+                "modes": [k],
+                "unperturbed_dvpt2_cm1": float(dvpt2_fundamentals[k]),
+            }
+        if kind == "O":
+            i = int(node[1])
+            e_over = 2.0 * float(dvpt2_fundamentals[i]) + 2.0 * float(x_mat[i, i])
+            return {
+                "state_key": f"O:{i}",
+                "state_label": f"2*nu_{i}",
+                "state_type": "overtone",
+                "modes": [i, i],
+                "unperturbed_dvpt2_cm1": float(e_over),
+            }
+        a, b = int(node[1]), int(node[2])
+        e_comb = float(dvpt2_fundamentals[a]) + float(dvpt2_fundamentals[b]) + float(x_mat[a, b])
+        return {
+            "state_key": f"C:{a}+{b}",
+            "state_label": f"nu_{a}+nu_{b}",
+            "state_type": "combination",
+            "modes": [a, b],
+            "unperturbed_dvpt2_cm1": float(e_comb),
+        }
+
+    # Find connected components deterministically
+    visited: set[tuple[Any, ...]] = set()
+    polyads: list[dict[str, Any]] = []
+    ordered_nodes = sorted(adj.keys(), key=lambda n: (0 if n[0] == "F" else (1 if n[0] == "O" else 2), n[1:]))
+
+    for start in ordered_nodes:
+        if start in visited:
+            continue
+        comp: list[tuple[Any, ...]] = []
+        queue = [start]
+        visited.add(start)
+        while queue:
+            cur = queue.pop(0)
+            comp.append(cur)
+            for nxt in sorted(adj[cur].keys(), key=lambda n: (0 if n[0] == "F" else (1 if n[0] == "O" else 2), n[1:])):
+                if nxt not in visited:
+                    visited.add(nxt)
+                    queue.append(nxt)
+        comp.sort(key=lambda n: (0 if n[0] == "F" else (1 if n[0] == "O" else 2), n[1:]))
+
+        m_dim = len(comp)
+        basis_meta = [_state_info(node) for node in comp]
+        node_to_idx = {node: idx for idx, node in enumerate(comp)}
+        h_mat = np.zeros((m_dim, m_dim), dtype=np.float64)
+        for idx, meta in enumerate(basis_meta):
+            h_mat[idx, idx] = meta["unperturbed_dvpt2_cm1"]
+        for u in comp:
+            iu = node_to_idx[u]
+            for v, w_val in adj[u].items():
+                iv = node_to_idx[v]
+                if iu != iv:
+                    h_mat[iu, iv] = w_val
+                    h_mat[iv, iu] = w_val
+
+        eigvals, eigvecs = np.linalg.eigh(h_mat)
+        # Canonicalize eigenvector sign so largest-magnitude component is positive
+        for col in range(m_dim):
+            max_r = int(np.argmax(np.abs(eigvecs[:, col])))
+            if eigvecs[max_r, col] < 0.0:
+                eigvecs[:, col] *= -1.0
+
+        # Greedy max-overlap 1-to-1 assignment of basis states -> eigenstates
+        weights_sq = eigvecs ** 2  # (basis_idx, band_idx)
+        assigned_basis: set[int] = set()
+        assigned_bands: set[int] = set()
+        basis_to_band: dict[int, int] = {}
+        pairs = sorted(
+            ((float(weights_sq[bi, bj]), bi, bj) for bi in range(m_dim) for bj in range(m_dim)),
+            reverse=True,
+        )
+        for _, bi, bj in pairs:
+            if bi not in assigned_basis and bj not in assigned_bands:
+                assigned_basis.add(bi)
+                assigned_bands.add(bj)
+                basis_to_band[bi] = bj
+
+        for bi, node in enumerate(comp):
+            if node[0] == "F" and bi in basis_to_band:
+                k_mode = int(node[1])
+                variational_fundamentals[k_mode] = float(eigvals[basis_to_band[bi]])
+
+        bands: list[dict[str, Any]] = []
+        for bj in range(m_dim):
+            vec = eigvecs[:, bj]
+            pcts = {
+                basis_meta[bi]["state_label"]: float(100.0 * (vec[bi] ** 2))
+                for bi in range(m_dim)
+            }
+            dom_idx = int(np.argmax(vec ** 2))
+            fund_pct = float(
+                sum(100.0 * (vec[bi] ** 2) for bi in range(m_dim) if comp[bi][0] == "F")
+            )
+            bands.append(
+                {
+                    "band_index": bj,
+                    "eigenvalue_cm1": float(eigvals[bj]),
+                    "dominant_state_label": basis_meta[dom_idx]["state_label"],
+                    "dominant_weight_pct": float(100.0 * (vec[dom_idx] ** 2)),
+                    "fundamental_character_pct": fund_pct,
+                    "mixing_percentages": pcts,
+                    "eigenvector": [float(v) for v in vec],
+                }
+            )
+
+        polyads.append(
+            {
+                "polyad_id": f"polyad_{len(polyads) + 1}",
+                "dimension": m_dim,
+                "basis_states": basis_meta,
+                "hamiltonian_cm1": [[float(v) for v in row] for row in h_mat],
+                "eigenvalues_cm1": [float(v) for v in eigvals],
+                "eigenvectors": [[float(v) for v in row] for row in eigvecs],
+                "trace_invariance_residual_cm1": float(abs(np.sum(eigvals) - np.trace(h_mat))),
+                "bands": bands,
+            }
+        )
+
+    return polyads, variational_fundamentals
+
+
 def compute_gvpt2_from_reduced_hessians(
     harmonic_cm1: Sequence[float],
     eq_hessian_q: np.ndarray,
@@ -283,7 +496,7 @@ def compute_gvpt2_from_reduced_hessians(
     fermi_delta_cm1: float = 200.0,
     fermi_martin_cm1: float = 1.0,
 ) -> dict[str, Any]:
-    """Compute cubic phi_ijk, semi-diagonal quartic phi_iikk, Barone x_ij, and GVPT2 fundamentals.
+    """Compute cubic phi_ijk, semi-diagonal quartic phi_iikk, Barone x_ij, DVPT2, and variational GVPT2 polyads.
 
     Inputs are expressed in dimensionless normal coordinates q_k (so H^(0)_ii = omega_i in cm^-1,
     dH_ij/dq_k = phi_ijk in cm^-1, d^2H_ii/dq_k^2 = phi_iikk in cm^-1).
@@ -324,25 +537,28 @@ def compute_gvpt2_from_reduced_hessians(
     # Symmetrize semi-diagonal quartic phi_iikk
     phi4 = 0.5 * (phi4_semi + phi4_semi.T)
 
-    x_mat = np.zeros((n_modes, n_modes), dtype=np.float64)
+    # 1. Pre-screen all unique Fermi Type-I (k != i, 2*wi ~ wk) and Type-II (a < b, c not in {a,b}, wa+wb ~ wc)
+    # resonances via Martin (1995) variational test K = |W|^4 / |Delta|^3 so x_ii, x_ij, and polyads stay 100% consistent.
     fermi_resonances: list[dict[str, Any]] = []
+    fermi1_keys: set[tuple[int, int]] = set()  # (fundamental_k, overtone_i)
+    fermi2_keys: set[tuple[int, int, int]] = set()  # (fundamental_c, a, b) with a < b
 
-    # Diagonal anharmonicity x_ii (Barone 2005 Eq. 12)
     for i in range(n_modes):
         wi = float(omega[i])
-        term = phi4[i, i] / 16.0
         for k in range(n_modes):
-            wk = float(omega[k])
+            if k == i:
+                continue
             c_iik = float(phi3[i, i, k])
             if abs(c_iik) < 1e-12:
                 continue
+            wk = float(omega[k])
             delta_f1 = abs(2.0 * wi - wk)
-            # Martin Type-I variational test: K = phi_iik^4 / (256 * |2*wi - wk|^3)
-            is_fermi_1 = False
-            if k != i and delta_f1 < fermi_delta_cm1:
-                martin_k = (c_iik ** 4) / (256.0 * max(delta_f1, 1e-9) ** 3)
-                if martin_k > fermi_martin_cm1:
-                    is_fermi_1 = True
+            if delta_f1 < fermi_delta_cm1:
+                # Exact matrix element W_I = <1_k | (1/2) phi_iik q_i^2 q_k | 2_i> = phi_iik / 4
+                # Martin test: K_I = |W_I|^4 / |Delta|^3 = phi_iik^4 / (256 * |2*wi - wk|^3)
+                martin_k1 = (c_iik ** 4) / (256.0 * max(delta_f1, 1e-9) ** 3)
+                if martin_k1 > fermi_martin_cm1:
+                    fermi1_keys.add((k, i))
                     fermi_resonances.append(
                         {
                             "type": "Fermi_I",
@@ -352,13 +568,60 @@ def compute_gvpt2_from_reduced_hessians(
                             "two_omega_overtone_cm1": 2.0 * wi,
                             "detuning_cm1": wk - 2.0 * wi,
                             "phi_iik_cm1": c_iik,
-                            "coupling_W_cm1": abs(c_iik) / (4.0 * math.sqrt(2.0)),
-                            "martin_test_cm1": martin_k,
+                            "coupling_W_cm1": abs(c_iik) / 4.0,
+                            "coupling_W_signed_cm1": c_iik / 4.0,
+                            "martin_test_cm1": martin_k1,
                         }
                     )
-            if is_fermi_1:
-                # GVPT2 deperturbed non-resonant remainder: remove singular 1/(2*wi - wk) pole
-                # 8*wi^2 - 3*wk^2 / (wk*(4*wi^2 - wk^2)) = 2/wk + 1/(2*(2*wi + wk)) + 1/(2*(2*wi - wk))
+
+    for a in range(n_modes):
+        wa = float(omega[a])
+        for b in range(a + 1, n_modes):
+            wb = float(omega[b])
+            for c in range(n_modes):
+                if c == a or c == b:
+                    continue
+                c_abc = float(phi3[a, b, c])
+                if abs(c_abc) < 1e-12:
+                    continue
+                wc = float(omega[c])
+                delta_f2 = abs(wa + wb - wc)
+                if delta_f2 < fermi_delta_cm1:
+                    # Exact matrix element W_II = <1_c | phi_abc q_a q_b q_c | 1_a + 1_b> = phi_abc / (2*sqrt(2))
+                    # Martin test: K_II = |W_II|^4 / |Delta|^3 = phi_abc^4 / (64 * |wa + wb - wc|^3)
+                    martin_k2 = (c_abc ** 4) / (64.0 * max(delta_f2, 1e-9) ** 3)
+                    if martin_k2 > fermi_martin_cm1:
+                        fermi2_keys.add((c, a, b))
+                        fermi_resonances.append(
+                            {
+                                "type": "Fermi_II",
+                                "fundamental_mode": c,
+                                "combination_modes": [a, b],
+                                "omega_fundamental_cm1": wc,
+                                "omega_combination_cm1": wa + wb,
+                                "detuning_cm1": wc - (wa + wb),
+                                "phi_ijk_cm1": c_abc,
+                                "coupling_W_cm1": abs(c_abc) / (2.0 * math.sqrt(2.0)),
+                                "coupling_W_signed_cm1": c_abc / (2.0 * math.sqrt(2.0)),
+                                "martin_test_cm1": martin_k2,
+                            }
+                        )
+
+    x_mat = np.zeros((n_modes, n_modes), dtype=np.float64)
+
+    # 2. Diagonal anharmonicity x_ii (Barone 2005 Eq. 12, deperturbed for Fermi Type-I)
+    for i in range(n_modes):
+        wi = float(omega[i])
+        term = phi4[i, i] / 16.0
+        for k in range(n_modes):
+            wk = float(omega[k])
+            c_iik = float(phi3[i, i, k])
+            if abs(c_iik) < 1e-12:
+                continue
+            if (k, i) in fermi1_keys:
+                # Exact partial-fraction identity:
+                # (8*wi^2 - 3*wk^2) / (wk*(4*wi^2 - wk^2)) = 2/wk + 1/(2*(2*wi + wk)) - 1/(2*(2*wi - wk))
+                # Remove resonant -1/(2*(2*wi - wk)) pole:
                 non_res = (2.0 / wk) + 0.5 / (2.0 * wi + wk)
                 term -= (c_iik * c_iik / 16.0) * non_res
             else:
@@ -366,7 +629,13 @@ def compute_gvpt2_from_reduced_hessians(
                 term -= (c_iik * c_iik / 16.0) * (8.0 * wi * wi - 3.0 * wk * wk) / denom
         x_mat[i, i] = term
 
-    # Off-diagonal anharmonicity x_ij (i < j)
+    # 3. Off-diagonal anharmonicity x_ij (i < j, Barone 2005 Eq. 13, deperturbed for Fermi Type-I & Type-II)
+    def _is_resonant_triad(fund: int, m1: int, m2: int) -> bool:
+        if m1 == m2:
+            return (fund, m1) in fermi1_keys
+        lo, hi = (m1, m2) if m1 < m2 else (m2, m1)
+        return (fund, lo, hi) in fermi2_keys
+
     for i in range(n_modes):
         wi = float(omega[i])
         for j in range(i + 1, n_modes):
@@ -378,56 +647,52 @@ def compute_gvpt2_from_reduced_hessians(
                 c_ijk = float(phi3[i, j, k])
                 if abs(c_ijk) < 1e-12:
                     continue
-                # Exact partial-fraction identity (Barone 2005 Eq. 13):
-                # -0.5 * phi_ijk^2 * wk*(wk^2 - wi^2 - wj^2) / Delta_ijk
-                # = (phi_ijk^2 / 8) * [ 1/(wi+wj+wk) - 1/(wi+wj-wk) + 1/(wi-wj+wk) + 1/(-wi+wj+wk) ]
+                # Exact partial-fraction identity verified in Fock space (Barone 2005 Eq. 13):
+                # x_ij^(3,cor) = -(phi_ijk^2 / 8) * [ 1/(wi+wj+wk) - 1/(wi+wj-wk) + 1/(wi-wj+wk) + 1/(-wi+wj+wk) ]
                 poles = (
-                    (wi + wj + wk, +1.0, False, None),
-                    (wi + wj - wk, -1.0, True, (k, i, j)),
-                    (wi - wj + wk, +1.0, True, (j, i, k)),
-                    (-wi + wj + wk, +1.0, True, (i, j, k)),
+                    (wi + wj + wk, +1.0, None),
+                    (wi + wj - wk, -1.0, (k, i, j)),
+                    (wi - wj + wk, +1.0, (j, i, k)),
+                    (-wi + wj + wk, +1.0, (i, j, k)),
                 )
-                for denom_p, coeff_p, check_res, triad in poles:
-                    if check_res and abs(denom_p) < fermi_delta_cm1 and triad is not None:
-                        martin_k2 = (c_ijk ** 4) / (64.0 * max(abs(denom_p), 1e-9) ** 3)
-                        if martin_k2 > fermi_martin_cm1:
-                            if triad[0] == k:
-                                fermi_resonances.append(
-                                    {
-                                        "type": "Fermi_II",
-                                        "fundamental_mode": triad[0],
-                                        "combination_modes": [triad[1], triad[2]],
-                                        "detuning_cm1": float(omega[triad[0]] - omega[triad[1]] - omega[triad[2]]),
-                                        "phi_ijk_cm1": c_ijk,
-                                        "coupling_W_cm1": abs(c_ijk) / (2.0 * math.sqrt(2.0)),
-                                        "martin_test_cm1": martin_k2,
-                                    }
-                                )
-                            continue
+                for denom_p, coeff_p, triad in poles:
+                    if triad is not None and _is_resonant_triad(triad[0], triad[1], triad[2]):
+                        continue
                     if abs(denom_p) > 1e-12:
-                        val += (c_ijk * c_ijk / 8.0) * (coeff_p / denom_p)
+                        val -= (c_ijk * c_ijk / 8.0) * (coeff_p / denom_p)
             x_mat[i, j] = val
             x_mat[j, i] = val
 
-    # Fundamental anharmonic frequencies: nu_i = omega_i + 2*x_ii + 0.5*sum_{j!=i} x_ij
-    fundamentals = np.empty(n_modes, dtype=np.float64)
+    # 4. Deperturbed VPT2 (DVPT2) fundamental frequencies: nu_i = omega_i + 2*x_ii + 0.5*sum_{j!=i} x_ij
+    dvpt2_fundamentals = np.empty(n_modes, dtype=np.float64)
     for i in range(n_modes):
         off_sum = float(np.sum(x_mat[i, :]) - x_mat[i, i])
-        fundamentals[i] = float(omega[i]) + 2.0 * float(x_mat[i, i]) + 0.5 * off_sum
+        dvpt2_fundamentals[i] = float(omega[i]) + 2.0 * float(x_mat[i, i]) + 0.5 * off_sum
+
+    # 5. Pure-NumPy variational Fermi Type-I & Type-II polyad Hamiltonian diagonalization (np.linalg.eigh)
+    polyad_bands, gvpt2_fundamentals = _diagonalize_fermi_polyads(
+        dvpt2_fundamentals,
+        x_mat,
+        phi3,
+        fermi_resonances,
+    )
 
     zpve_harm = 0.5 * float(np.sum(omega))
     zpve_anharm = zpve_harm + 0.25 * float(np.sum(x_mat))
 
     return {
+        "anharmonic_scope": ANHARMONIC_SCOPE,
         "harmonic_cm1": [float(w) for w in omega],
-        "anharmonic_fundamentals_cm1": [float(v) for v in fundamentals],
-        "anharmonic_shifts_cm1": [float(v - w) for v, w in zip(fundamentals, omega)],
+        "dvpt2_fundamentals_cm1": [float(v) for v in dvpt2_fundamentals],
+        "anharmonic_fundamentals_cm1": [float(v) for v in gvpt2_fundamentals],
+        "anharmonic_shifts_cm1": [float(v - w) for v, w in zip(gvpt2_fundamentals, omega)],
         "x_matrix_cm1": [[float(v) for v in row] for row in x_mat],
         "phi3_max_abs_cm1": float(np.max(np.abs(phi3))),
         "phi4_semi_diagonal_cm1": [[float(v) for v in row] for row in phi4],
         "zpve_harmonic_cm1": zpve_harm,
         "zpve_anharmonic_cm1": zpve_anharm,
         "fermi_resonances": fermi_resonances,
+        "gvpt2_fermi_polyad_bands": polyad_bands,
         "_phi3_tensor": phi3,
     }
 
@@ -724,8 +989,11 @@ def aggregate_shards(
         manifest["status"] = "PENDING"
         manifest["gvpt2_results"] = {
             "status": "PENDING",
+            "anharmonic_scope": ANHARMONIC_SCOPE,
             "reason": f"Incomplete shards ({len(completed_shards)}/{n_shards} complete); refusing fabricated anharmonic values.",
+            "dvpt2_fundamentals_cm1": "PENDING",
             "anharmonic_fundamentals_cm1": "PENDING",
+            "gvpt2_fermi_polyad_bands": "PENDING",
             "x_matrix_cm1": "PENDING",
             "zpve_anharmonic_cm1": "PENDING",
             "fermi_resonances": "PENDING",
@@ -774,8 +1042,11 @@ def aggregate_shards(
             manifest["status"] = "COMPLETE_CARTESIAN_RAW"
             manifest["gvpt2_results"] = {
                 "status": "PENDING_NORMAL_MODE_PROJECTION",
+                "anharmonic_scope": ANHARMONIC_SCOPE,
                 "cartesian_cubic_max_abs": cubic_max_norm,
+                "dvpt2_fundamentals_cm1": "PENDING",
                 "anharmonic_fundamentals_cm1": "PENDING",
+                "gvpt2_fermi_polyad_bands": "PENDING",
                 "x_matrix_cm1": "PENDING",
                 "zpve_anharmonic_cm1": "PENDING",
             }
@@ -790,15 +1061,16 @@ def run_pyscf_shard(
     plan_path: Path,
     shard_id: int,
     output_dir: Path,
-    method: str = "B3LYP-D3BJ",
+    method: str = DEFAULT_GVPT2_METHOD,
     basis: str = "def2-SVP",
     charge: int = 0,
     multiplicity: int = 1,
     solvation: str = "gas",
     solvent_name: str | None = None,
+    grid_level: int = 5,
     threads: int | None = None,
 ) -> Path:
-    """Execute PySCF Cartesian Hessians for every displacement assigned to shard_id."""
+    """Execute PySCF Cartesian Hessians (grids.level=5, ASR-validated) for every displacement in shard_id."""
     import sys
 
     repo_root = Path(__file__).resolve().parents[1]
@@ -834,11 +1106,12 @@ def run_pyscf_shard(
             method_spec,
             solvation=solvation,
             solvent_name=solvent_name if solvation != "gas" else None,
+            grid_level=max(5, int(grid_level)),
         )
         e_tot = float(mf.kernel())
         if not mf.converged:
             raise RuntimeError(f"PySCF SCF failed to converge for shard {shard_id} displacement {did}.")
-        hess_raw = mf.Hessian().kernel()
+        hess_raw, hess_diag = conformers.compute_validated_pyscf_hessian(mf)
         n_at = len(symbols)
         hess_2d = np.asarray(hess_raw, dtype=np.float64).transpose(0, 2, 1, 3).reshape(3 * n_at, 3 * n_at)
         if dx_bohr_mat is not None:
@@ -851,6 +1124,8 @@ def run_pyscf_shard(
             "mode_index": int(entry["mode_index"]),
             "sign": int(entry["sign"]),
             "energy_hartree": e_tot,
+            "grid_level": max(5, int(grid_level)),
+            "hessian_diagnostics": hess_diag,
             "hessian_basis": hess_basis,
             "hessian_shape": [int(hess_out.shape[0]), int(hess_out.shape[1])],
             "hessian": hess_out.tolist(),
@@ -863,6 +1138,7 @@ def run_pyscf_shard(
         "shard_id": int(shard_id),
         "method": method_spec["label"],
         "basis": basis_label,
+        "grid_level": max(5, int(grid_level)),
         "solvation": solvation,
         "solvent_name": solvent_name if solvation != "gas" else None,
         "threads": n_threads,
@@ -884,14 +1160,14 @@ def build_parser() -> argparse.ArgumentParser:
     p_plan.add_argument("--xyz", required=True, type=Path, help="Optimized equilibrium XYZ file.")
     p_plan.add_argument("--output-dir", required=True, type=Path, help="Directory for gvpt2_plan.json and displaced XYZs.")
     p_plan.add_argument("--n-shards", type=int, default=DEFAULT_N_SHARDS, help="Number of parallel shards (default: 6).")
-    p_plan.add_argument("--step-size", type=float, default=0.01, help="Displacement step size (default: 0.01).")
+    p_plan.add_argument("--step-size", type=float, default=DEFAULT_GVPT2_STEP_Q, help="Displacement step size dq in [0.025, 0.05] (default: 0.04).")
     p_plan.add_argument("--normal-modes-json", type=Path, default=None, help="Optional harmonic normal-modes JSON.")
 
     p_run = sub.add_parser("run-shard", help="Execute PySCF Hessians for one shard_id in 0..5.")
     p_run.add_argument("--plan", required=True, type=Path, help="Path to gvpt2_plan.json.")
     p_run.add_argument("--shard-id", required=True, type=int, help="Shard index (0..5).")
     p_run.add_argument("--output-dir", required=True, type=Path, help="Directory to write shard_<id>.json.")
-    p_run.add_argument("--method", default="B3LYP-D3BJ")
+    p_run.add_argument("--method", default=DEFAULT_GVPT2_METHOD)
     p_run.add_argument("--basis", default="def2-SVP")
     p_run.add_argument("--charge", type=int, default=0)
     p_run.add_argument("--multiplicity", type=int, default=1)

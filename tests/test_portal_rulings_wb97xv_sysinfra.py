@@ -130,7 +130,10 @@ def test_workflows_align_with_method_matrix_v4_and_4thread_timeouts() -> None:
 
     gvpt2_wf = yaml.safe_load((wf_dir / "05_gvpt2_6shard_anharmonic.yml").read_text(encoding="utf-8"))
     gvpt2_on = gvpt2_wf.get("on") or gvpt2_wf[True]
-    assert gvpt2_on["workflow_dispatch"]["inputs"]["method"]["options"] == ["B3LYP-D3BJ", "r2SCAN-D4"]
+    assert gvpt2_on["workflow_dispatch"]["inputs"]["method"]["default"] == "r2SCAN-D4"
+    assert set(gvpt2_on["workflow_dispatch"]["inputs"]["method"]["options"]) == {"r2SCAN-D4", "B3LYP-D3BJ"}
+    assert "STO-3G" not in gvpt2_on["workflow_dispatch"]["inputs"]["basis"]["options"]
+    assert gvpt2_on["workflow_dispatch"]["inputs"]["step_size"]["default"] == "0.04"
     assert gvpt2_wf["jobs"]["gvpt2_shard"]["timeout-minutes"] == 300
     assert gvpt2_wf["jobs"]["gvpt2_shard"]["env"]["OMP_NUM_THREADS"] == "4"
 

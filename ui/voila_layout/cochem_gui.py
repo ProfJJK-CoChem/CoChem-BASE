@@ -348,8 +348,9 @@ def _saved_xtb_result_markup(execution_receipt: dict, observation: dict, details
     if is_pyscf:
         heading = "Saved PySCF RHF single-point result"
         explanation = (
-            "Restricted Hartree-Fock (RHF) single-point energy calculated at the supplied geometry "
-            "(no product accuracy certification). Nuclear gradient recorded in the result artifact."
+            "Restricted Hartree-Fock (RHF) single-point <2 s software smoke check "
+            "(minimal STO-3G basis, closed-shell singlet only — not for quantitative rankings "
+            "or product accuracy certification). Nuclear gradient recorded in the result artifact."
         )
         basis = method_info.get("basis")
         method_display = f"{method_info['method']} / {basis}" if basis else str(method_info["method"])
@@ -4121,7 +4122,10 @@ class CoChemGUI(InputManagementMixin):
                     "<p>CFOUR runtime authority is present; scientific adapter integration is pending. "
                     + html.escape(capability.reason) + "</p>"
                 )
-        choices.extend((("xTB", "XTB"), ("PySCF (RHF single point)", "PYSCF")))
+        choices.extend((
+            ("xTB", "XTB"),
+            ("PySCF (T2 RHF/STO-3G <2 s software smoke check — not for quantitative rankings)", "PYSCF"),
+        ))
         return choices
 
     def _refresh_engine_choices(self) -> None:
@@ -4367,7 +4371,7 @@ class CoChemGUI(InputManagementMixin):
             self.execution_description.value = (
                 "<p>Run the selected ORCA, CFOUR or free xTB operation on GitHub Actions. "
                 "BASE monitors its workflow and retrieves verified calculation logs and scientific results.</p>"
-                if remote else "<p>Run ORCA, supported closed-shell CFOUR calculations, xTB optimization, or a PySCF RHF single point on the configured host. "
+                if remote else "<p>Run ORCA, supported closed-shell CFOUR calculations, xTB optimization, or a PySCF T2 RHF/STO-3G &lt;2 s software smoke check (minimal basis, closed-shell singlet only — not for quantitative rankings) on the configured host. "
                 "Screening carries no product accuracy certification. TOPOS and TORQ use their separate runners.</p>"
             )
         if hasattr(self, 'execution_description') and self.calc_env_dropdown.value == 'hpc':
@@ -5990,11 +5994,11 @@ class CoChemGUI(InputManagementMixin):
         elements, coordinates = parse_run_geometry(self.matrix_geometry.value)
         if self.matrix_method.value not in {"HF", "HF/MINI", "HF/STO-3G"} or self._selected_canonical_tier() != "T2":
             raise MethodologyViolationError("The PySCF adapter supports T2 Hartree-Fock single points only")
-        if self.multiplicity_input.value != 1:
-            raise MethodologyViolationError("The PySCF RHF adapter requires a closed-shell singlet")
-        electrons = sum(get_element(symbol).atomic_number for symbol in elements) - self.charge_input.value
-        if electrons <= 0 or electrons % 2:
-            raise MethodologyViolationError("PySCF RHF requires a positive even electron count")
+        if int(self.multiplicity_input.value) != 1:
+            raise MethodologyViolationError("The PySCF RHF adapter requires a closed-shell singlet (multiplicity=1)")
+        electrons = sum(get_element(symbol).atomic_number for symbol in elements) - int(self.charge_input.value)
+        if electrons <= 0 or electrons % 2 != 0:
+            raise MethodologyViolationError("PySCF RHF requires a positive even electron count (closed-shell singlet)")
         if (self.cb_recipe_r1.value or self.cb_recipe_r2.value or self.matrix_solvation.value
                 or self.matrix_cbs_pair.value or self.t9_config_path.value.strip()
                 or self.product_class_selector.value != "Screening (no product accuracy claim)"):

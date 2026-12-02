@@ -26,6 +26,7 @@ import os
 from pathlib import Path
 import sys
 import tempfile
+from typing import Any
 
 import numpy as np
 import pytest
@@ -572,15 +573,275 @@ def test_real_pyscf_analytic_vs_fd_hessian_r2scan_d4_h2o() -> dict[str, float]:
     raw_max_diff = float(np.max(np.abs(h_raw_2d - h_fd)))
     asr_max_diff = float(np.max(np.abs(h_asr_2d - h_fd)))
     assert h_diag["asr_applied"] is True
+    assert h_diag["post_max_asymmetry_eh_bohr2"] < 1.0e-13
+    assert h_diag["post_translational_residual_eh_bohr2"] <= 1.0e-3
     # Confirm ASR collapses PySCF r2SCAN self-block quadrature error by >100x (< 5e-4 Eh/bohr^2)
     assert asr_max_diff < 5.0e-4, f"ASR analytic-vs-FD Hessian diff too large: {asr_max_diff:.6e}"
     assert asr_max_diff < raw_max_diff * 0.05
+    # Fail-closed check: raw un-ASR'd r2SCAN-D4 Hessian violates default 1e-3 translational residual gate
+    with pytest.raises(RuntimeError, match="post-ASR translational/symmetry validation"):
+        conformers.apply_hessian_asr_and_validate(h_raw, enforce_asr=False, max_post_tr_residual=1e-3)
     return {
         "raw_max_abs_diff_eh_bohr2": raw_max_diff,
         "asr_max_abs_diff_eh_bohr2": asr_max_diff,
         "raw_tr_residual": h_diag["raw_translational_residual_eh_bohr2"],
         "post_tr_residual": h_diag["post_translational_residual_eh_bohr2"],
+        "post_asymmetry": h_diag["post_max_asymmetry_eh_bohr2"],
     }
+
+
+def test_hessian_asr_symmetrizes_first_and_fails_closed_on_residual() -> None:
+    """Verify V-A6 fix #1: off-diagonal symmetrization runs before ASR and residual gate fails closed."""
+    # Construct a valid symmetric 3-atom spring-network Cartesian Hessian satisfying exact ASR.
+    k01 = np.array([[0.40, 0.05, 0.00], [0.05, 0.25, -0.02], [0.00, -0.02, 0.15]], dtype=np.float64)
+    k02 = np.array([[0.35, -0.04, 0.01], [-0.04, 0.20, 0.03], [0.01, 0.03, 0.12]], dtype=np.float64)
+    k12 = np.array([[0.08, 0.01, 0.00], [0.01, 0.06, -0.01], [0.00, -0.01, 0.04]], dtype=np.float64)
+    h_exact = np.zeros((3, 3, 3, 3), dtype=np.float64)
+    h_exact[0, 1] = -k01
+    h_exact[1, 0] = -k01.T
+    h_exact[0, 2] = -k02
+    h_exact[2, 0] = -k02.T
+    h_exact[1, 2] = -k12
+    h_exact[2, 1] = -k12.T
+    for a in range(3):
+        h_exact[a, a] = -sum(h_exact[a, b] for b in range(3) if b != a)
+
+    # Inject r2SCAN-like self-block error (+0.025 on atom 0) plus small off-diagonal asymmetry.
+    h_noisy = h_exact.copy()
+    h_noisy[0, 0] += 0.025 * np.eye(3)
+    h_noisy[0, 1, 0, 1] += 2.0e-5
+    h_noisy[1, 0, 1, 0] -= 2.0e-5  # antisymmetric mismatch cancels exactly when symmetrizing FIRST!
+
+    h_fixed, diag = conformers.apply_hessian_asr_and_validate(h_noisy, enforce_asr=True, max_post_tr_residual=1e-3)
+    assert diag["asr_applied"] is True
+    assert diag["raw_translational_residual_eh_bohr2"] > 0.02
+    assert diag["post_max_asymmetry_eh_bohr2"] < 1e-14
+    assert diag["post_translational_residual_eh_bohr2"] < 1e-14
+    # Because symmetrization runs FIRST, the +/-2e-5 antisymmetric off-diagonal noise cancels completely
+    # before forming H[0, 0] = -(H[0, 1] + H[0, 2]), recovering h_exact to machine precision!
+    assert float(np.max(np.abs(h_fixed - h_exact))) < 1e-14
+
+    # Corrupt off-diagonal block with a large non-symmetric off-diagonal matrix whose sum is strongly
+    # antisymmetric -> re-symmetrizing H[a,a] leaves post_tr_res > 1e-3 -> must FAIL CLOSED!
+    h_corrupt = h_exact.copy()
+    antisym = np.array([[0.0, 0.05, 0.0], [-0.05, 0.0, 0.0], [0.0, 0.0, 0.0]], dtype=np.float64)
+    h_corrupt[0, 1] += antisym
+    h_corrupt[1, 0] += antisym.T
+    with pytest.raises(RuntimeError, match="post-ASR translational/symmetry validation"):
+        conformers.apply_hessian_asr_and_validate(h_corrupt, enforce_asr=True, max_post_tr_residual=1e-3)
+
+    # Disabling ASR on the broken self-block must also fail closed under default tolerance
+    with pytest.raises(RuntimeError, match="post-ASR translational/symmetry validation"):
+        conformers.apply_hessian_asr_and_validate(h_noisy, enforce_asr=False, max_post_tr_residual=1e-3)
+
+
+def test_gvpt2_aggregate_shards_gates_xyz_sha256_and_asr_residual(tmp_path: Path) -> None:
+    """Verify V-A6 fix #2: aggregate_shards rejects xyz_sha256 mismatch and ASR residual > 1e-3."""
+    eq_xyz = tmp_path / "h2o_eq.xyz"
+    eq_xyz.write_text(
+        "3\nH2O eq\n"
+        "O  0.000000  0.000000  0.000000\n"
+        "H  0.000000  0.757000  0.587000\n"
+        "H  0.000000 -0.757000  0.587000\n",
+        encoding="utf-8",
+    )
+    nm_json = tmp_path / "normal_modes.json"
+    harmonic_cm1 = [1600.0, 3700.0, 3800.0]
+    disp_vecs = np.zeros((3, 3, 3), dtype=np.float64)
+    disp_vecs[0, 1, 1] = 0.05
+    disp_vecs[1, 2, 1] = 0.05
+    disp_vecs[2, 0, 2] = 0.05
+    eq_h = np.diag(harmonic_cm1)
+    nm_json.write_text(
+        json.dumps(
+            {
+                "harmonic_cm1": harmonic_cm1,
+                "displacement_vectors": disp_vecs.tolist(),
+                "eq_hessian_q": eq_h.tolist(),
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    plan_dir = tmp_path / "plan"
+    plan = gvpt2_shard_runner.build_gvpt2_plan(
+        xyz_path=eq_xyz,
+        output_dir=plan_dir,
+        n_shards=2,
+        step_size=0.04,
+        normal_modes_json=nm_json,
+    )
+    plan_path = plan_dir / "gvpt2_plan.json"
+    shards_dir = tmp_path / "shards"
+    shards_dir.mkdir(parents=True, exist_ok=True)
+
+    def _write_shards(tamper_sha_did: str | None = None, bad_asr_did: str | None = None) -> None:
+        for sid_str, entries in plan["shards"].items():
+            disps = {}
+            for entry in entries:
+                did = entry["displacement_id"]
+                sha = "0" * 64 if did == tamper_sha_did else entry["xyz_sha256"]
+                post_tr = 2.5e-3 if did == bad_asr_did else 1.4e-5
+                disps[did] = {
+                    "mode_index": entry["mode_index"],
+                    "sign": entry["sign"],
+                    "xyz_sha256": sha,
+                    "hessian_asr_diagnostics": {
+                        "asr_applied": True,
+                        "raw_translational_residual_eh_bohr2": 0.024,
+                        "post_translational_residual_eh_bohr2": post_tr,
+                        "post_max_asymmetry_eh_bohr2": 0.0,
+                    },
+                    "hessian": eq_h.tolist(),
+                }
+            (shards_dir / f"shard_{sid_str}.json").write_text(
+                json.dumps({"shard_id": int(sid_str), "displacements": disps}, indent=2),
+                encoding="utf-8",
+            )
+
+    # 1. Clean shards -> COMPLETE
+    _write_shards()
+    m_ok = gvpt2_shard_runner.aggregate_shards(
+        plan_path=plan_path,
+        shards_dir=shards_dir,
+        output_dir=tmp_path / "agg_ok",
+    )
+    assert m_ok["status"] == "COMPLETE"
+    assert m_ok["complete"] is True
+    assert m_ok["invalid_displacements"] == []
+
+    # 2. Tampered xyz_sha256 -> PENDING with explicit xyz_sha256_mismatch reason
+    target_did = plan["shards"]["0"][0]["displacement_id"]
+    _write_shards(tamper_sha_did=target_did)
+    m_sha = gvpt2_shard_runner.aggregate_shards(
+        plan_path=plan_path,
+        shards_dir=shards_dir,
+        output_dir=tmp_path / "agg_sha",
+    )
+    assert m_sha["status"] == "PENDING"
+    assert m_sha["complete"] is False
+    assert target_did in m_sha["missing_displacements"]
+    assert any(
+        item["displacement_id"] == target_did and item["reason"] == "xyz_sha256_mismatch"
+        for item in m_sha["invalid_displacements"]
+    )
+
+    # 3. Excessive post-ASR translational residual (> 1e-3) -> PENDING with explicit reason
+    _write_shards(bad_asr_did=target_did)
+    m_asr = gvpt2_shard_runner.aggregate_shards(
+        plan_path=plan_path,
+        shards_dir=shards_dir,
+        output_dir=tmp_path / "agg_asr",
+    )
+    assert m_asr["status"] == "PENDING"
+    assert m_asr["complete"] is False
+    assert target_did in m_asr["missing_displacements"]
+    assert any(
+        item["displacement_id"] == target_did and item["reason"] == "hessian_asr_residual_exceeded"
+        for item in m_asr["invalid_displacements"]
+    )
+
+
+def test_vdw_titration_refuses_fabricated_intensity_one_in_co_window(tmp_path: Path) -> None:
+    """Verify V-A6 fix #3: never fabricate intensity=1.0 when IR intensities are missing/None."""
+    # All three payload formats must preserve intensity=None (never fabricate 1.0)
+    m1 = vdw_titration_diff._extract_ir_modes({"ir_modes": [{"wavenumber_cm1": 1720.0}, {"wavenumber_cm1": 1785.0}]})
+    m2 = vdw_titration_diff._extract_ir_modes({"modes": [{"freq_cm1": 1720.0, "intensity": None}]})
+    m3 = vdw_titration_diff._extract_ir_modes({"frequencies_cm1": [1720.0, 1785.0]})
+    assert all(item["intensity"] is None for item in m1 + m2 + m3)
+
+    # Direct select_co_band must fail closed (ValueError / MissingIRIntensityError)
+    with pytest.raises(ValueError, match="Missing real IR intensity"):
+        vdw_titration_diff.select_co_band(m1, window=(1650.0, 1850.0))
+    with pytest.raises(ValueError, match="Missing real IR intensity"):
+        vdw_titration_diff.select_co_band(m2, window=(1650.0, 1850.0))
+    with pytest.raises(ValueError, match="Missing real IR intensity"):
+        vdw_titration_diff.select_co_band(m3, window=(1650.0, 1850.0))
+
+    # Real intensities must still rank properly
+    ranked = vdw_titration_diff.select_co_band(
+        [{"wavenumber_cm1": 1720.0, "intensity": 45.0}, {"wavenumber_cm1": 1785.4, "intensity": 320.5}],
+        window=(1650.0, 1850.0),
+    )
+    assert ranked is not None and ranked["wavenumber_cm1"] == pytest.approx(1785.4) and ranked["intensity"] == pytest.approx(320.5)
+
+    # analyze_vdw_complexation must report explicit PENDING_MISSING_INTENSITIES (not pick arbitrary first mode)
+    mon_json = tmp_path / "mon_noint.json"
+    dim_json = tmp_path / "dim_noint.json"
+    mon_json.write_text(json.dumps({"frequencies_cm1": [1710.0, 1785.0]}), encoding="utf-8")
+    dim_json.write_text(json.dumps({"frequencies_cm1": [1705.0, 1768.0]}), encoding="utf-8")
+    rep = vdw_titration_diff.analyze_vdw_complexation(
+        complex_label="ester...H2O",
+        monomer_json_path=mon_json,
+        dimer_json_path=dim_json,
+    )
+    assert rep["computed_ir_shift"]["status"] == "PENDING_MISSING_INTENSITIES"
+    assert rep["computed_ir_shift"]["delta_nu_co_cm1"] is None
+
+
+@requires_pyscf
+def test_real_pyscf_gvpt2_shard_records_hessian_asr_diagnostics() -> dict[str, Any]:
+    """Verify real PySCF run_pyscf_shard writes hessian_asr_diagnostics and passes aggregate_shards gate."""
+    with tempfile.TemporaryDirectory() as td:
+        tmp = Path(td)
+        eq_xyz = tmp / "h2o.xyz"
+        eq_xyz.write_text(
+            "3\nH2O eq\n"
+            "O  0.000000  0.000000  0.000000\n"
+            "H  0.000000  0.757000  0.587000\n"
+            "H  0.000000 -0.757000  0.587000\n",
+            encoding="utf-8",
+        )
+        nm_json = tmp / "normal_modes.json"
+        disp_vecs = np.zeros((1, 3, 3), dtype=np.float64)
+        disp_vecs[0, 1, 1] = 0.02
+        disp_vecs[0, 2, 1] = -0.02
+        nm_json.write_text(
+            json.dumps(
+                {
+                    "harmonic_cm1": [1600.0],
+                    "displacement_vectors": disp_vecs.tolist(),
+                }
+            ),
+            encoding="utf-8",
+        )
+        plan_dir = tmp / "plan"
+        gvpt2_shard_runner.build_gvpt2_plan(
+            xyz_path=eq_xyz,
+            output_dir=plan_dir,
+            n_shards=1,
+            step_size=0.04,
+            normal_modes_json=nm_json,
+        )
+        plan_path = plan_dir / "gvpt2_plan.json"
+        shards_dir = tmp / "shards"
+        shard_file = gvpt2_shard_runner.run_pyscf_shard(
+            plan_path=plan_path,
+            shard_id=0,
+            output_dir=shards_dir,
+            method="r2SCAN-D4",
+            basis="def2-SVP",
+            grid_level=5,
+            threads=2,
+        )
+        shard_doc = json.loads(shard_file.read_text(encoding="utf-8"))
+        assert shard_doc["max_observed_post_tr_residual_eh_bohr2"] <= 1e-3
+        for did, rec in shard_doc["displacements"].items():
+            assert "hessian_asr_diagnostics" in rec
+            assert rec["hessian_asr_diagnostics"]["asr_applied"] is True
+            assert rec["hessian_asr_diagnostics"]["post_translational_residual_eh_bohr2"] <= 1e-3
+            assert rec["hessian_asr_diagnostics"]["post_max_asymmetry_eh_bohr2"] < 1e-13
+        manifest = gvpt2_shard_runner.aggregate_shards(
+            plan_path=plan_path,
+            shards_dir=shards_dir,
+            output_dir=tmp / "agg",
+        )
+        assert manifest["complete"] is True
+        assert manifest["invalid_displacements"] == []
+        return {
+            "max_observed_post_tr_residual_eh_bohr2": shard_doc["max_observed_post_tr_residual_eh_bohr2"],
+            "n_displacements": len(shard_doc["displacements"]),
+        }
 
 
 @requires_pyscf

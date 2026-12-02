@@ -918,6 +918,7 @@ def aggregate_shards(
     output_dir: Path,
     fermi_delta_cm1: float = 200.0,
     fermi_martin_cm1: float = 1.0,
+    max_post_tr_residual: float = 1e-3,
 ) -> dict[str, Any]:
     """Aggregate K=6 shard outputs into gvpt2_shard_manifest.json with strict PENDING guard."""
     resolved_plan = plan_path.resolve()
@@ -925,6 +926,9 @@ def aggregate_shards(
     n_shards = int(plan["n_shards"])
     n_modes = int(plan["n_modes"])
     step_size = float(plan["step_size"])
+    asr_limit = float(max_post_tr_residual)
+    if asr_limit <= 0.0 or not math.isfinite(asr_limit):
+        raise ValueError(f"max_post_tr_residual must be a positive finite float; got {max_post_tr_residual!r}.")
 
     out_dir = output_dir.resolve()
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -935,6 +939,7 @@ def aggregate_shards(
     shard_digests: dict[str, str] = {}
     displaced_hessians: dict[tuple[int, int], np.ndarray] = {}
     missing_displacements: list[str] = []
+    invalid_displacements: list[dict[str, Any]] = []
 
     for sid in range(n_shards):
         expected_entries = plan["shards"].get(str(sid), [])
@@ -958,8 +963,80 @@ def aggregate_shards(
             h_mat = np.asarray(rec["hessian"], dtype=np.float64)
             if not np.all(np.isfinite(h_mat)):
                 missing_displacements.append(did)
+                invalid_displacements.append(
+                    {
+                        "displacement_id": did,
+                        "shard_id": sid,
+                        "reason": "non_finite_hessian",
+                    }
+                )
                 shard_ok = False
                 continue
+
+            # Integrity gate (a): verify xyz_sha256 matches plan when present.
+            expected_xyz_sha = entry.get("xyz_sha256")
+            if expected_xyz_sha is not None and "xyz_sha256" in rec:
+                actual_xyz_sha = rec.get("xyz_sha256")
+                if (
+                    not isinstance(actual_xyz_sha, str)
+                    or actual_xyz_sha.strip().lower() != str(expected_xyz_sha).strip().lower()
+                ):
+                    missing_displacements.append(did)
+                    invalid_displacements.append(
+                        {
+                            "displacement_id": did,
+                            "shard_id": sid,
+                            "reason": "xyz_sha256_mismatch",
+                            "expected_xyz_sha256": str(expected_xyz_sha),
+                            "actual_xyz_sha256": actual_xyz_sha,
+                        }
+                    )
+                    shard_ok = False
+                    continue
+
+            # Integrity gate (b): verify post-ASR translational/symmetry residual <= max_post_tr_residual.
+            asr_diag = (
+                rec["hessian_asr_diagnostics"]
+                if "hessian_asr_diagnostics" in rec
+                else rec.get("hessian_diagnostics")
+            )
+            if asr_diag is not None:
+                asr_bad = False
+                post_tr_val: float | None = None
+                post_asymm_val: float | None = None
+                if not isinstance(asr_diag, Mapping):
+                    asr_bad = True
+                else:
+                    raw_post_tr = asr_diag.get("post_translational_residual_eh_bohr2")
+                    raw_post_asymm = asr_diag.get("post_max_asymmetry_eh_bohr2")
+                    try:
+                        if raw_post_tr is None:
+                            asr_bad = True
+                        else:
+                            post_tr_val = float(raw_post_tr)
+                            if not math.isfinite(post_tr_val) or post_tr_val > asr_limit:
+                                asr_bad = True
+                        if raw_post_asymm is not None:
+                            post_asymm_val = float(raw_post_asymm)
+                            if not math.isfinite(post_asymm_val) or post_asymm_val > asr_limit:
+                                asr_bad = True
+                    except (TypeError, ValueError):
+                        asr_bad = True
+                if asr_bad:
+                    missing_displacements.append(did)
+                    invalid_displacements.append(
+                        {
+                            "displacement_id": did,
+                            "shard_id": sid,
+                            "reason": "hessian_asr_residual_exceeded",
+                            "post_translational_residual_eh_bohr2": post_tr_val,
+                            "post_max_asymmetry_eh_bohr2": post_asymm_val,
+                            "max_post_tr_residual_eh_bohr2": asr_limit,
+                        }
+                    )
+                    shard_ok = False
+                    continue
+
             displaced_hessians[(int(entry["mode_index"]), int(entry["sign"]))] = h_mat
         if shard_ok:
             completed_shards.append(sid)
@@ -981,6 +1058,8 @@ def aggregate_shards(
         "completed_shards": completed_shards,
         "missing_shards": missing_shards,
         "missing_displacements": missing_displacements,
+        "invalid_displacements": invalid_displacements,
+        "max_post_tr_residual_eh_bohr2": asr_limit,
         "shards_sha256": shard_digests,
         "complete": is_complete,
     }
@@ -1068,6 +1147,7 @@ def run_pyscf_shard(
     solvation: str = "gas",
     solvent_name: str | None = None,
     grid_level: int = 5,
+    max_post_tr_residual: float = 1e-3,
     threads: int | None = None,
 ) -> Path:
     """Execute PySCF Cartesian Hessians (grids.level=5, ASR-validated) for every displacement in shard_id."""
@@ -1095,9 +1175,17 @@ def run_pyscf_shard(
     dx_bohr_mat = np.asarray(dx_bohr_raw, dtype=np.float64) if dx_bohr_raw is not None else None
 
     displacements_out: dict[str, Any] = {}
+    shard_asr_residuals: list[float] = []
     for entry in plan["shards"][key]:
         did = entry["displacement_id"]
         xyz_file = plan_dir / entry["xyz_relpath"]
+        xyz_digest = sha256_file(xyz_file)
+        expected_xyz_sha = entry.get("xyz_sha256")
+        if expected_xyz_sha is not None and xyz_digest.lower() != str(expected_xyz_sha).strip().lower():
+            raise RuntimeError(
+                f"Displaced XYZ SHA-256 mismatch for shard {shard_id} displacement {did}: "
+                f"expected {expected_xyz_sha}, got {xyz_digest}."
+            )
         symbols, coords, _ = parse_xyz_single(xyz_file)
         atoms = [(s, c.tolist()) for s, c in zip(symbols, coords)]
         mol = gto.M(atom=atoms, unit="Angstrom", basis=basis_label, charge=charge, spin=multiplicity - 1, verbose=2)
@@ -1111,7 +1199,12 @@ def run_pyscf_shard(
         e_tot = float(mf.kernel())
         if not mf.converged:
             raise RuntimeError(f"PySCF SCF failed to converge for shard {shard_id} displacement {did}.")
-        hess_raw, hess_diag = conformers.compute_validated_pyscf_hessian(mf)
+        hess_raw, hess_diag = conformers.compute_validated_pyscf_hessian(
+            mf,
+            enforce_asr=True,
+            max_post_tr_residual=float(max_post_tr_residual),
+        )
+        shard_asr_residuals.append(float(hess_diag["post_translational_residual_eh_bohr2"]))
         n_at = len(symbols)
         hess_2d = np.asarray(hess_raw, dtype=np.float64).transpose(0, 2, 1, 3).reshape(3 * n_at, 3 * n_at)
         if dx_bohr_mat is not None:
@@ -1125,11 +1218,11 @@ def run_pyscf_shard(
             "sign": int(entry["sign"]),
             "energy_hartree": e_tot,
             "grid_level": max(5, int(grid_level)),
-            "hessian_diagnostics": hess_diag,
+            "hessian_asr_diagnostics": hess_diag,
             "hessian_basis": hess_basis,
             "hessian_shape": [int(hess_out.shape[0]), int(hess_out.shape[1])],
             "hessian": hess_out.tolist(),
-            "xyz_sha256": sha256_file(xyz_file),
+            "xyz_sha256": xyz_digest,
         }
 
     shard_doc = {
@@ -1139,6 +1232,8 @@ def run_pyscf_shard(
         "method": method_spec["label"],
         "basis": basis_label,
         "grid_level": max(5, int(grid_level)),
+        "max_post_tr_residual_eh_bohr2": float(max_post_tr_residual),
+        "max_observed_post_tr_residual_eh_bohr2": max(shard_asr_residuals) if shard_asr_residuals else 0.0,
         "solvation": solvation,
         "solvent_name": solvent_name if solvation != "gas" else None,
         "threads": n_threads,

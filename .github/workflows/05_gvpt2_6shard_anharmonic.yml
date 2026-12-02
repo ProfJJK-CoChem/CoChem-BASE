@@ -252,7 +252,7 @@ jobs:
                       "mass_convention": "monoisotopic_principal_isotope",
                       "pre_optimized": pre_optimize,
                       "geometric_convergence": conv_params,
-                      "hessian_diagnostics": eq_h_diag,
+                      "hessian_asr_diagnostics": eq_h_diag,
                       "n_imaginary_modes": 0,
                       "harmonic_cm1": freqs,
                       "masses_amu": masses_amu.tolist(),

@@ -699,10 +699,87 @@ def resolve_monoisotopic_masses_for_symbols(symbols: Sequence[str]) -> Any:
         ) from exc
 
 
+def apply_hessian_asr_and_validate(
+    hess_raw: Any,
+    *,
+    enforce_asr: bool = True,
+    max_post_tr_residual: float = 1e-3,
+) -> tuple[Any, dict[str, Any]]:
+    """Symmetrize a (natm, natm, 3, 3) Cartesian Hessian, enforce exact ASR, and fail-closed on residuals.
+
+    Order of operations:
+      1. Symmetrize off-diagonal (and all) blocks FIRST: `0.5 * (H + H^T)`.
+      2. Enforce exact translational Acoustic Sum Rule on each atom self-block:
+         `H[a, a] = -sum_{b != a} H[a, b]`.
+      3. Re-symmetrize `H` once (`0.5 * (H + H^T)`) so diagonal blocks are strictly symmetric
+         while off-diagonal blocks remain unchanged.
+      4. Fail closed with `RuntimeError` if `post_tr_res > max_post_tr_residual` or
+         `post_asymm > max_post_tr_residual`.
+    """
+    import numpy as np
+
+    h_in = np.asarray(hess_raw, dtype=np.float64)
+    if h_in.ndim != 4 or h_in.shape[0] != h_in.shape[1] or h_in.shape[2:] != (3, 3):
+        raise ValueError(f"Expected Cartesian Hessian of shape (natm, natm, 3, 3); got {h_in.shape}.")
+    if not np.all(np.isfinite(h_in)):
+        raise RuntimeError("Cartesian Hessian contains non-finite (NaN/Inf) entries.")
+
+    tol = float(max_post_tr_residual)
+    if tol <= 0.0 or not math.isfinite(tol):
+        raise ValueError(f"max_post_tr_residual must be a positive finite float; got {max_post_tr_residual!r}.")
+
+    natm = int(h_in.shape[0])
+    if natm > 0:
+        raw_tr_res = float(max(np.max(np.abs(h_in.sum(axis=0))), np.max(np.abs(h_in.sum(axis=1)))))
+        raw_asymm = float(np.max(np.abs(h_in - h_in.transpose(1, 0, 3, 2))))
+    else:
+        raw_tr_res = 0.0
+        raw_asymm = 0.0
+
+    hess = h_in.copy()
+    asr_applied = False
+    if enforce_asr and natm >= 2:
+        # Step 1: Symmetrize off-diagonal blocks FIRST so raw off-diagonal asymmetry never pollutes H[a, a].
+        hess = 0.5 * (hess + hess.transpose(1, 0, 3, 2))
+        # Step 2: Enforce translational Acoustic Sum Rule on each atom self-block.
+        for a in range(natm):
+            hess[a, a] = -np.sum([hess[a, b] for b in range(natm) if b != a], axis=0)
+        # Step 3: Re-symmetrize once to ensure exact diagonal symmetry (off-diagonals are already symmetric).
+        hess = 0.5 * (hess + hess.transpose(1, 0, 3, 2))
+        asr_applied = True
+    elif enforce_asr and natm == 1:
+        hess = np.zeros_like(h_in)
+        asr_applied = True
+
+    if natm > 0:
+        post_tr_res = float(max(np.max(np.abs(hess.sum(axis=0))), np.max(np.abs(hess.sum(axis=1)))))
+        post_asymm = float(np.max(np.abs(hess - hess.transpose(1, 0, 3, 2))))
+    else:
+        post_tr_res = 0.0
+        post_asymm = 0.0
+
+    diag_meta = {
+        "asr_applied": asr_applied,
+        "max_post_tr_residual_eh_bohr2": tol,
+        "raw_translational_residual_eh_bohr2": raw_tr_res,
+        "post_translational_residual_eh_bohr2": post_tr_res,
+        "raw_max_asymmetry_eh_bohr2": raw_asymm,
+        "post_max_asymmetry_eh_bohr2": post_asymm,
+    }
+    if post_tr_res > tol or post_asymm > tol:
+        raise RuntimeError(
+            "Cartesian Hessian failed post-ASR translational/symmetry validation: "
+            f"post_tr_res={post_tr_res:.6e}, post_asymm={post_asymm:.6e} "
+            f"(limit={tol:.6e} Eh/bohr^2; raw_tr_res={raw_tr_res:.6e}, raw_asymm={raw_asymm:.6e})."
+        )
+    return hess, diag_meta
+
+
 def compute_validated_pyscf_hessian(
     mf: Any,
     *,
     enforce_asr: bool = True,
+    max_post_tr_residual: float = 1e-3,
 ) -> tuple[Any, dict[str, Any]]:
     """Compute PySCF Cartesian Hessian and enforce exact translational acoustic sum rule (ASR).
 
@@ -710,38 +787,19 @@ def compute_validated_pyscf_hessian(
     `mf.Hessian().kernel()` via `get_dispersion()`. However, meta-GGA functionals such as
     `r2SCAN` exhibit a nuclear-cusp Becke grid quadrature error strictly on the atom self-block
     `H[A, A]` (~2.4e-2 Eh/bohr^2 on O in H2O at `grids.level=5`) that violates translational
-    invariance (`sum_B H[A, B] = 0`). Because translational invariance holds identically at every
-    point on the PES (both equilibrium and displaced GVPT2 geometries), setting
-    `H[A, A] = -sum_{B != A} H[A, B]` followed by symmetrization eliminates >99% of that
-    quadrature error (~1e-4 Eh/bohr^2 vs central FD of complete gradients).
+    invariance (`sum_B H[A, B] = 0`). Symmetrizing off-diagonal blocks first, setting
+    `H[A, A] = -sum_{B != A} H[A, B]`, re-symmetrizing once, and enforcing
+    `post_tr_res <= max_post_tr_residual` eliminates >99% of that quadrature error
+    (~1e-4 Eh/bohr^2 vs central FD of complete gradients) while failing closed on corrupted Hessians.
     """
     import numpy as np
 
     hess_raw = np.asarray(mf.Hessian().kernel(), dtype=np.float64)
-    natm = int(mf.mol.natm)
-    raw_tr_res = float(np.max(np.abs(hess_raw.sum(axis=0)))) if natm > 0 else 0.0
-    raw_asymm = float(np.max(np.abs(hess_raw - hess_raw.transpose(1, 0, 3, 2)))) if natm > 0 else 0.0
-
-    hess = hess_raw.copy()
-    asr_applied = False
-    if enforce_asr and natm >= 2:
-        for a in range(natm):
-            hess[a, a] = -np.sum([hess[a, b] for b in range(natm) if b != a], axis=0)
-        hess = 0.5 * (hess + hess.transpose(1, 0, 3, 2))
-        asr_applied = True
-    elif natm == 1:
-        hess = np.zeros_like(hess_raw)
-
-    post_tr_res = float(np.max(np.abs(hess.sum(axis=0)))) if natm > 0 else 0.0
-    post_asymm = float(np.max(np.abs(hess - hess.transpose(1, 0, 3, 2)))) if natm > 0 else 0.0
-    diag_meta = {
-        "asr_applied": asr_applied,
-        "raw_translational_residual_eh_bohr2": raw_tr_res,
-        "post_translational_residual_eh_bohr2": post_tr_res,
-        "raw_max_asymmetry_eh_bohr2": raw_asymm,
-        "post_max_asymmetry_eh_bohr2": post_asymm,
-    }
-    return hess, diag_meta
+    return apply_hessian_asr_and_validate(
+        hess_raw,
+        enforce_asr=enforce_asr,
+        max_post_tr_residual=max_post_tr_residual,
+    )
 
 
 def compute_rotational_and_dipole_properties(mol: Any, mf: Any) -> dict[str, Any]:

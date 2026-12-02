@@ -517,16 +517,32 @@ def refine_and_select_dimer_conformer(
     }
 
 
-def _extract_ir_modes(payload: Mapping[str, Any]) -> list[dict[str, float]]:
-    """Extract (wavenumber_cm1, intensity_km_mol) pairs from harmonic/IR JSON."""
-    modes: list[dict[str, float]] = []
+class MissingIRIntensityError(ValueError):
+    """Raised when IR intensities are absent/non-finite and peak ranking cannot proceed honestly."""
+
+
+def _coerce_optional_finite_float(raw: Any) -> float | None:
+    """Parse an optional finite float without fabricating fallback values."""
+    if raw is None:
+        return None
+    try:
+        val = float(raw)
+    except (TypeError, ValueError):
+        return None
+    return val if math.isfinite(val) else None
+
+
+def _extract_ir_modes(payload: Mapping[str, Any]) -> list[dict[str, float | None]]:
+    """Extract (wavenumber_cm1, intensity_km_mol) pairs from harmonic/IR JSON without fabricating 1.0."""
+    modes: list[dict[str, float | None]] = []
     if isinstance(payload.get("ir_modes"), list):
         for item in payload["ir_modes"]:
             if isinstance(item, Mapping) and "wavenumber_cm1" in item:
+                raw_int = item.get("intensity_km_mol") if "intensity_km_mol" in item else item.get("intensity")
                 modes.append(
                     {
                         "wavenumber_cm1": float(item["wavenumber_cm1"]),
-                        "intensity": float(item.get("intensity_km_mol", item.get("intensity", 1.0))),
+                        "intensity": _coerce_optional_finite_float(raw_int),
                     }
                 )
     elif isinstance(payload.get("modes"), list):
@@ -534,10 +550,11 @@ def _extract_ir_modes(payload: Mapping[str, Any]) -> list[dict[str, float]]:
             if isinstance(item, Mapping):
                 nu = item.get("wavenumber_cm1", item.get("freq_cm1", item.get("frequency_cm1")))
                 if nu is not None:
+                    raw_int = item.get("intensity_km_mol") if "intensity_km_mol" in item else item.get("intensity")
                     modes.append(
                         {
                             "wavenumber_cm1": float(nu),
-                            "intensity": float(item.get("intensity_km_mol", item.get("intensity", 1.0))),
+                            "intensity": _coerce_optional_finite_float(raw_int),
                         }
                     )
     else:
@@ -546,25 +563,38 @@ def _extract_ir_modes(payload: Mapping[str, Any]) -> list[dict[str, float]]:
         if isinstance(freqs, list):
             for idx, val in enumerate(freqs):
                 nu = float(val)
-                inten = float(ints[idx]) if isinstance(ints, list) and idx < len(ints) else 1.0
-                modes.append({"wavenumber_cm1": nu, "intensity": inten})
+                raw_int = ints[idx] if isinstance(ints, list) and idx < len(ints) else None
+                modes.append({"wavenumber_cm1": nu, "intensity": _coerce_optional_finite_float(raw_int)})
     return modes
 
 
 def select_co_band(
-    modes: Sequence[Mapping[str, float]],
+    modes: Sequence[Mapping[str, float | None]],
     *,
     window: tuple[float, float] = (1650.0, 1850.0),
 ) -> dict[str, float] | None:
-    """Identify the strongest IR-active mode inside the diagnostic C=O stretch window."""
+    """Identify the strongest IR-active mode inside the diagnostic C=O stretch window.
+
+    Fails closed (`MissingIRIntensityError`, a `ValueError` subclass) whenever IR intensities
+    are missing/None/non-finite for candidate mode(s) in the C=O window — never substitutes
+    a fabricated intensity (`1.0` or `0.0`) to rank peaks.
+    """
     lo, hi = float(min(window)), float(max(window))
-    candidates = [m for m in modes if lo <= float(m["wavenumber_cm1"]) <= hi]
+    candidates = [m for m in modes if m.get("wavenumber_cm1") is not None and lo <= float(m["wavenumber_cm1"]) <= hi]
     if not candidates:
         return None
-    best = max(candidates, key=lambda item: float(item.get("intensity", 0.0)))
+    missing_int = [
+        m for m in candidates if _coerce_optional_finite_float(m.get("intensity")) is None
+    ]
+    if missing_int:
+        raise MissingIRIntensityError(
+            f"Missing real IR intensity for {len(missing_int)}/{len(candidates)} harmonic mode(s) "
+            f"in C=O window [{lo:.1f}, {hi:.1f}] cm^-1; refusing fabricated intensity=1.0 peak ranking."
+        )
+    best = max(candidates, key=lambda item: float(item["intensity"]))  # type: ignore[arg-type]
     return {
-        "wavenumber_cm1": float(best["wavenumber_cm1"]),
-        "intensity": float(best.get("intensity", 0.0)),
+        "wavenumber_cm1": float(best["wavenumber_cm1"]),  # type: ignore[arg-type]
+        "intensity": float(best["intensity"]),  # type: ignore[arg-type]
     }
 
 
@@ -660,28 +690,39 @@ def analyze_vdw_complexation(
     if monomer_json_path is not None and dimer_json_path is not None:
         mon_data = _register_input("monomer_json", monomer_json_path)
         dim_data = _register_input("dimer_json", dimer_json_path)
-        mon_co = select_co_band(_extract_ir_modes(mon_data), window=co_window)
-        dim_co = select_co_band(_extract_ir_modes(dim_data), window=co_window)
-        if mon_co is None or dim_co is None:
+        try:
+            mon_co = select_co_band(_extract_ir_modes(mon_data), window=co_window)
+            dim_co = select_co_band(_extract_ir_modes(dim_data), window=co_window)
+        except MissingIRIntensityError as exc:
             computed_shift = {
-                "status": "PENDING",
-                "reason": f"No harmonic mode found in C=O window {list(co_window)} cm^-1",
-                "nu_co_monomer_cm1": mon_co["wavenumber_cm1"] if mon_co else None,
-                "nu_co_dimer_cm1": dim_co["wavenumber_cm1"] if dim_co else None,
+                "status": "PENDING_MISSING_INTENSITIES",
+                "reason": str(exc),
+                "co_window_cm1": [float(co_window[0]), float(co_window[1])],
+                "nu_co_monomer_cm1": None,
+                "nu_co_dimer_cm1": None,
                 "delta_nu_co_cm1": None,
             }
         else:
-            delta_nu = dim_co["wavenumber_cm1"] - mon_co["wavenumber_cm1"]
-            computed_shift = {
-                "status": "COMPUTED",
-                "co_window_cm1": [float(co_window[0]), float(co_window[1])],
-                "nu_co_monomer_cm1": mon_co["wavenumber_cm1"],
-                "intensity_monomer": mon_co["intensity"],
-                "nu_co_dimer_cm1": dim_co["wavenumber_cm1"],
-                "intensity_dimer": dim_co["intensity"],
-                "delta_nu_co_cm1": delta_nu,
-                "shift_direction": "red_shift" if delta_nu < 0.0 else ("blue_shift" if delta_nu > 0.0 else "unshifted"),
-            }
+            if mon_co is None or dim_co is None:
+                computed_shift = {
+                    "status": "PENDING",
+                    "reason": f"No harmonic mode found in C=O window {list(co_window)} cm^-1",
+                    "nu_co_monomer_cm1": mon_co["wavenumber_cm1"] if mon_co else None,
+                    "nu_co_dimer_cm1": dim_co["wavenumber_cm1"] if dim_co else None,
+                    "delta_nu_co_cm1": None,
+                }
+            else:
+                delta_nu = dim_co["wavenumber_cm1"] - mon_co["wavenumber_cm1"]
+                computed_shift = {
+                    "status": "COMPUTED",
+                    "co_window_cm1": [float(co_window[0]), float(co_window[1])],
+                    "nu_co_monomer_cm1": mon_co["wavenumber_cm1"],
+                    "intensity_monomer": mon_co["intensity"],
+                    "nu_co_dimer_cm1": dim_co["wavenumber_cm1"],
+                    "intensity_dimer": dim_co["intensity"],
+                    "delta_nu_co_cm1": delta_nu,
+                    "shift_direction": "red_shift" if delta_nu < 0.0 else ("blue_shift" if delta_nu > 0.0 else "unshifted"),
+                }
     else:
         computed_shift = {
             "status": "PENDING",

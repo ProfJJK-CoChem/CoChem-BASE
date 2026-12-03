@@ -22,7 +22,11 @@ from typing import Any
 
 import pytest
 
-from formatters.scribe_citation_api import CitationManager
+from formatters.scribe_citation_api import (
+    CitationManager,
+    get_citations_for_tokens,
+    render_bibtex_for_methods,
+)
 
 # Test threshold constants to satisfy linting
 MIN_RATE_LIMIT_DURATION: float = 0.95
@@ -589,3 +593,57 @@ def test_corporate_author_double_braces(offline_manager: CitationManager) -> Non
     }
     bibtex = offline_manager.format_bibtex_entry(metadata, "PySCF_GPU")
     assert "author = {{The PySCF Development Team}}" in bibtex
+
+
+# ==============================================================================
+# TEST 16: SCRIBE v1.0 Token Citation Resolution & Deterministic BibTeX Rendering
+# ==============================================================================
+def test_get_citations_for_tokens_deterministic_and_zero_orphans() -> None:
+    """Tests get_citations_for_tokens returns sorted, deduplicated catalog entries with zero orphans."""
+    tokens_a = [
+        "revDSD-PBEP86-D4",
+        "Eyring TST",
+        "Eckart tunneling",
+        "GMTKN55",
+        "pcSseg-2",
+        "TD-DFT",
+        "unknown_nonexistent_token_xyz_999",
+        "   ",
+    ]
+    tokens_b = list(reversed(tokens_a)) + ["eyring_tst", "gmtkn55"]
+
+    res_a = get_citations_for_tokens(tokens_a)
+    res_b = get_citations_for_tokens(tokens_b)
+
+    ids_a = [c.engine_id for c in res_a]
+    ids_b = [c.engine_id for c in res_b]
+    assert ids_a == ids_b, "Token resolution order must be strictly deterministic"
+    assert ids_a == sorted(ids_a), "Citations must be sorted ascending by engine_id"
+    assert len(ids_a) == len(set(ids_a)), "Citations must be deduplicated"
+    assert set(ids_a) == {
+        "eckart_tunneling",
+        "eyring_tst",
+        "gmtkn55",
+        "pcsseg",
+        "revdsd_pbep86_d4",
+        "tddft_runge_gross",
+    }
+
+    # Unknown-only tokens produce zero orphaned citations
+    assert get_citations_for_tokens(["completely_unknown_token_abc"]) == []
+
+
+def test_render_bibtex_for_methods_sorted_pure_lf() -> None:
+    """Tests render_bibtex_for_methods emits deterministic, pure-LF BibTeX with zero orphans."""
+    bib_1 = render_bibtex_for_methods(["ORCA 6", "DLPNO-CCSD(T1)", "Barone VPT2", "Ruoff jet relaxation"])
+    bib_2 = render_bibtex_for_methods(["Ruoff jet relaxation", "Barone VPT2", "DLPNO-CCSD(T1)", "ORCA 6"])
+
+    assert bib_1 == bib_2
+    assert "\r" not in bib_1
+    assert "@article{Barone2005VPT2," in bib_1
+    assert "@article{Guo2018DLPNOT1," in bib_1
+    assert "@article{Ruoff1990JetRelaxation," in bib_1
+    assert "@article{Neese2020ORCA," in bib_1
+
+    # Headerless rendering of unknown tokens yields empty string (zero orphans)
+    assert render_bibtex_for_methods(["nonexistent_method_xyz"], include_header=False) == ""

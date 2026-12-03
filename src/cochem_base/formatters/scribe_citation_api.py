@@ -9,16 +9,36 @@ FAIR-compliant cochem_citations.bib archives.
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 import logging
 import os
 import pathlib
 import re
+import sys
 import threading
 import time
 import unicodedata
 from typing import Any, ClassVar
 
 import requests
+
+try:
+    from cochem_base.provenance.citations import (
+        CitationTracker,
+        EngineCitation,
+        _AUTHORITATIVE_BIBTEX_CATALOG,
+        extract_bibtex_keys,
+    )
+except ImportError:
+    _src_root = str(pathlib.Path(__file__).resolve().parent.parent.parent)
+    if _src_root not in sys.path:
+        sys.path.insert(0, _src_root)
+    from cochem_base.provenance.citations import (
+        CitationTracker,
+        EngineCitation,
+        _AUTHORITATIVE_BIBTEX_CATALOG,
+        extract_bibtex_keys,
+    )
 
 logger = logging.getLogger(__name__)
 
@@ -854,6 +874,81 @@ class CitationManager:
             "Wrote %d bytes of BibTeX citations to %s", len(bibtex_payload), target
         )
         return target
+
+
+def get_citations_for_tokens(tokens: Iterable[str] | str) -> list[EngineCitation]:
+    """Resolves method/engine tokens against the authoritative CoChem-BASE catalog.
+
+    Returns a deduplicated, deterministically sorted list of ``EngineCitation``
+    records (sorted ascending by ``engine_id``) with zero orphaned or synthetic
+    citations. Unknown tokens that do not match any catalog entry are ignored.
+    """
+    token_list: list[str]
+    if isinstance(tokens, str):
+        token_list = [tokens]
+    else:
+        token_list = list(tokens)
+
+    tracker = CitationTracker()
+    for raw_token in token_list:
+        if not isinstance(raw_token, str):
+            continue
+        cleaned = raw_token.strip()
+        if not cleaned:
+            continue
+        tracker.register_engine(cleaned)
+
+    resolved: list[EngineCitation] = []
+    seen_bib_keys: set[str] = set()
+    for engine_id in sorted(tracker.get_tracked_engines()):
+        entry = _AUTHORITATIVE_BIBTEX_CATALOG.get(engine_id)
+        if entry is None:
+            continue
+        bib_keys = extract_bibtex_keys(entry.bibtex)
+        norm_key = bib_keys[0].lower() if bib_keys else engine_id.lower()
+        if norm_key in seen_bib_keys:
+            continue
+        seen_bib_keys.add(norm_key)
+        resolved.append(entry)
+
+    return resolved
+
+
+def render_bibtex_for_methods(
+    tokens: Iterable[str] | str,
+    *,
+    include_header: bool = True,
+) -> str:
+    """Renders a deterministic, deduplicated BibTeX string for the given method tokens.
+
+    Resolves tokens exclusively through ``get_citations_for_tokens`` so every
+    emitted BibTeX block corresponds to a live-verified authoritative catalog
+    entry (zero orphaned citations) in deterministic ``engine_id`` order.
+    """
+    entries = get_citations_for_tokens(tokens)
+    blocks = [entry.bibtex.strip() for entry in entries if entry.bibtex.strip()]
+
+    if not include_header:
+        return ("\n\n".join(blocks) + "\n") if blocks else ""
+
+    divider = "% " + "=" * 78 + "\n"
+    header = (
+        f"{divider}"
+        "% CoChem Auto-Generated Bibliography\n"
+        "% CoChem-SCRIBE Automated Bibliographer\n"
+        "% Generated deterministically from CoChem-BASE authoritative catalog\n"
+        f"{divider}\n"
+    )
+    if not blocks:
+        return header
+    return header + "\n\n".join(blocks) + "\n"
+
+
+__all__: list[str] = [
+    "CitationManager",
+    "get_citations_for_tokens",
+    "render_bibtex_for_methods",
+]
 
 
 if __name__ == "__main__":

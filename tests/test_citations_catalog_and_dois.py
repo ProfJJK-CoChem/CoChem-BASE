@@ -41,6 +41,32 @@ EXPECTED_EXPANDED_ENTRIES: dict[str, str | None] = {
     "orca_esd": "10.1063/1.5010895",
 }
 
+# 10 additional R11 9-pathway entries with live CrossRef-verified DOIs (total catalog >= 58)
+EXPECTED_R11_NEW_ENTRIES: dict[str, str] = {
+    "eyring_tst": "10.1063/1.1749604",
+    "eckart_tunneling": "10.1103/PhysRev.35.1303",
+    "wigner_tunneling": "10.1515/zpch-1932-0120",
+    "gmtkn55": "10.1039/C7CP04913G",
+    "pcsseg": "10.1021/ct5009526",
+    "ruoff_jet_relaxation": "10.1063/1.458848",
+    "tddft_runge_gross": "10.1103/PhysRevLett.52.997",
+    "dlpno_ccsd_t1": "10.1063/1.5011798",
+    "barone_vpt2": "10.1063/1.1824881",
+    "multiwfn_hole_electron": "10.1016/j.carbon.2020.05.023",
+}
+
+
+def test_r11_catalog_count_and_new_pathway_entries() -> None:
+    """Confirm authoritative catalog has >= 58 entries and all 10 R11 additions carry verified DOIs."""
+    assert len(_AUTHORITATIVE_BIBTEX_CATALOG) >= 58
+    for engine_id, expected_doi in EXPECTED_R11_NEW_ENTRIES.items():
+        assert engine_id in _AUTHORITATIVE_BIBTEX_CATALOG, f"Missing R11 citation {engine_id!r}"
+        entry = _AUTHORITATIVE_BIBTEX_CATALOG[engine_id]
+        assert entry.doi == expected_doi, (
+            f"Unexpected DOI for {engine_id!r}: got {entry.doi!r}, expected {expected_doi!r}"
+        )
+        assert lookup_bibtex(engine_id) == entry.bibtex
+
 
 def test_every_catalog_entry_has_valid_bibtex_and_unique_key() -> None:
     """Every entry in _AUTHORITATIVE_BIBTEX_CATALOG must parse cleanly with balanced braces and a unique key."""
@@ -116,6 +142,11 @@ def test_track_from_method_string_covers_expanded_methods() -> None:
         ("NEB-TS with Grimme qRRHO and SMD(water)", {"neb_ts", "orca", "grimme_qrrho", "smd"}),
         ("GIAO NMR shifts with DP4+ stereochemical probability", {"giao", "dp4_plus"}),
         ("STEOM-DLPNO-CCSD with NTO and ORCA ESD fluorescence", {"steom_dlpno_ccsd", "nto", "orca_esd", "orca"}),
+        ("Eyring TST with Eckart tunneling and Wigner tunneling", {"eyring_tst", "eckart_tunneling", "wigner_tunneling"}),
+        ("GMTKN55 benchmark with DLPNO-CCSD(T1)/CBS", {"gmtkn55", "dlpno_ccsd_t1", "dlpno_ccsd_t", "orca"}),
+        ("GIAO NMR with pcSseg-2 basis set", {"giao", "pcsseg"}),
+        ("Barone VPT2 anharmonic frequencies and Ruoff jet relaxation", {"barone_vpt2", "ruoff_jet_relaxation"}),
+        ("TD-DFT with Multiwfn hole-electron analysis", {"tddft_runge_gross", "multiwfn_hole_electron", "multiwfn"}),
     ]
     for method_str, expected_subset in cases:
         tracker = CitationTracker()

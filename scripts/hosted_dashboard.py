@@ -454,7 +454,7 @@ def _run_setup_dashboard(python: Path, artifact_dir: Path, min_disk_space_gb: fl
     _write_setup_progress(artifact_dir, "Step 2/5: Installing scientific and Voilà dashboard packages...")
     installer = runpy.run_path(str(REPO_ROOT / "scripts/manage_modules.py"))
     refresh_output = installer["_run_pip"](python, [
-        "install", "-e", ".[dev,symmetry]",
+        "install", "--no-cache-dir", "-e", ".[dev,symmetry]",
         "-r", "requirements.txt", "-r", "requirements-ui.txt",
     ], cwd=REPO_ROOT, env=build_env, label="Refresh dashboard dependencies")
     if refresh_output:
@@ -478,39 +478,60 @@ def _run_setup_dashboard(python: Path, artifact_dir: Path, min_disk_space_gb: fl
     if automatic and not requested_modules:
         requested_modules = ["topos", "torq"]
     if requested_modules:
-        _write_setup_progress(artifact_dir, "Step 4/5: Installing TOPOS and TORQ ecosystem modules...")
         catalog = json.loads((REPO_ROOT / "scripts/module-distribution.json").read_text(encoding="utf-8"))["modules"]
         if any(name not in catalog for name in requested_modules):
             raise ValueError("COCHEM_MODULES must contain module IDs from scripts/module-distribution.json")
-        # A provider access/build failure must disable that provider rather than
-        # prevent students from opening BASE and fixing access using Retry setup.
-        probe = """import json,sys
+        # Warm-resume guard: skip reinstalling modules already present at their pinned revision unless forced.
+        modules_to_install: list[str] = []
+        force_reinstall = os.environ.get("COCHEM_FORCE_MODULE_REINSTALL", "0") == "1"
+        for name in requested_modules:
+            rev = str(catalog[name].get("revision", ""))
+            mod_root = artifact_dir / "Modules" / name / rev
+            has_receipt = (artifact_dir / "Modules" / name / "installation.json").is_file()
+            has_exec_py = (
+                not force_reinstall
+                and bool(rev)
+                and has_receipt
+                and mod_root.is_dir()
+                and any(os.access(p, os.X_OK) for p in mod_root.glob("policies/*/env/bin/python"))
+            )
+            if has_exec_py:
+                selected_repositories.append(catalog[name]["repository"].split("/")[1])
+            else:
+                modules_to_install.append(name)
+        if not modules_to_install:
+            _write_setup_progress(artifact_dir, "Step 4/5: Verified cached TOPOS and TORQ modules (skipping reinstall)...")
+        else:
+            _write_setup_progress(artifact_dir, "Step 4/5: Installing TOPOS and TORQ ecosystem modules...")
+            # A provider access/build failure must disable that provider rather than
+            # prevent students from opening BASE and fixing access using Retry setup.
+            probe = """import json,sys
 from cochem_base.interfaces.student_setup import StudentSetupService
 service=StudentSetupService(sys.argv[1],sys.argv[2])
 result=service.install_modules(json.loads(sys.argv[3]))
 print(json.dumps(result))
 """
-        try:
-            completed = subprocess.run([str(python), "-B", "-c", probe, str(artifact_dir), str(REPO_ROOT), json.dumps(requested_modules)],
-                cwd=REPO_ROOT, env=env, capture_output=True, text=True, check=False, timeout=3600)
-        except subprocess.TimeoutExpired:
-            completed = subprocess.CompletedProcess([], 1, stdout="", stderr="Optional module setup exceeded its setup budget. Retry setup from the interface.")
-        if completed.returncode == 0:
-            result = json.loads(completed.stdout)
-            selected_repositories.extend(catalog[name]["repository"].split("/")[1]
-                for name, item in result["modules"].items() if item["status"] == "installed")
-        else:
-            # Preserve bounded diagnostics for the GUI; never print a credential.
             try:
-                from scripts.manage_modules import _atomic_json, _redact
-            except ModuleNotFoundError:
-                from manage_modules import _atomic_json, _redact
-            setup_dir = artifact_dir / "StudentSetup"
-            setup_dir.mkdir(exist_ok=True, mode=0o700)
-            _atomic_json(setup_dir / "initial-setup.json", {"schema_version": "cochem.student-setup/1", "ready": False,
-                "modules": {name: {"status": "failed", "operations": [], "message": _redact(completed.stderr[-4000:])}
-                            for name in requested_modules}})
-        print("Optional module setup completed; unavailable modules can be retried in the interface.")
+                completed = subprocess.run([str(python), "-B", "-c", probe, str(artifact_dir), str(REPO_ROOT), json.dumps(modules_to_install)],
+                    cwd=REPO_ROOT, env=env, capture_output=True, text=True, check=False, timeout=3600)
+            except subprocess.TimeoutExpired:
+                completed = subprocess.CompletedProcess([], 1, stdout="", stderr="Optional module setup exceeded its setup budget. Retry setup from the interface.")
+            if completed.returncode == 0:
+                result = json.loads(completed.stdout)
+                selected_repositories.extend(catalog[name]["repository"].split("/")[1]
+                    for name, item in result["modules"].items() if item["status"] == "installed")
+            else:
+                # Preserve bounded diagnostics for the GUI; never print a credential.
+                try:
+                    from scripts.manage_modules import _atomic_json, _redact
+                except ModuleNotFoundError:
+                    from manage_modules import _atomic_json, _redact
+                setup_dir = artifact_dir / "StudentSetup"
+                setup_dir.mkdir(exist_ok=True, mode=0o700)
+                _atomic_json(setup_dir / "initial-setup.json", {"schema_version": "cochem.student-setup/1", "ready": False,
+                    "modules": {name: {"status": "failed", "operations": [], "message": _redact(completed.stderr[-4000:])}
+                                for name in modules_to_install}})
+            print("Optional module setup completed; unavailable modules can be retried in the interface.")
     manifest.write_text(json.dumps({"selected_repositories": selected_repositories,
         "requested_silos": requested_silos(artifact_dir)}) + "\n", encoding="utf-8")
     _write_setup_progress(artifact_dir, "Step 5/5: Running 11-phase Stage 0 verification (PySCF & silos)...")
@@ -812,6 +833,24 @@ def stop_dashboard(python: Path, artifact_dir: Path) -> None:
     state.unlink(missing_ok=True)
 
 
+def _dashboard_already_ready(python: Path, artifact_dir: Path, port: int) -> bool:
+    """Return True when the recorded managed Voilà server is live and serving port."""
+    state = artifact_dir / "dashboard" / "server.json"
+    if not state.is_file() or not python.is_file():
+        return False
+    try:
+        record = json.loads(state.read_text(encoding="utf-8"))
+        if record.get("port") != port:
+            return False
+        expected_cmd = server_command(python, port)
+        identity = server_identity(python, record["pid"], expected_cmd)
+        if identity is None or record.get("create_time", identity) != identity:
+            return False
+        return page_ready(port)
+    except (OSError, ValueError, KeyError, RuntimeError, subprocess.SubprocessError):
+        return False
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("command", choices=("setup", "start", "check", "restart", "stop", "workspace"))
@@ -857,6 +896,9 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "restart":
             start_dashboard(python, artifacts, args.port, args.timeout)
     elif args.command == "start":
+        if _dashboard_already_ready(python, artifacts, args.port):
+            print(f"CoChem dashboard is already ready on port {args.port}.")
+            return 0
         ensure_setup = args.ensure_setup or os.environ.get("CODESPACES", "").lower() == "true"
         if ensure_setup:
             min_disk = 1.0 if args.min_disk_space_gb == 50.0 else args.min_disk_space_gb

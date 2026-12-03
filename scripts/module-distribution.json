@@ -21,7 +21,7 @@
     },
     "cure": {
       "repository": "ProfJJK-CoChem/CoChem-CURE",
-      "revision": "7432611286dc6e5e3e9159e55da5900c1ad36fc1",
+      "revision": "5a00cc887b3f78f3a39ab1ea45c310ad3fe55aa1",
       "distribution": "cochem-cure",
       "adapter": "cure_provider",
       "entry_point": "cochem_cure.provider:cure_provider",
@@ -71,7 +71,7 @@
     },
     "kinetic": {
       "repository": "ProfJJK-CoChem/CoChem-KINETIC",
-      "revision": "90c0de02c89cc3ff8bbcc6dfa85e766a1e4a3b97",
+      "revision": "f872d7d35e9dd4b7035013b2233619bc4b184ad3",
       "distribution": "cochem-kinetic",
       "adapter": "kinetic_provider",
       "entry_point": "cochem_kinetic.provider:kinetic_provider",
@@ -163,7 +163,7 @@
     },
     "scribe": {
       "repository": "ProfJJK-CoChem/CoChem-SCRIBE",
-      "revision": "5f9d4d2e9e5fa5abac9f029c2e41b1e820b13903",
+      "revision": "8ca3b2b55b284bf9217b7a57eafa300047d9defc",
       "distribution": "cochem-scribe",
       "adapter": "scribe_provider",
       "entry_point": "cochem_scribe.provider:scribe_provider",
@@ -209,7 +209,7 @@
     },
     "topos": {
       "repository": "ProfJJK-CoChem/CoChem-TOPOS",
-      "revision": "4cd484ccd14fd6a9d001946732575664ea65778b",
+      "revision": "b2ad5fc3dec6097a91f121ca8e65261ac4775b5a",
       "distribution": "cochem-topos",
       "adapter": "topos_provider",
       "entry_point": "topos.base_provider:provider",
@@ -233,7 +233,7 @@
     },
     "torq": {
       "repository": "ProfJJK-CoChem/CoChem-TORQ",
-      "revision": "f4c1000f2ad82d9403e85db50463ea06c8b42361",
+      "revision": "f5274044493095486b334b0b9212a47b9a6220c5",
       "distribution": "CoChem-TORQ",
       "adapter": "torq_provider",
       "entry_point": "cochem_torq.ecosystem:module_provider",

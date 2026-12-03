@@ -402,12 +402,12 @@ def test_module_distribution_manifest_has_verified_adapters_and_passes_loader() 
     modules = manifest["modules"]
     expected = {
         "bench": ("bench_provider", "cochem_bench.provider:bench_provider", "b903ca63713deba093edce57afd9ffd94d1e9564"),
-        "topos": ("topos_provider", "topos.base_provider:provider", "4cd484ccd14fd6a9d001946732575664ea65778b"),
-        "torq": ("torq_provider", "cochem_torq.ecosystem:module_provider", "f4c1000f2ad82d9403e85db50463ea06c8b42361"),
+        "topos": ("topos_provider", "topos.base_provider:provider", "b2ad5fc3dec6097a91f121ca8e65261ac4775b5a"),
+        "torq": ("torq_provider", "cochem_torq.ecosystem:module_provider", "f5274044493095486b334b0b9212a47b9a6220c5"),
         "geom": ("geom_provider", "cochem_geom.provider:geom_provider", "9935c513a455ab1f3f9615162bc1671626ff15ce"),
         "spyfy": ("spyfy_provider", "cochem_spyfy.module_provider:spyfy_provider", "4372dbf448471d8bc7b51feb0bbf7d7a53f400d5"),
-        "kinetic": ("kinetic_provider", "cochem_kinetic.provider:kinetic_provider", "90c0de02c89cc3ff8bbcc6dfa85e766a1e4a3b97"),
-        "scribe": ("scribe_provider", "cochem_scribe.provider:scribe_provider", "5f9d4d2e9e5fa5abac9f029c2e41b1e820b13903"),
+        "kinetic": ("kinetic_provider", "cochem_kinetic.provider:kinetic_provider", "f872d7d35e9dd4b7035013b2233619bc4b184ad3"),
+        "scribe": ("scribe_provider", "cochem_scribe.provider:scribe_provider", "8ca3b2b55b284bf9217b7a57eafa300047d9defc"),
     }
     assert "spycfit" not in modules
     for mod_id, (adapter, ep, rev) in expected.items():
@@ -433,8 +433,8 @@ def test_readme_preserves_nov8_onboarding_and_adds_public_fork_cure_route() -> N
     assert "Tennessee Tech University" in text
     assert "student_conformers.yml" in text
     assert "cochem.student-handoff/2" in text
-    assert "activate_cochem_wsl.sh" in text
-    assert "student/CHEM311_STEP_BY_STEP_GUIDE.md" in text
+    assert "activate_cochem_wsl.sh" not in text
+    assert "CoChem_Workstation_Direct" not in text
     assert "student/CHEM312L_STEP_BY_STEP_GUIDE.md" in text
     assert "student/CHEM490_STEP_BY_STEP_GUIDE.md" in text
     assert "CoChem-ORACLE" in text
@@ -448,19 +448,25 @@ def test_p8_student_qualification_fixes_devcontainer_workflows_and_examples() ->
     assert "ghcr.io/devcontainers/features/github-cli:1" in devcontainer["features"]
     assert "ghcr.io/devcontainers/features/sshd:1" in devcontainer["features"]
 
-    # Fix 2: CPU PyTorch constraint file + --extra-index-url + assert torch.version.cuda is None
-    for wf_name in ("student_conformers.yml", "06_aimnet2_neb_pyscf_rxn_profile.yml"):
-        raw = (REPO_ROOT / ".github" / "workflows" / wf_name).read_text(encoding="utf-8")
-        assert "cpu-constraints.txt" in raw
-        assert "torch==2.8.0+cpu" in raw
-        assert "--extra-index-url https://download.pytorch.org/whl/cpu" in raw
-        assert "assert torch.version.cuda is None" in raw
+    # Fix 2: CPU PyTorch constraint file on MLFF NEB workflow (06_aimnet2);
+    # DEC-03 removes heavy CPU PyTorch/MACE/AIMNet2 from student_conformers.yml in favor of multi-seed CREST -> r2SCAN-D4 PySCF.
+    wf06_torch_raw = (REPO_ROOT / ".github" / "workflows" / "06_aimnet2_neb_pyscf_rxn_profile.yml").read_text(encoding="utf-8")
+    assert "cpu-constraints.txt" in wf06_torch_raw
+    assert "torch==2.8.0+cpu" in wf06_torch_raw
+    assert "--extra-index-url https://download.pytorch.org/whl/cpu" in wf06_torch_raw
+    assert "assert torch.version.cuda is None" in wf06_torch_raw
+    wf_conf_raw = (REPO_ROOT / ".github" / "workflows" / "student_conformers.yml").read_text(encoding="utf-8")
+    assert "torch==2.8.0+cpu" not in wf_conf_raw
+    assert "mace-torch" not in wf_conf_raw
+    assert "aimnet>=" not in wf_conf_raw
+    assert "r2SCAN-D4" in wf_conf_raw
+    assert "crest_seeds" in wf_conf_raw
 
     # Fix 3: CoChem-KINETIC pinned SHA + Team 4 balanced C4H7O4- example geometries
     wf06_raw = (REPO_ROOT / ".github" / "workflows" / "06_aimnet2_neb_pyscf_rxn_profile.yml").read_text(encoding="utf-8")
     wf06 = yaml.safe_load(wf06_raw)
     wf06_inputs = wf06.get("on", wf06.get(True))["workflow_dispatch"]["inputs"]
-    assert "90c0de02c89cc3ff8bbcc6dfa85e766a1e4a3b97" in wf06_raw
+    assert "f872d7d35e9dd4b7035013b2233619bc4b184ad3" in wf06_raw
     assert "6eade693af" not in wf06_raw
     assert wf06_inputs["input_dir"]["default"] == "examples/student_inputs/chem312_team4_rxn"
     assert wf06_inputs["dft_basis"]["default"] == "def2-TZVPP"
@@ -499,7 +505,7 @@ def test_qa_r2_rxn_profile_2endpoint_workstation_default_seal_and_vdw_guide(tmp_
     wf06 = yaml.safe_load(wf06_raw)
     wf06_inputs = wf06.get("on", wf06.get(True))["workflow_dispatch"]["inputs"]
     assert wf06_inputs["target_continuation"]["default"] == "workstation"
-    assert "90c0de02c89cc3ff8bbcc6dfa85e766a1e4a3b97" in wf06_raw
+    assert "f872d7d35e9dd4b7035013b2233619bc4b184ad3" in wf06_raw
     assert 'for required in ("R.xyz", "Int_tet.xyz", "P.xyz")' not in wf06_raw
 
     steps = {step.get("name"): step.get("run", "") for step in wf06["jobs"]["rxn_profile"]["steps"]}
@@ -606,7 +612,7 @@ def test_qa_r2_rxn_profile_2endpoint_workstation_default_seal_and_vdw_guide(tmp_
     assert rec_3pt["n_imaginary_modes"] == 1
     assert rec_3pt["candidate_count"] == 3
     assert rec_3pt["metadata"]["pathway_mode"] == "elementary_3pt"
-    assert rec_3pt["metadata"]["kinetic_revision"] == "90c0de02c89cc3ff8bbcc6dfa85e766a1e4a3b97"
+    assert rec_3pt["metadata"]["kinetic_revision"] == "f872d7d35e9dd4b7035013b2233619bc4b184ad3"
     for member in ("ts_polished.xyz", "results.json", "stationary_table.md", "neb_path.xyz", "irc_path.xyz", "manifest_sha256.json"):
         assert member in rec_3pt["files_sha256"]
 

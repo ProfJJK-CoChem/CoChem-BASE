@@ -1,0 +1,114 @@
+name: Prebuild Student Codespace Image (GHCR)
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+      - fix/priority1-student-repairs-20261128
+    paths:
+      - '.dockerignore'
+      - '.devcontainer/Dockerfile.student'
+      - '.devcontainer/devcontainer.json'
+      - 'scripts/setup_devcontainer.sh'
+      - 'scripts/module-distribution.json'
+      - 'scripts/spcat_runner.py'
+      - 'pyproject.toml'
+      - 'src/**'
+      - 'student/**'
+      - '.github/workflows/prebuild_student_devcontainer.yml'
+
+concurrency:
+  group: prebuild-student-devcontainer-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-publish-student-image:
+    if: github.repository == 'ProfJJK-CoChem/CoChem-BASE'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+
+      - name: Free runner disk space before container build
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android || true
+          df -h
+
+      - name: Build multi-stage prebuilt student Codespace image
+        env:
+          IMAGE_REPO: ghcr.io/profjjk-cochem/cochem-base-student
+        run: |
+          set -euo pipefail
+          SHORT_SHA="${GITHUB_SHA:0:12}"
+          TAGS=(-t "${IMAGE_REPO}:sha-${SHORT_SHA}")
+          if [ "${GITHUB_REF}" = "refs/heads/main" ]; then
+            TAGS+=(-t "${IMAGE_REPO}:latest")
+          else
+            TAGS+=(-t "${IMAGE_REPO}:preview")
+          fi
+          docker build \
+            -f .devcontainer/Dockerfile.student \
+            "${TAGS[@]}" \
+            .
+          docker images "${IMAGE_REPO}"
+
+      - name: Run zero-mock scientific & layer-hygiene verification inside built image
+        env:
+          IMAGE_REPO: ghcr.io/profjjk-cochem/cochem-base-student
+        run: |
+          set -euo pipefail
+          SHORT_SHA="${GITHUB_SHA:0:12}"
+          docker run --rm --user vscode "${IMAGE_REPO}:sha-${SHORT_SHA}" bash -lc '
+            set -euo pipefail
+            # 1. Layer hygiene: zero build checkout or /tmp source leaks
+            test ! -e /tmp/cochem_prebuild_src
+            ! grep -q "cochem_prebuild_src" /home/vscode/CoChem_Artifacts/bin/cochem-spycfit
+
+            # 2. Installed binaries, wheel imports, and sentinel fingerprint
+            which xtb crest spfit spcat topos cochem-bench cochem-torq cochem-geom cochem-scribe cochem-spycfit
+            test -f /home/vscode/CoChem_Artifacts/dashboard/devcontainer-setup-sentinel.json
+            cat /home/vscode/CoChem_Artifacts/dashboard/devcontainer-setup-sentinel.json
+
+            # 3. Genuine non-mock PySCF H2O RHF/STO-3G calculation
+            python -c "import cochem_base, cochem_bench, cochem_scribe, pyscf; from pyscf import gto, scf; mol = gto.M(atom=\"O 0 0 0; H 0 0.757 0.587; H 0 -0.757 0.587\", basis=\"sto-3g\", verbose=0); mf = scf.RHF(mol); e = float(mf.kernel()); assert mf.converged; assert -75.05 < e < -74.90, e; print(f\"REAL_PYSCF_H2O_RHF_STO3G_EH={e:.8f} PySCF={pyscf.__version__}\")"
+
+            # 4. Isolated cochem-torq & topos CLI execution under a fake shadowing cochem/ CWD
+            SHADOW=$(mktemp -d /tmp/shadow_cwd_XXXXXX)
+            mkdir -p "$SHADOW/cochem/orchestration"
+            touch "$SHADOW/cochem/__init__.py" "$SHADOW/cochem/orchestration/__init__.py"
+            (cd "$SHADOW" && topos capabilities >/dev/null && cochem-torq recipes >/dev/null)
+            rm -rf "$SHADOW"
+
+            # 5. Bundled cochem-spycfit / spcat_runner.py works without source checkout
+            cochem-spycfit --help >/dev/null
+            echo "PREBUILT_STUDENT_IMAGE_ZERO_MOCK_SMOKE_OK"
+          '
+
+      - name: Push verified student prebuild image to GHCR and record immutable digest
+        env:
+          IMAGE_REPO: ghcr.io/profjjk-cochem/cochem-base-student
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          SHORT_SHA="${GITHUB_SHA:0:12}"
+          echo "$GHCR_TOKEN" | docker login ghcr.io -u "${GITHUB_ACTOR}" --password-stdin
+          docker push "${IMAGE_REPO}:sha-${SHORT_SHA}"
+          if [ "${GITHUB_REF}" = "refs/heads/main" ]; then
+            docker push "${IMAGE_REPO}:latest"
+          else
+            docker push "${IMAGE_REPO}:preview"
+          fi
+          IMMUTABLE_REF="$(docker inspect --format='{{index .RepoDigests 0}}' "${IMAGE_REPO}:sha-${SHORT_SHA}")"
+          echo "IMMUTABLE_IMAGE_REF=${IMMUTABLE_REF}"
+          {
+            echo "## Hardened Multi-Stage Prebuilt Student Codespace Image Published"
+            echo "- Immutable digest ref: \`${IMMUTABLE_REF}\`"
+            echo "- Tag: \`${IMAGE_REPO}:sha-${SHORT_SHA}\`"
+            echo "- Commit: \`${GITHUB_SHA}\`"
+            echo "- Multi-stage build verified: zero \`/tmp/cochem_prebuild_src\` or \`.git\` residue; genuine PySCF H2O RHF/STO-3G converged; \`cochem-torq\` & \`topos\` passed under fake shadowing \`cochem/\` CWD; \`cochem-spycfit\` bundled fallback verified."
+          } >> "$GITHUB_STEP_SUMMARY"

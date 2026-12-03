@@ -21,19 +21,19 @@ on:
         type: choice
         options: ['1', '2', '3']
       method:
-        description: CPU PySCF DFT method for equilibrium and displaced Hessians
+        description: CPU PySCF DFT method for equilibrium and displaced Hessians (Method Matrix v4; default r2SCAN-D4; VV10 excluded on CPU 6-shard Hessians)
         required: true
-        default: B3LYP-D3BJ
+        default: r2SCAN-D4
         type: choice
-        options: [B3LYP-D3BJ, wB97X-D3]
+        options: [r2SCAN-D4, B3LYP-D3BJ]
       basis:
-        description: CPU PySCF basis set
+        description: CPU PySCF basis set (STO-3G removed per DEC-02; minimum def2-SVP required for anharmonic GVPT2)
         required: true
         default: def2-SVP
         type: choice
-        options: [STO-3G, def2-SVP, def2-TZVP]
+        options: [def2-SVP, def2-TZVP]
       solvation:
-        description: Implicit solvation model
+        description: Implicit solvation model (PCM defaults to C-PCM)
         required: true
         default: gas
         type: choice
@@ -44,14 +44,14 @@ on:
         default: water
         type: string
       pre_optimize:
-        description: Pre-optimize input geometry with geomeTRIC at the requested (method, basis, solvation) before GVPT2 sharding
+        description: Pre-optimize input geometry tightly with geomeTRIC at grids.level=5 before GVPT2 sharding
         required: false
         default: true
         type: boolean
       step_size:
-        description: Finite-difference dimensionless normal-coordinate displacement step size (dq)
+        description: Finite-difference dimensionless normal-coordinate displacement step size dq (validated in 0.025..0.05; default 0.04)
         required: true
-        default: '0.01'
+        default: '0.04'
         type: string
       course_id:
         description: Course identifier (Tennessee Tech University)
@@ -72,7 +72,7 @@ permissions:
 jobs:
   plan_eq_hessian:
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 90
     env:
       XYZ: ${{ inputs.xyz }}
       CHARGE: ${{ inputs.charge }}
@@ -83,9 +83,9 @@ jobs:
       SOLVENT_NAME: ${{ inputs.solvent_name }}
       PRE_OPTIMIZE: ${{ inputs.pre_optimize }}
       STEP_SIZE: ${{ inputs.step_size }}
-      OMP_NUM_THREADS: '2'
-      OPENBLAS_NUM_THREADS: '2'
-      MKL_NUM_THREADS: '2'
+      OMP_NUM_THREADS: '4'
+      OPENBLAS_NUM_THREADS: '4'
+      MKL_NUM_THREADS: '4'
       PYTHONUNBUFFERED: '1'
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
@@ -107,7 +107,7 @@ jobs:
           from pathlib import Path
           import numpy as np
           from pyscf import gto, lib
-          from pyscf.data import nist
+          from pyscf.data import elements as pyscf_elements, nist
           from pyscf.hessian import thermo
 
           sys.path.insert(0, "student")
@@ -116,7 +116,7 @@ jobs:
 
           charge = int(os.environ["CHARGE"])
           mult = int(os.environ["MULTIPLICITY"])
-          step_size = float(os.environ["STEP_SIZE"])
+          step_size = gvpt2_shard_runner.validate_gvpt2_step_q(float(os.environ["STEP_SIZE"]))
           pre_optimize = os.environ.get("PRE_OPTIMIZE", "true").strip().lower() == "true"
           source = conformers.input_file(os.environ["XYZ"])
           parsed = handoff.read_input(source, charge=charge, multiplicity=mult)
@@ -126,11 +126,27 @@ jobs:
           eq_xyz = plan_dir / "input.xyz"
 
           method_spec, basis_label = conformers.normalize_method_and_basis(os.environ["METHOD"], os.environ["BASIS"])
+          if basis_label.upper() == "STO-3G":
+              raise ValueError("STO-3G is forbidden for GVPT2 anharmonic vibrational analysis; use def2-SVP or def2-TZVP.")
           solv = os.environ["SOLVATION"]
           solvent_name = os.environ["SOLVENT_NAME"] if solv != "gas" else None
-          lib.num_threads(2)
+          lib.num_threads(max(1, int(os.environ.get("OMP_NUM_THREADS", "4"))))
 
           symbols = list(parsed["symbols"])
+          conv_params = {
+              "convergence_energy": 1e-8,
+              "convergence_grms": 1e-5,
+              "convergence_gmax": 3e-5,
+          }
+
+          def _monoisotopic_masses(mol_obj):
+              return np.asarray(
+                  mol_obj.atom_mass_list(
+                      isotope_avg=False,
+                      mass_table=pyscf_elements.COMMON_ISOTOPE_MASSES,
+                  ),
+                  dtype=np.float64,
+              )
 
           def run_opt_and_hess(coords_ang, do_opt: bool):
               mol_in = gto.M(
@@ -141,35 +157,52 @@ jobs:
                   spin=mult - 1,
                   verbose=2,
               )
-              mf_in = conformers._build_pyscf_mf(mol_in, method_spec, solvation=solv, solvent_name=solvent_name)
+              mf_in = conformers._build_pyscf_mf(
+                  mol_in,
+                  method_spec,
+                  solvation=solv,
+                  solvent_name=solvent_name,
+                  grid_level=5,
+              )
               if do_opt:
                   opt = mf_in.Gradients().optimizer(solver="geomeTRIC")
                   opt.maxsteps = 100
-                  mol_eq = opt.kernel()
+                  opt.params = conv_params
+                  mol_eq = opt.kernel(conv_params)
                   if not opt.converged:
                       raise RuntimeError("geomeTRIC equilibrium pre-optimization did not converge before GVPT2 sharding")
               else:
                   mol_eq = mol_in
-              mf_eq = conformers._build_pyscf_mf(mol_eq, method_spec, solvation=solv, solvent_name=solvent_name)
+              mf_eq = conformers._build_pyscf_mf(
+                  mol_eq,
+                  method_spec,
+                  solvation=solv,
+                  solvent_name=solvent_name,
+                  grid_level=5,
+              )
               e_val = float(mf_eq.kernel())
               if not mf_eq.converged:
                   raise RuntimeError("Equilibrium PySCF SCF failed to converge before GVPT2 sharding")
-              h_raw = mf_eq.Hessian().kernel()
-              h_info = thermo.harmonic_analysis(mol_eq, h_raw)
+              h_raw, h_diag = conformers.compute_validated_pyscf_hessian(mf_eq)
+              masses_mono = _monoisotopic_masses(mol_eq)
+              h_info = thermo.harmonic_analysis(mol_eq, h_raw, mass=masses_mono)
               f_cm1 = gvpt2_shard_runner.parse_harmonic_frequencies_cm1(h_info["freq_wavenumber"])
-              return mol_eq, e_val, h_raw, h_info, f_cm1
+              return mol_eq, e_val, h_raw, h_info, f_cm1, masses_mono, h_diag
 
-          mol, e_eq, hess_raw, harm, freqs = run_opt_and_hess(parsed["coords"], do_opt=pre_optimize)
+          mol, e_eq, hess_raw, harm, freqs, masses_amu, eq_h_diag = run_opt_and_hess(
+              parsed["coords"], do_opt=pre_optimize
+          )
 
-          # If pre-optimization converged on a symmetry-trapped saddle point (e.g., planar Cs ethanol at STO-3G),
-          # perform one symmetry-breaking nudge along the lowest imaginary mode and re-optimize.
+          # If pre-optimization converged on a symmetry-trapped saddle point, perform one symmetry-breaking nudge.
           if pre_optimize and freqs and min(freqs) <= 1.0:
               imag_idx = int(np.argmin(freqs))
               imag_mode = np.asarray(harm["norm_mode"][imag_idx], dtype=np.float64)
               norm = float(np.linalg.norm(imag_mode))
               if norm > 1e-12:
                   nudged_coords = mol.atom_coords(unit="Angstrom") + 0.15 * (imag_mode / norm)
-                  mol, e_eq, hess_raw, harm, freqs = run_opt_and_hess(nudged_coords.tolist(), do_opt=True)
+                  mol, e_eq, hess_raw, harm, freqs, masses_amu, eq_h_diag = run_opt_and_hess(
+                      nudged_coords.tolist(), do_opt=True
+                  )
 
           n_imag = sum(1 for f in freqs if f <= 1.0)
           if not freqs or min(freqs) <= 1.0:
@@ -196,7 +229,6 @@ jobs:
           bohr_to_ang = float(nist.BOHR)
           n_at = len(symbols)
           n_modes = len(freqs)
-          masses_amu = np.asarray(mol.atom_mass_list(isotope_avg=True), dtype=np.float64)
           nm_cart = np.asarray(harm["norm_mode"], dtype=np.float64).reshape(n_modes, 3 * n_at)
           sqrt_m_amu = np.repeat(np.sqrt(masses_amu), 3)
           l_mw = nm_cart * sqrt_m_amu[None, :]
@@ -216,9 +248,14 @@ jobs:
                       "energy_hartree": e_eq,
                       "method": method_spec["label"],
                       "basis": basis_label,
+                      "grid_level": 5,
+                      "mass_convention": "monoisotopic_principal_isotope",
                       "pre_optimized": pre_optimize,
+                      "geometric_convergence": conv_params,
+                      "hessian_asr_diagnostics": eq_h_diag,
                       "n_imaginary_modes": 0,
                       "harmonic_cm1": freqs,
+                      "masses_amu": masses_amu.tolist(),
                       "displacement_vectors": disp_ang.tolist(),
                       "dx_bohr": dx_bohr.tolist(),
                       "eq_hessian_q": eq_hess_q,
@@ -247,7 +284,7 @@ jobs:
   gvpt2_shard:
     needs: plan_eq_hessian
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
+    timeout-minutes: 300
     strategy:
       fail-fast: false
       matrix:
@@ -260,9 +297,9 @@ jobs:
       BASIS: ${{ inputs.basis }}
       SOLVATION: ${{ inputs.solvation }}
       SOLVENT_NAME: ${{ inputs.solvent_name }}
-      OMP_NUM_THREADS: '2'
-      OPENBLAS_NUM_THREADS: '2'
-      MKL_NUM_THREADS: '2'
+      OMP_NUM_THREADS: '4'
+      OPENBLAS_NUM_THREADS: '4'
+      MKL_NUM_THREADS: '4'
       PYTHONUNBUFFERED: '1'
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
@@ -292,7 +329,8 @@ jobs:
             --charge "$CHARGE" \
             --multiplicity "$MULTIPLICITY" \
             --solvation "$SOLVATION" \
-            --solvent-name "$SOLVENT_NAME"
+            --solvent-name "$SOLVENT_NAME" \
+            --threads "$OMP_NUM_THREADS"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: gvpt2-shard-${{ matrix.shard }}-${{ github.run_id }}-${{ github.run_attempt }}
@@ -390,6 +428,9 @@ jobs:
               "attempt": os.environ["GITHUB_RUN_ATTEMPT"],
               "metadata": {
                   "gvpt2_status": agg["status"],
+                  "anharmonic_scope": gvpt2_shard_runner.ANHARMONIC_SCOPE,
+                  "mass_convention": "monoisotopic_principal_isotope",
+                  "grid_level": 5,
                   "n_shards": 6,
                   "completed_shards": agg["completed_shards"],
                   "missing_shards": agg["missing_shards"],

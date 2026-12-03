@@ -190,12 +190,15 @@ jobs:
 
           sys.path.insert(0, "student")
           sys.path.insert(0, "scripts")
-          import conformers, handoff, fact_ledger
+          import conformers, handoff, fact_ledger, spcat_runner
 
           charge = int(os.environ["CHARGE"])
           mult = int(os.environ["MULTIPLICITY"])
           source = conformers.input_file(os.environ["XYZ"])
           handoff.read_input(source, charge=charge, multiplicity=mult)
+          # Workflow 07 accepts an XYZ coordinate file without a paired optimization receipt;
+          # never certify an unverified input geometry as "optimized.xyz".
+          geom_opt_provenance = False
 
           a_mhz = float(os.environ["A_MHZ"])
           b_mhz = float(os.environ["B_MHZ"])
@@ -217,7 +220,10 @@ jobs:
           bundle = Path(os.environ["RUNNER_TEMP"]) / "bundle"
           bundle.mkdir(parents=True, exist_ok=True)
           shutil.copyfile(source, bundle / "input.xyz")
-          shutil.copyfile(source, bundle / "optimized.xyz")
+          primary_geom_name = "reference_geometry.xyz"
+          shutil.copyfile(source, bundle / primary_geom_name)
+
+          q_rot = spcat_runner.compute_asymmetric_top_partition_function(a_mhz, b_mhz, c_mhz, t_rot_k)
 
           stem = "spcat_8_18ghz"
           var_path = bundle / f"{stem}.var"
@@ -240,8 +246,8 @@ jobs:
           var_path.write_text("\n".join(var_lines) + "\n", encoding="utf-8")
 
           int_lines = [
-              f"Tennessee Tech University {course_id} M4 CP-FTMW 8-18 GHz T_rot={t_rot_k:.2f} K",
-              f"   0   91   100.0000   0   30  -10.0  -10.0  {f_max_ghz:.3f}  {t_rot_k:.3f}",
+              f"Tennessee Tech University {course_id} M4 CP-FTMW 8-18 GHz T_rot={t_rot_k:.2f} K Q_rot={q_rot:.4f}",
+              f"   0   91 {q_rot:10.4f}   0   30  -10.0  -10.0  {f_max_ghz:.3f}  {t_rot_k:.3f}",
               f"   1   {mu_a:.4f}",
               f"   2   {mu_b:.4f}",
               f"   3   {mu_c:.4f}",
@@ -315,8 +321,12 @@ jobs:
               "constant_type": const_type,
               "watson_reduction": "A-reduction",
               "t_rot_k": t_rot_k,
+              "partition_function_q_rot": q_rot,
+              "geometry_optimization_verified": geom_opt_provenance,
+              "primary_geometry_file": primary_geom_name,
               "band_ghz": [f_min_ghz, f_max_ghz],
               "rotational_constants_mhz": [a_mhz, b_mhz, c_mhz],
+              "quartic_distortion_khz": [dj_khz, djk_khz, dk_khz, d1_khz, d2_khz],
               "ray_kappa": kappa_ray,
               "dipole_debye": [mu_a, mu_b, mu_c],
               "lines_in_8_18ghz_band": n_lines_in_band,
@@ -329,7 +339,8 @@ jobs:
               "- **Institution:** Tennessee Tech University",
               f"- **Engine:** `{engine_used}`",
               f"- **Hamiltonian:** Watson A-reduction (`{const_type}`)",
-              f"- **Rotational Temperature:** `T_rot = {t_rot_k:.2f} K`",
+              f"- **Rotational Temperature:** `T_rot = {t_rot_k:.2f} K` (`Q_rot = {q_rot:.4f}`)",
+              f"- **Input Geometry Optimized Header Verified:** `{geom_opt_provenance}` (`{primary_geom_name}`)",
               f"- **Frequency Window:** `{f_min_ghz:.1f} - {f_max_ghz:.1f} GHz`",
               f"- **Rotational Constants (MHz):** `A = {a_mhz:.4f}`, `B = {b_mhz:.4f}`, `C = {c_mhz:.4f}` (`kappa = {kappa_ray:.4f}`)",
               f"- **Dipole Components (Debye):** `mu_a = {mu_a:.4f}`, `mu_b = {mu_b:.4f}`, `mu_c = {mu_c:.4f}`",
@@ -370,10 +381,10 @@ jobs:
               "collaborator_institution": "Tennessee Tech University",
               "target_continuation": os.environ["TARGET_CONTINUATION"],
               "starting_xyz": "input.xyz",
-              "primary_xyz": "optimized.xyz",
+              "primary_xyz": primary_geom_name,
               "ensemble_xyz": None,
               "candidate_count": 1,
-              "selected": "optimized.xyz",
+              "selected": primary_geom_name,
               "student_id": f"{course_id.lower()}_spcat_student",
               "repository": os.environ["GITHUB_REPOSITORY"],
               "commit": os.environ["GITHUB_SHA"],
@@ -382,6 +393,8 @@ jobs:
               "metadata": {
                   "dossier_kind": "spcat_8_18ghz_prediction",
                   "t_rot_k": t_rot_k,
+                  "partition_function_q_rot": q_rot,
+                  "geometry_optimization_verified": geom_opt_provenance,
                   "band_ghz": [f_min_ghz, f_max_ghz],
                   "rotational_constants_mhz": [a_mhz, b_mhz, c_mhz],
                   "engine": engine_used,

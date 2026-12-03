@@ -1,4 +1,11 @@
-name: Student conformers (CREST 3.0.2, AIMNet2/MACE, CPU PySCF)
+name: Student conformers (Multi-Seed CREST 3.0.2, Stage-B Dedup, CPU PySCF)
+
+# DEC-03 (Wave 1): CPU GitHub Actions runs multi-seed randomized parallel CREST 3.0.2
+# (K=4 default, configurable 1..6 via distinct RDKit ETKDGv3 seeds) -> Stage-B ANDed
+# deduplication (|dE| <= 0.05 kcal/mol, |dB|/B <= 0.1%, RMSD <= 0.125 A) -> honest
+# Chao-Jost / Good-Turing coverage heuristic -> direct r2SCAN-D4 PySCF refinement.
+# Heavy CPU PyTorch/MACE/AIMNet2 installation is removed from CPU Actions; adaptive
+# 5-MLFF GPU Sobol jiggle-quench runs on professor Colab GPU in Wave 2.
 
 on:
   workflow_dispatch:
@@ -20,18 +27,18 @@ on:
         default: '1'
         type: choice
         options: ['1', '2', '3']
-      mlff:
-        description: MLFF scorer (auto routes charged/heteroatom species to charge-aware AIMNet2)
+      crest_seeds:
+        description: Parallel randomized CREST 3.0.2 seed count (1..6, default 4)
         required: true
-        default: auto
+        default: '4'
         type: choice
-        options: [auto, aimnet2, mace]
+        options: ['1', '2', '3', '4', '5', '6']
       method:
-        description: CPU PySCF electronic-structure method
+        description: CPU PySCF electronic-structure method (Method Matrix v4 validated; default r2SCAN-D4)
         required: true
-        default: B3LYP-D3BJ
+        default: r2SCAN-D4
         type: choice
-        options: [B3LYP-D3BJ, wB97X-D3, RHF]
+        options: [r2SCAN-D4, B3LYP-D3BJ, wB97M-V, wB97X-V, RHF, UHF]
       basis:
         description: CPU PySCF basis set
         required: true
@@ -39,7 +46,7 @@ on:
         type: choice
         options: [def2-SVP, def2-TZVP, def2-TZVPP, STO-3G]
       solvation:
-        description: Implicit solvation model
+        description: Implicit solvation model (PCM defaults to C-PCM matching CoChem-KINETIC)
         required: true
         default: gas
         type: choice
@@ -49,11 +56,27 @@ on:
         required: false
         default: water
         type: string
+      pcm_variant:
+        description: PySCF PCM variant when solvation=pcm (default C-PCM matching CoChem-KINETIC)
+        required: false
+        default: C-PCM
+        type: choice
+        options: [C-PCM, IEF-PCM]
       frequencies:
-        description: Compute harmonic frequencies (hessian_calculated + n_imaginary_modes)
+        description: Compute harmonic frequencies (grids.level=5, monoisotopic ZPE & qRRHO G(298 K), n_imaginary_modes)
         required: false
         default: false
         type: boolean
+      energy_window_kcal:
+        description: CREST conformer energy window (kcal/mol) for multi-conformer DFT refinement & Boltzmann weighting
+        required: false
+        default: '4.0'
+        type: string
+      max_refine:
+        description: Maximum Stage-B deduplicated conformers within energy window to refine with PySCF
+        required: false
+        default: '5'
+        type: string
       course_id:
         description: Course identifier (Tennessee Tech University)
         required: true
@@ -73,22 +96,25 @@ permissions:
 jobs:
   calculate:
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 180
     env:
       XYZ: ${{ inputs.xyz }}
       CHARGE: ${{ inputs.charge }}
       MULTIPLICITY: ${{ inputs.multiplicity }}
-      MLFF: ${{ inputs.mlff }}
+      CREST_SEEDS: ${{ inputs.crest_seeds }}
       METHOD: ${{ inputs.method }}
       BASIS: ${{ inputs.basis }}
       SOLVATION: ${{ inputs.solvation }}
       SOLVENT_NAME: ${{ inputs.solvent_name }}
+      PCM_VARIANT: ${{ inputs.pcm_variant }}
       RUN_FREQUENCIES: ${{ inputs.frequencies }}
+      ENERGY_WINDOW_KCAL: ${{ inputs.energy_window_kcal }}
+      MAX_REFINE: ${{ inputs.max_refine }}
       COURSE_ID: ${{ inputs.course_id }}
       TARGET_CONTINUATION: ${{ inputs.target_continuation }}
-      OMP_NUM_THREADS: '2'
-      OPENBLAS_NUM_THREADS: '2'
-      MKL_NUM_THREADS: '2'
+      OMP_NUM_THREADS: '4'
+      OPENBLAS_NUM_THREADS: '4'
+      MKL_NUM_THREADS: '4'
       OMP_STACKSIZE: 512M
       PYTHONUNBUFFERED: '1'
     steps:
@@ -98,7 +124,7 @@ jobs:
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
         with:
           python-version: '3.12'
-      - name: Validate input geometry and charge-aware MLFF routing before engine install
+      - name: Validate input geometry, multi-seed bounds, and PySCF method before engine install
         run: |
           python - <<'PY'
           import os, sys
@@ -106,29 +132,28 @@ jobs:
           import conformers, handoff
           charge = int(os.environ["CHARGE"])
           mult = int(os.environ["MULTIPLICITY"])
+          k_seeds = conformers.validate_crest_seeds(int(os.environ["CREST_SEEDS"]))
           src = conformers.input_file(os.environ["XYZ"])
           frame = handoff.read_input(src, charge=charge, multiplicity=mult)
-          backend = conformers.select_mlff_backend(
-              frame["symbols"], charge=charge, multiplicity=mult, requested=os.environ["MLFF"]
-          )
           conformers.normalize_method_and_basis(os.environ["METHOD"], os.environ["BASIS"])
-          print(f"Validated {src.name} ({frame['formula']}, Q={charge}, mult={mult}) -> MLFF={backend}")
+          pcm_v = conformers.normalize_pcm_variant(os.environ.get("PCM_VARIANT", "C-PCM"))
+          print(
+              f"Validated {src.name} ({frame['formula']}, Q={charge}, mult={mult}) -> "
+              f"K={k_seeds} CREST seeds + direct {os.environ['METHOD']}/{os.environ['BASIS']} (PCM={pcm_v})"
+          )
           PY
       - name: Install pinned native CREST 3.0.2 and xTB
         run: |
           python scripts/install_free_engines.py --engines crest xtb --root "$RUNNER_TEMP/free" --output "$RUNNER_TEMP/free/engines.json"
           echo "COCHEM_FREE_ROOT=$RUNNER_TEMP/free" >> "$GITHUB_ENV"
-      - name: Install CPU MLFF and PySCF runtime
+      - name: Install lightweight CPU PySCF, geomeTRIC, dispersion, and RDKit runtime (no CPU PyTorch/MLFF)
         run: |
           python -m venv "$RUNNER_TEMP/chem"
           py="$RUNNER_TEMP/chem/bin/python"
-          printf 'torch==2.8.0+cpu\n' > "$RUNNER_TEMP/cpu-constraints.txt"
           "$py" -m pip install --upgrade pip
-          "$py" -m pip install 'torch==2.8.0+cpu' --index-url https://download.pytorch.org/whl/cpu
-          "$py" -m pip install -c "$RUNNER_TEMP/cpu-constraints.txt" --extra-index-url https://download.pytorch.org/whl/cpu \
-            'aimnet>=0.2.0' 'mace-torch==0.3.16' 'e3nn==0.4.4' 'ase==3.29.0' 'pyscf==2.14.0' 'pyscf-dispersion>=1.0.0' 'geometric==1.1.1'
-          "$py" -c 'import torch; assert torch.version.cuda is None'
-      - name: Run CREST 3.0.2, MLFF ranking, CPU PySCF refinement and seal v2 handoff
+          # DEC-03: No heavy CPU PyTorch/MACE/AIMNet2 on GitHub Actions; adaptive 5-MLFF GPU Sobol jiggle-quench runs on professor Colab GPU in Wave 2.
+          "$py" -m pip install 'pyscf==2.14.0' 'pyscf-dispersion>=1.0.0' 'geometric==1.1.1' 'rdkit>=2024.3' 'numpy>=1.26' 'scipy>=1.11'
+      - name: Run Multi-Seed CREST 3.0.2, Stage-B Dedup, Chao-Jost Heuristic, CPU PySCF and seal v2 handoff
         run: |
           freq_flag=""
           if [ "$RUN_FREQUENCIES" = "true" ]; then
@@ -138,14 +163,18 @@ jobs:
             "$XYZ" "$RUNNER_TEMP/student-calc" "$RUNNER_TEMP/handoff" \
             --charge "$CHARGE" \
             --multiplicity "$MULTIPLICITY" \
-            --mlff "$MLFF" \
+            --mlff none \
+            --crest-seeds "$CREST_SEEDS" \
             --method "$METHOD" \
             --basis "$BASIS" \
             --solvation "$SOLVATION" \
             --solvent-name "$SOLVENT_NAME" \
+            --pcm-variant "$PCM_VARIANT" \
             --course-id "$COURSE_ID" \
             --target-continuation "$TARGET_CONTINUATION" \
-            --cores 2 \
+            --cores 4 \
+            --energy-window "$ENERGY_WINDOW_KCAL" \
+            --max-refine "$MAX_REFINE" \
             $freq_flag
       - name: Verify sealed cochem.student-handoff/2 archive with pure stdlib CLI
         run: |
@@ -172,6 +201,7 @@ jobs:
           name: incomplete-student-conformers-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
             ${{ runner.temp }}/student-calc/native/crest.log
+            ${{ runner.temp }}/student-calc/bundle/crest_multiseed_summary.json
             ${{ runner.temp }}/student-calc/bundle/pyscf.log
             ${{ runner.temp }}/free/engines.json
           if-no-files-found: ignore

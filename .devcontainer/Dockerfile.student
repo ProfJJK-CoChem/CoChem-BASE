@@ -1,0 +1,62 @@
+# syntax=docker/dockerfile:1
+# Multi-stage prebuilt student Codespace image for CoChem-BASE (CHEM 312L CURE & CHEM 490 Research).
+# Stage 1 builds and verifies /home/vscode/CoChem_Artifacts; Stage 2 copies ONLY runtime
+# libraries and /home/vscode/CoChem_Artifacts so zero repository checkouts or .git history
+# ever exist in any published container layer.
+
+FROM mcr.microsoft.com/devcontainers/python:3.12-bookworm AS builder
+
+ENV COCHEM_ARTIFACT_DIR=/home/vscode/CoChem_Artifacts \
+    QT_QPA_PLATFORM=offscreen \
+    COCHEM_HEADLESS=1 \
+    OMP_NUM_THREADS=4 \
+    OPENBLAS_NUM_THREADS=4 \
+    MKL_NUM_THREADS=4 \
+    PIP_NO_CACHE_DIR=1 \
+    PYTHONDONTWRITEBYTECODE=1 \
+    COCHEM_STUDENT_AUTO_SETUP=true \
+    COCHEM_STUDENT_AUTO_REMOTE_CHECK=false \
+    COCHEM_MODULES="topos torq" \
+    COCHEM_UPDATE_CHANNEL=canonical-default-branch
+
+COPY --chown=vscode:vscode . /tmp/cochem_prebuild_src
+
+USER vscode
+RUN COCHEM_SKIP_DASHBOARD_START=1 \
+    COCHEM_FORCE_DEVCONTAINER_SETUP=1 \
+    bash /tmp/cochem_prebuild_src/scripts/setup_devcontainer.sh \
+    && /home/vscode/CoChem_Artifacts/ui-env/bin/python -m pip install --no-cache-dir --no-deps --force-reinstall /tmp/cochem_prebuild_src \
+    && find /home/vscode/CoChem_Artifacts -type d -name "__pycache__" -prune -exec rm -rf {} + 2>/dev/null || true
+
+FROM mcr.microsoft.com/devcontainers/python:3.12-bookworm
+
+LABEL org.opencontainers.image.source="https://github.com/ProfJJK-CoChem/CoChem-BASE"
+LABEL org.opencontainers.image.description="Prebuilt CoChem-BASE student Codespace environment (PySCF 2.14.0, xTB, CREST 3.0.2, calpgm spfit/spcat, TOPOS, TORQ, BENCH, GEOM, SCRIBE)"
+LABEL org.opencontainers.image.licenses="Apache-2.0"
+
+ENV COCHEM_ARTIFACT_DIR=/home/vscode/CoChem_Artifacts \
+    QT_QPA_PLATFORM=offscreen \
+    COCHEM_HEADLESS=1 \
+    OMP_NUM_THREADS=4 \
+    OPENBLAS_NUM_THREADS=4 \
+    MKL_NUM_THREADS=4 \
+    PIP_NO_CACHE_DIR=1 \
+    PYTHONDONTWRITEBYTECODE=1 \
+    COCHEM_STUDENT_AUTO_SETUP=true \
+    COCHEM_STUDENT_AUTO_REMOTE_CHECK=false \
+    COCHEM_MODULES="topos torq" \
+    COCHEM_UPDATE_CHANNEL=canonical-default-branch \
+    PATH="/home/vscode/CoChem_Artifacts/bin:/home/vscode/CoChem_Artifacts/ui-env/bin:${PATH}"
+
+RUN rm -f /etc/apt/sources.list.d/yarn*.list \
+    && apt-get update \
+    && apt-get install -y --no-install-recommends \
+        libegl1 libopengl0 libgl1 libdbus-1-3 libxkbcommon-x11-0 libxcb-cursor0 gcc make \
+    && apt-get clean \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY --from=builder --chown=vscode:vscode /home/vscode/CoChem_Artifacts /home/vscode/CoChem_Artifacts
+COPY --from=builder /etc/profile.d/cochem-ui-env.sh /etc/profile.d/cochem-ui-env.sh
+COPY --from=builder --chown=vscode:vscode /home/vscode/.bashrc /home/vscode/.bashrc
+
+USER vscode

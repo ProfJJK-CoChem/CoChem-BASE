@@ -351,7 +351,7 @@ def test_codespace_setup_voila_hygiene_and_chem490_guide() -> None:
     for token in (
         "f5af2ff0f1acb1eb11ecffe7ef3b55d457801f7b",
         "b903ca63713deba093edce57afd9ffd94d1e9564",
-        "5f9d4d2e9e5fa5abac9f029c2e41b1e820b13903",
+        "8ca3b2b55b284bf9217b7a57eafa300047d9defc",
         "9935c513a455ab1f3f9615162bc1671626ff15ce",
         "pyscf==2.14.0",
         "geometric==1.1.1",
@@ -362,12 +362,12 @@ def test_codespace_setup_voila_hygiene_and_chem490_guide() -> None:
         "$artifact_bin/topos",
         "$artifact_bin/spfit",
         "$artifact_bin/spcat",
+        "$artifact_bin/cochem-spycfit",
         "COCHEM_INSTALL_SPYFY",
         "install_optional_spyfy.sh",
     ):
         assert token in setup_sh, f"Missing expected Codespace setup token: {token}"
     assert "CoChem-SpycFit" not in setup_sh
-    assert "cochem-spycfit" not in setup_sh
     assert "jax[cpu]" not in setup_sh
 
     from scripts.hosted_dashboard import server_command
@@ -391,7 +391,7 @@ def test_codespace_setup_voila_hygiene_and_chem490_guide() -> None:
         "--course-id CHEM490",
         "professor_orca_return_h2o_ccsd.out",
         "Tennessee Tech University",
-        "~10–15 minutes",
+        "~12.85–20.04 minutes",
     ):
         assert cmd_tok in guide, f"CHEM490 guide missing {cmd_tok}"
     assert "SpycFit" not in guide and "spycfit" not in guide
@@ -427,7 +427,7 @@ def test_qa490_r2_setup_devcontainer_isolation_depth_and_optional_spyfy_addon(tm
     # Separate pip installs for CoChem-BENCH and CoChem-SCRIBE; CoChem-SPYFY must NOT be installed by default
     pip_blocks = re.findall(r'"\$ui_python"\s+-m\s+pip\s+install[\s\S]*?\|\|[^\n]+', setup_sh)
     bench_blocks = [b for b in pip_blocks if "CoChem-BENCH.git@b903ca63713deba093edce57afd9ffd94d1e9564" in b]
-    scribe_blocks = [b for b in pip_blocks if "CoChem-SCRIBE.git@5f9d4d2e9e5fa5abac9f029c2e41b1e820b13903" in b]
+    scribe_blocks = [b for b in pip_blocks if "CoChem-SCRIBE.git@8ca3b2b55b284bf9217b7a57eafa300047d9defc" in b]
     assert len(bench_blocks) == 1
     assert len(scribe_blocks) == 1
     assert "CoChem-SCRIBE" not in bench_blocks[0]
@@ -436,11 +436,12 @@ def test_qa490_r2_setup_devcontainer_isolation_depth_and_optional_spyfy_addon(tm
     assert "jax[cpu]" not in setup_sh
     assert "CoChem-GEOM.git@9935c513a455ab1f3f9615162bc1671626ff15ce" in setup_sh
 
-    # SB490-R2-02: -maxdepth 8 (never -maxdepth 4) and clean fallback wrappers for topos and torq
+    # SB490-R2-02 & sys-1129-6700: -maxdepth 8 (never -maxdepth 4) and clean bash wrappers bypassing /bin/sh pip trampolines
     assert "-maxdepth 4" not in setup_sh
-    assert setup_sh.count("-maxdepth 8") >= 4
-    assert "*/bin/cochem-topos" in setup_sh and "*/bin/topos" in setup_sh
-    assert "*/bin/cochem-torq" in setup_sh and "*/bin/torq" in setup_sh
+    assert setup_sh.count("-maxdepth 8") >= 2
+    assert "*/env/bin/python" in setup_sh
+    assert "$artifact_bin/cochem-topos" in setup_sh and "$artifact_bin/topos" in setup_sh
+    assert "$artifact_bin/cochem-torq" in setup_sh
     assert "from topos.cli import main" in setup_sh
     assert "from cochem_torq.cli import main" in setup_sh
 

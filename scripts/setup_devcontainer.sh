@@ -2,6 +2,9 @@
 # Prepare the Linux dashboard image without requiring licensed engines.
 set -euo pipefail
 
+export PIP_NO_CACHE_DIR=1
+export PYTHONDONTWRITEBYTECODE=1
+
 repo_root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 cd -- "$repo_root"
 artifact_root="$(python3 -c 'import os; from pathlib import Path; print(Path(os.environ.get("COCHEM_ARTIFACT_DIR", "~/CoChem_Artifacts")).expanduser().resolve())')"
@@ -11,6 +14,54 @@ case "$artifact_root" in
     exit 2
     ;;
 esac
+
+# Warm-resume / prebuild sentinel: skip redundant 10-18 min reinstalls when this exact revision
+# or identical dependency/setup fingerprint (e.g. student fork or template copy using a prebuilt image)
+# is already provisioned.
+sentinel_path="$artifact_root/dashboard/devcontainer-setup-sentinel.json"
+repo_head="$(git -C "$repo_root" rev-parse HEAD 2>/dev/null || echo "")"
+env_fingerprint="$(python3 - "$repo_root" <<'PY' 2>/dev/null || true
+import hashlib, pathlib, sys
+root = pathlib.Path(sys.argv[1])
+h = hashlib.sha256()
+for rel in (
+    "scripts/setup_devcontainer.sh",
+    "scripts/module-distribution.json",
+    "pyproject.toml",
+):
+    p = root / rel
+    if p.is_file():
+        h.update(rel.encode("utf-8"))
+        h.update(b"\0")
+        h.update(p.read_bytes())
+        h.update(b"\0")
+print(h.hexdigest())
+PY
+)"
+if [ "${COCHEM_FORCE_DEVCONTAINER_SETUP:-0}" != "1" ] && [ -f "$sentinel_path" ] \
+   && [ -x "$artifact_root/ui-env/bin/python" ] \
+   && [ -x "$artifact_root/bin/cochem-topos" ] \
+   && [ -x "$artifact_root/bin/topos" ] \
+   && [ -x "$artifact_root/bin/cochem-torq" ] \
+   && [ -x "$artifact_root/bin/cochem-spycfit" ]; then
+  sentinel_match="$(python3 - "$sentinel_path" "$repo_head" "$env_fingerprint" <<'PY' 2>/dev/null || true
+import json, sys
+data = json.load(open(sys.argv[1], encoding="utf-8"))
+head, fp = sys.argv[2], sys.argv[3]
+if head and data.get("repo_head") == head:
+    print(f"HEAD ({head})")
+elif fp and data.get("env_fingerprint") == fp:
+    print(f"prebuilt env_fingerprint ({fp[:12]})")
+PY
+)"
+  if [ -n "$sentinel_match" ]; then
+    echo "CoChem devcontainer sentinel matches $sentinel_match; skipping redundant reinstall."
+    if [ "${COCHEM_SKIP_DASHBOARD_START:-0}" != "1" ]; then
+      python3 scripts/hosted_dashboard.py start --ensure-setup </dev/null
+    fi
+    exit 0
+  fi
+fi
 
 sudo mkdir -p -- "$artifact_root"
 sudo chown "$(id -u):$(id -g)" "$artifact_root"
@@ -55,6 +106,8 @@ sudo rm -f /etc/apt/sources.list.d/yarn*.list
 sudo --preserve-env=http_proxy,https_proxy,no_proxy,HTTP_PROXY,HTTPS_PROXY,NO_PROXY apt-get update
 sudo --preserve-env=http_proxy,https_proxy,no_proxy,HTTP_PROXY,HTTPS_PROXY,NO_PROXY apt-get install --no-install-recommends --yes \
   libegl1 libopengl0 libgl1 libdbus-1-3 libxkbcommon-x11-0 libxcb-cursor0 gcc make
+sudo apt-get clean
+sudo rm -rf /var/lib/apt/lists/*
 # Every student gets the default ecosystem through BASE, without a terminal.
 # Optional provider failures are retained for the GUI's Retry setup control.
 export COCHEM_STUDENT_AUTO_SETUP="${COCHEM_STUDENT_AUTO_SETUP:-true}"
@@ -118,17 +171,17 @@ fi
 ui_python="$ui_env_bin/python"
 if [ -x "$ui_python" ]; then
   echo "Installing PySCF and geomeTRIC into ui-env..."
-  "$ui_python" -m pip install --no-input --quiet "pyscf==2.14.0" "geometric==1.1.1" \
+  "$ui_python" -m pip install --no-cache-dir --no-input --quiet "pyscf==2.14.0" "pyscf-dispersion>=1.0.0" "geometric==1.1.1" \
     || echo "Warning: PySCF/geomeTRIC install into ui-env skipped." >&2
 
   echo "Installing CoChem-BENCH into ui-env..."
-  "$ui_python" -m pip install --no-input --quiet \
+  "$ui_python" -m pip install --no-cache-dir --no-input --quiet \
     "git+https://github.com/ProfJJK-CoChem/CoChem-BENCH.git@b903ca63713deba093edce57afd9ffd94d1e9564" \
     || echo "Warning: CoChem-BENCH install into ui-env skipped." >&2
 
   echo "Installing CoChem-SCRIBE into ui-env..."
-  "$ui_python" -m pip install --no-input --quiet \
-    "git+https://github.com/ProfJJK-CoChem/CoChem-SCRIBE.git@5f9d4d2e9e5fa5abac9f029c2e41b1e820b13903" \
+  "$ui_python" -m pip install --no-cache-dir --no-input --quiet \
+    "git+https://github.com/ProfJJK-CoChem/CoChem-SCRIBE.git@8ca3b2b55b284bf9217b7a57eafa300047d9defc" \
     || echo "Warning: CoChem-SCRIBE install into ui-env skipped." >&2
 fi
 
@@ -139,8 +192,8 @@ if [ ! -x "$geom_env/bin/cochem-geom" ]; then
     set -euo pipefail
     echo "Installing CoChem-GEOM into isolated geom-env..."
     python3 -m venv "$geom_env"
-    "$geom_env/bin/python" -m pip install --no-input --quiet --upgrade pip
-    "$geom_env/bin/python" -m pip install --no-input --quiet \
+    "$geom_env/bin/python" -m pip install --no-cache-dir --no-input --quiet --upgrade pip
+    "$geom_env/bin/python" -m pip install --no-cache-dir --no-input --quiet \
       "git+https://github.com/ProfJJK-CoChem/CoChem-GEOM.git@9935c513a455ab1f3f9615162bc1671626ff15ce"
   ) || echo "Warning: isolated CoChem-GEOM env install skipped." >&2
 fi
@@ -150,6 +203,27 @@ fi
 [ -x "$ui_env_bin/cochem-scribe" ] && ln -sf "$ui_env_bin/cochem-scribe" "$artifact_bin/cochem-scribe"
 [ -x "$geom_env/bin/cochem-geom" ] && ln -sf "$geom_env/bin/cochem-geom" "$artifact_bin/cochem-geom"
 
+# Expose cochem-spycfit on PATH: delegates to optional CoChem-SPYFY if installed, else workspace or bundled spcat_runner.py.
+if [ -f "$repo_root/scripts/spcat_runner.py" ]; then
+  cp -f -- "$repo_root/scripts/spcat_runner.py" "$artifact_bin/spcat_runner.py"
+fi
+rm -f -- "$artifact_bin/cochem-spycfit"
+cat > "$artifact_bin/cochem-spycfit" <<EOF
+#!/usr/bin/env bash
+set -euo pipefail
+if [ -x "$artifact_bin/cochem-spyfy" ]; then
+  exec "$artifact_bin/cochem-spyfy" "\$@"
+fi
+for candidate in "\${PWD}/scripts/spcat_runner.py" "$artifact_bin/spcat_runner.py"; do
+  if [ -f "\$candidate" ]; then
+    exec "$ui_env_bin/python" -B "\$candidate" "\$@"
+  fi
+done
+echo "spcat_runner.py not found in workspace or $artifact_bin" >&2
+exit 1
+EOF
+chmod 0755 "$artifact_bin/cochem-spycfit"
+
 # Optional add-on: CoChem-SPYFY is NOT installed by default in Codespaces.
 # Opt in explicitly via `bash scripts/install_optional_spyfy.sh` or COCHEM_INSTALL_SPYFY=1.
 if [ "${COCHEM_INSTALL_SPYFY:-0}" = "1" ]; then
@@ -157,35 +231,60 @@ if [ "${COCHEM_INSTALL_SPYFY:-0}" = "1" ]; then
     || echo "Warning: optional CoChem-SPYFY add-on install skipped." >&2
 fi
 
-# Module venvs live at $artifact_root/Modules/<module>/<revision>/policies/<policy_sha256>/env/bin/* (depth 6).
-topos_cli="$(find "$artifact_root/Modules/topos" -maxdepth 8 -type f \( -path '*/bin/cochem-topos' -o -path '*/bin/topos' \) 2>/dev/null | head -n 1 || true)"
-if [ -n "$topos_cli" ] && [ -x "$topos_cli" ]; then
-  ln -sf "$topos_cli" "$artifact_bin/cochem-topos"
-  ln -sf "$topos_cli" "$artifact_bin/topos"
-else
-  topos_py="$(find "$artifact_root/Modules/topos" -maxdepth 8 -type f -path '*/env/bin/python' 2>/dev/null | head -n 1 || true)"
-  if [ -n "$topos_py" ] && [ -x "$topos_py" ]; then
-    cat > "$artifact_bin/cochem-topos" <<EOF
+# Module venvs live at $artifact_root/Modules/<module>/<revision>/policies/<policy_sha256>/env/bin/* (depth 6, >127 chars).
+# Python venvs symlink env/bin/python, so search both regular files and symlinks (`-type f -o -type l`).
+# Always unlink any prior wrapper/symlink before writing a clean bash entrypoint invoking the module main directly
+# (never symlink or pass pip's /bin/sh trampoline script to Python!).
+topos_py="$(find "$artifact_root/Modules/topos" -maxdepth 8 \( -type f -o -type l \) -path '*/env/bin/python' 2>/dev/null | head -n 1 || true)"
+if [ -n "$topos_py" ] && [ -x "$topos_py" ]; then
+  rm -f -- "$artifact_bin/cochem-topos" "$artifact_bin/topos"
+  cat > "$artifact_bin/cochem-topos" <<EOF
 #!/usr/bin/env bash
-exec "$topos_py" -B -c "import sys; from topos.cli import main; sys.argv[0] = 'cochem-topos'; raise SystemExit(main())" "\$@"
+set -euo pipefail
+exec "$topos_py" -I -B -c "import sys; from topos.cli import main; sys.argv[0] = 'cochem-topos'; raise SystemExit(main())" "\$@"
 EOF
-    chmod 0755 "$artifact_bin/cochem-topos"
-    ln -sf "$artifact_bin/cochem-topos" "$artifact_bin/topos"
-  fi
+  chmod 0755 "$artifact_bin/cochem-topos"
+  ln -sf "$artifact_bin/cochem-topos" "$artifact_bin/topos"
 fi
 
-torq_cli="$(find "$artifact_root/Modules/torq" -maxdepth 8 -type f \( -path '*/bin/cochem-torq' -o -path '*/bin/torq' \) 2>/dev/null | head -n 1 || true)"
-if [ -n "$torq_cli" ] && [ -x "$torq_cli" ]; then
-  ln -sf "$torq_cli" "$artifact_bin/cochem-torq"
-else
-  torq_py="$(find "$artifact_root/Modules/torq" -maxdepth 8 -type f -path '*/env/bin/python' 2>/dev/null | head -n 1 || true)"
-  if [ -n "$torq_py" ] && [ -x "$torq_py" ]; then
-    cat > "$artifact_bin/cochem-torq" <<EOF
+torq_py="$(find "$artifact_root/Modules/torq" -maxdepth 8 \( -type f -o -type l \) -path '*/env/bin/python' 2>/dev/null | head -n 1 || true)"
+if [ -n "$torq_py" ] && [ -x "$torq_py" ]; then
+  rm -f -- "$artifact_bin/cochem-torq"
+  cat > "$artifact_bin/cochem-torq" <<EOF
 #!/usr/bin/env bash
-exec "$torq_py" -B -c "import sys; from cochem_torq.cli import main; sys.argv[0] = 'cochem-torq'; raise SystemExit(main())" "\$@"
+set -euo pipefail
+exec "$torq_py" -I -B -c "import sys; from cochem_torq.cli import main; sys.argv[0] = 'cochem-torq'; raise SystemExit(main())" "\$@"
 EOF
-    chmod 0755 "$artifact_bin/cochem-torq"
-  fi
+  chmod 0755 "$artifact_bin/cochem-torq"
 fi
 
-python3 scripts/hosted_dashboard.py start --ensure-setup
+# Prune setup-owned pip/download caches and bytecode to keep Codespace disk footprint under GitHub Free 15 GB allowance.
+rm -rf -- "$artifact_root/free-engines/downloads" "$artifact_root/dashboard/cache/pip" "${HOME}/.cache/pip" 2>/dev/null || true
+find "$artifact_root" -type d -name "__pycache__" -prune -exec rm -rf {} + 2>/dev/null || true
+
+# Start and verify the dashboard BEFORE stamping the warm-resume sentinel
+# (unless baking a prebuilt container image where no background daemon should remain running).
+if [ "${COCHEM_SKIP_DASHBOARD_START:-0}" != "1" ]; then
+  python3 scripts/hosted_dashboard.py start --ensure-setup
+fi
+
+if [ -n "$repo_head" ] || [ -n "$env_fingerprint" ]; then
+  mkdir -p -- "$artifact_root/dashboard"
+  python3 - "$sentinel_path" "$repo_head" "$ui_python" "$env_fingerprint" <<'PY'
+import datetime, json, pathlib, sys
+pathlib.Path(sys.argv[1]).write_text(
+    json.dumps(
+        {
+            "schema": "cochem.devcontainer-setup-sentinel/1",
+            "repo_head": sys.argv[2],
+            "env_fingerprint": sys.argv[4],
+            "ui_python": sys.argv[3],
+            "completed_at_utc": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        },
+        indent=2,
+    )
+    + "\n",
+    encoding="utf-8",
+)
+PY
+fi

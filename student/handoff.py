@@ -1028,7 +1028,7 @@ def _verify_v2_contents(
     for name in sorted(expected_members):
         if not name.lower().endswith(".xyz") or name in {starting_xyz, primary_xyz, ensemble_xyz}:
             continue
-        is_same_system = (name == selected) or name.startswith("isomers/")
+        is_same_system = (name == selected) or name.startswith("isomers/") or name.startswith("refined_conformers/")
         try:
             extra_frames = parse_xyz_frames(
                 archive.read(name).decode("utf-8"),

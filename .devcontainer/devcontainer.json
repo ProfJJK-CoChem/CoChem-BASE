@@ -9,8 +9,10 @@
     "COCHEM_ARTIFACT_DIR": "/home/vscode/CoChem_Artifacts",
     "QT_QPA_PLATFORM": "offscreen",
     "COCHEM_HEADLESS": "1",
-    "OMP_NUM_THREADS": "2",
-    "OPENBLAS_NUM_THREADS": "2",
+    "OMP_NUM_THREADS": "4",
+    "OPENBLAS_NUM_THREADS": "4",
+    "MKL_NUM_THREADS": "4",
+    "PIP_NO_CACHE_DIR": "1",
     "COCHEM_STUDENT_AUTO_SETUP": "true",
     "COCHEM_STUDENT_AUTO_REMOTE_CHECK": "false",
     "COCHEM_MODULES": "topos torq",
@@ -22,6 +24,7 @@
   "mounts": [
     "source=cochem-base-artifacts,target=/home/vscode/CoChem_Artifacts,type=volume"
   ],
+  "updateContentCommand": "bash scripts/setup_devcontainer.sh",
   "postCreateCommand": "bash scripts/setup_devcontainer.sh",
   "postStartCommand": "python3 scripts/hosted_dashboard.py start --ensure-setup",
   "postAttachCommand": "python3 scripts/hosted_dashboard.py workspace",

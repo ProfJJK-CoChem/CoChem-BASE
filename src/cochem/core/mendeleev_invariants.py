@@ -51,73 +51,98 @@ class ElementData:
     is_isotope: bool = False
 
 
-_CACHE_LOCK = threading.Lock()
+_CACHE_LOCK = threading.RLock()
 _ELEMENTS_BY_SYMBOL: Dict[str, ElementData] = {}
 _ELEMENTS_BY_Z: Dict[int, ElementData] = {}
+_ELEMENTS_BY_NAME: Dict[str, ElementData] = {}
 
 
 def _load_element_data(z_or_sym: Union[int, str]) -> ElementData:
-    """Dynamically fetch and cache ElementData for Z=1..118 via mendeleev."""
-    try:
-        elem = _mendeleev_element(z_or_sym)
-    except Exception as exc:
-        raise MendeleevInvariantError(
-            f"Dynamic element resolution failed for query '{z_or_sym}': {exc}",
-            symbol_or_query=z_or_sym,
-        ) from exc
-
-    z = int(elem.atomic_number)
-    symbol = str(elem.symbol)
-    name = str(elem.name)
-
-    # CIAAW average/nominal weights are descriptive elemental metadata only.
-    # Physical default masses select a measured, naturally abundant isotope.
-    if elem.atomic_weight is None or float(elem.atomic_weight) <= 0:
-        raise MendeleevInvariantError("Mendeleev has no descriptive atomic weight", symbol_or_query=z_or_sym)
-    weight = float(elem.atomic_weight)
-    isotope_list: List[Tuple[int, float, float]] = []
-    for iso in elem.isotopes:
-        if iso.mass_number is not None and iso.mass is not None and float(iso.mass) > 0:
-            isotope_list.append((int(iso.mass_number), float(iso.mass),
-                                 float(iso.abundance) if iso.abundance is not None else 0.0))
-    isotopes_tuple = tuple(sorted(isotope_list, key=lambda item: item[0]))
-    natural = [isotope for isotope in isotope_list if isotope[2] > 0]
-    principal_mass = max(natural, key=lambda item: (item[2], -item[0]))[1] if natural else None
-
-    cov_r = elem.covalent_radius_pyykko or elem.covalent_radius
-    cov_radius_pm = float(cov_r) if cov_r is not None else None
-
-    vdw_r = elem.vdw_radius or elem.vdw_radius_alvarez or elem.vdw_radius_bondi or elem.vdw_radius_batsanov
-    vdw_radius_pm = float(vdw_r) if vdw_r is not None else None
-
-    # Valence electrons
-    if hasattr(elem, "nvalence") and callable(elem.nvalence):
-        val_e = int(elem.nvalence())
-    elif elem.electrons is not None:
-        val_e = int(elem.electrons)
-    else:
-        val_e = 0
-
-    data = ElementData(
-        atomic_number=z,
-        symbol=symbol,
-        name=name,
-        atomic_weight=weight,
-        isotopes=isotopes_tuple,
-        covalent_radius_pm=cov_radius_pm,
-        vdw_radius_pm=vdw_radius_pm,
-        valence_electrons=val_e,
-        mass=principal_mass,
-        mass_number=None,
-        formal_charge=0,
-        is_isotope=False,
-    )
-
+    """Dynamically fetch and cache ElementData for Z=1..118 via mendeleev (thread-safe)."""
     with _CACHE_LOCK:
+        if isinstance(z_or_sym, int):
+            cached = _ELEMENTS_BY_Z.get(z_or_sym)
+            if cached is not None:
+                return cached
+        else:
+            key = str(z_or_sym).strip()
+            cached = _ELEMENTS_BY_SYMBOL.get(key) or _ELEMENTS_BY_NAME.get(key.lower())
+            if cached is not None:
+                return cached
+
+        try:
+            elem = _mendeleev_element(z_or_sym)
+        except Exception as exc:
+            raise MendeleevInvariantError(
+                f"Dynamic element resolution failed for query '{z_or_sym}': {exc}",
+                symbol_or_query=z_or_sym,
+            ) from exc
+
+        z = int(elem.atomic_number)
+        symbol = str(elem.symbol)
+        name = str(elem.name)
+
+        # CIAAW average/nominal weights are descriptive elemental metadata only.
+        # Physical default masses select a measured, naturally abundant isotope.
+        if elem.atomic_weight is None or float(elem.atomic_weight) <= 0:
+            raise MendeleevInvariantError(
+                "Mendeleev has no descriptive atomic weight", symbol_or_query=z_or_sym
+            )
+        weight = float(elem.atomic_weight)
+        isotope_list: List[Tuple[int, float, float]] = []
+        for iso in elem.isotopes:
+            if iso.mass_number is not None and iso.mass is not None and float(iso.mass) > 0:
+                isotope_list.append(
+                    (
+                        int(iso.mass_number),
+                        float(iso.mass),
+                        float(iso.abundance) if iso.abundance is not None else 0.0,
+                    )
+                )
+        isotopes_tuple = tuple(sorted(isotope_list, key=lambda item: item[0]))
+        natural = [isotope for isotope in isotope_list if isotope[2] > 0]
+        principal_mass = (
+            max(natural, key=lambda item: (item[2], -item[0]))[1] if natural else None
+        )
+
+        cov_r = elem.covalent_radius_pyykko or elem.covalent_radius
+        cov_radius_pm = float(cov_r) if cov_r is not None else None
+
+        vdw_r = (
+            elem.vdw_radius
+            or elem.vdw_radius_alvarez
+            or elem.vdw_radius_bondi
+            or elem.vdw_radius_batsanov
+        )
+        vdw_radius_pm = float(vdw_r) if vdw_r is not None else None
+
+        # Valence electrons
+        if hasattr(elem, "nvalence") and callable(elem.nvalence):
+            val_e = int(elem.nvalence())
+        elif elem.electrons is not None:
+            val_e = int(elem.electrons)
+        else:
+            val_e = 0
+
+        data = ElementData(
+            atomic_number=z,
+            symbol=symbol,
+            name=name,
+            atomic_weight=weight,
+            isotopes=isotopes_tuple,
+            covalent_radius_pm=cov_radius_pm,
+            vdw_radius_pm=vdw_radius_pm,
+            valence_electrons=val_e,
+            mass=principal_mass,
+            mass_number=None,
+            formal_charge=0,
+            is_isotope=False,
+        )
+
         _ELEMENTS_BY_SYMBOL[symbol] = data
         _ELEMENTS_BY_Z[z] = data
-
-    return data
+        _ELEMENTS_BY_NAME[name.lower()] = data
+        return data
 
 
 def parse_symbol_or_isotope(symbol: str) -> Tuple[str, Optional[int]]:
@@ -240,34 +265,37 @@ def get_element(symbol_or_z: Union[str, int]) -> ElementData:
             val = charge_str[1:]
             formal_charge = -int(val) if val else -1
 
-    # Dynamic lookup via mendeleev
-    try:
-        elem = _mendeleev_element(norm_sym)
-        base_data = _load_element_data(norm_sym)
-    except Exception as exc:
-        # Fallback to query by full element name (e.g. 'Carbon')
+    # Thread-safe cached lookup via mendeleev
+    with _CACHE_LOCK:
+        base_data = _ELEMENTS_BY_SYMBOL.get(norm_sym) or _ELEMENTS_BY_NAME.get(sym_raw.lower())
+    if base_data is None:
         try:
-            elem = _mendeleev_element(sym_raw)
-            base_data = _load_element_data(sym_raw)
-            norm_sym = str(elem.symbol)
-        except Exception:
-            raise MendeleevInvariantError(
-                f"Dynamic element resolution failed for query '{symbol_or_z}': element '{norm_sym}' not found.",
-                symbol_or_query=symbol_or_z,
-            ) from exc
+            base_data = _load_element_data(norm_sym)
+        except Exception as exc:
+            # Fallback to query by full element name (e.g. 'Carbon')
+            try:
+                base_data = _load_element_data(sym_raw)
+                norm_sym = base_data.symbol
+            except Exception:
+                raise MendeleevInvariantError(
+                    f"Dynamic element resolution failed for query '{symbol_or_z}': element '{norm_sym}' not found.",
+                    symbol_or_query=symbol_or_z,
+                ) from exc
 
     if mass_number is not None:
         is_isotope = True
-        iso = next((i for i in elem.isotopes if i.mass_number == mass_number), None)
-        if iso is None or iso.mass is None or float(iso.mass) <= 0.0:
+        iso_entry = next((item for item in base_data.isotopes if item[0] == mass_number), None)
+        if iso_entry is None or float(iso_entry[1]) <= 0.0:
             raise MendeleevInvariantError(
-                f"No isotope with mass number A={mass_number} found for element '{norm_sym}'.",
+                f"No isotope with mass number A={mass_number} found for element '{base_data.symbol}'.",
                 symbol_or_query=symbol_or_z,
             )
-        mass = float(iso.mass)
+        mass: Optional[float] = float(iso_entry[1])
     else:
         is_isotope = False
         mass = base_data.mass
+        if formal_charge == 0:
+            return base_data
 
     return ElementData(
         atomic_number=base_data.atomic_number,

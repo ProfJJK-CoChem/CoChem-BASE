@@ -1091,6 +1091,204 @@ _AUTHORITATIVE_BIBTEX_CATALOG: dict[str, EngineCitation] = {
             "}"
         ),
     ),
+    "eyring_tst": EngineCitation(
+        engine_id="eyring_tst",
+        name="Eyring Transition State Theory (TST)",
+        category="Chemical Kinetics",
+        description="Statistical mechanical formulation of activated complex theory for unimolecular and bimolecular reaction rate constants.",
+        doi="10.1063/1.1749604",
+        url="https://doi.org/10.1063/1.1749604",
+        bibtex=(
+            "@article{Eyring1935TST,\n"
+            "  author = {Eyring, Henry},\n"
+            "  title = {The Activated Complex in Chemical Reactions},\n"
+            "  journal = {The Journal of Chemical Physics},\n"
+            "  volume = {3},\n"
+            "  number = {2},\n"
+            "  pages = {107--115},\n"
+            "  year = {1935},\n"
+            "  doi = {10.1063/1.1749604}\n"
+            "}"
+        ),
+    ),
+    "eckart_tunneling": EngineCitation(
+        engine_id="eckart_tunneling",
+        name="Eckart Quantum Tunneling Barrier Model",
+        category="Chemical Kinetics",
+        description="Exact analytical quantum mechanical transmission probability through an asymmetric one-dimensional Eckart potential barrier.",
+        doi="10.1103/PhysRev.35.1303",
+        url="https://doi.org/10.1103/PhysRev.35.1303",
+        bibtex=(
+            "@article{Eckart1930Tunneling,\n"
+            "  author = {Eckart, Carl},\n"
+            "  title = {The Penetration of a Potential Barrier by Electrons},\n"
+            "  journal = {Physical Review},\n"
+            "  volume = {35},\n"
+            "  number = {11},\n"
+            "  pages = {1303--1309},\n"
+            "  year = {1930},\n"
+            "  doi = {10.1103/PhysRev.35.1303}\n"
+            "}"
+        ),
+    ),
+    "wigner_tunneling": EngineCitation(
+        engine_id="wigner_tunneling",
+        name="Wigner Quantum Tunneling Correction",
+        category="Chemical Kinetics",
+        description="Leading-order parabolic barrier quantum tunneling transmission correction based on the imaginary transition state frequency.",
+        doi="10.1515/zpch-1932-0120",
+        url="https://doi.org/10.1515/zpch-1932-0120",
+        bibtex=(
+            "@article{Wigner1932Tunneling,\n"
+            "  author = {Wigner, E.},\n"
+            "  title = {{\\\"U}ber das {\\\"U}berschreiten von {Potentialschwellen} bei chemischen {Reaktionen}},\n"
+            "  journal = {Zeitschrift f{\\\"u}r Physikalische Chemie},\n"
+            "  volume = {19B},\n"
+            "  number = {1},\n"
+            "  year = {1932},\n"
+            "  doi = {10.1515/zpch-1932-0120}\n"
+            "}"
+        ),
+    ),
+    "gmtkn55": EngineCitation(
+        engine_id="gmtkn55",
+        name="GMTKN55 Main-Group Thermochemistry Benchmark Database",
+        category="Benchmark Database",
+        description="Comprehensive 55-subset database for general main-group thermochemistry, kinetics, and noncovalent interactions.",
+        doi="10.1039/C7CP04913G",
+        url="https://doi.org/10.1039/C7CP04913G",
+        bibtex=(
+            "@article{Goerigk2017GMTKN55,\n"
+            "  author = {Goerigk, Lars and Hansen, Andreas and Bauer, Christoph and Ehrlich, Stephan and Najibi, Asim and Grimme, Stefan},\n"
+            "  title = {A look at the density functional theory zoo with the advanced {GMTKN55} database for general main group thermochemistry, kinetics and noncovalent interactions},\n"
+            "  journal = {Physical Chemistry Chemical Physics},\n"
+            "  volume = {19},\n"
+            "  number = {48},\n"
+            "  pages = {32184--32215},\n"
+            "  year = {2017},\n"
+            "  doi = {10.1039/C7CP04913G}\n"
+            "}"
+        ),
+    ),
+    "pcsseg": EngineCitation(
+        engine_id="pcsseg",
+        name="pcSseg-n Segmented Contracted NMR Shielding Basis Sets",
+        category="Basis Set",
+        description="Segmented contracted polarization-consistent basis sets optimized for nuclear magnetic shielding tensor calculations.",
+        doi="10.1021/ct5009526",
+        url="https://doi.org/10.1021/ct5009526",
+        bibtex=(
+            "@article{Jensen2015pcSseg,\n"
+            "  author = {Jensen, Frank},\n"
+            "  title = {Segmented Contracted Basis Sets Optimized for Nuclear Magnetic Shielding},\n"
+            "  journal = {Journal of Chemical Theory and Computation},\n"
+            "  volume = {11},\n"
+            "  number = {1},\n"
+            "  pages = {132--138},\n"
+            "  year = {2015},\n"
+            "  doi = {10.1021/ct5009526}\n"
+            "}"
+        ),
+    ),
+    "ruoff_jet_relaxation": EngineCitation(
+        engine_id="ruoff_jet_relaxation",
+        name="Ruoff Supersonic-Jet Conformational Relaxation Model",
+        category="Rotational Spectroscopy & Supersonic Jets",
+        description="Experimental barrier threshold criterion governing conformational relaxation during seeded supersonic jet expansions.",
+        doi="10.1063/1.458848",
+        url="https://doi.org/10.1063/1.458848",
+        bibtex=(
+            "@article{Ruoff1990JetRelaxation,\n"
+            "  author = {Ruoff, R. S. and Klots, T. D. and Emilsson, T. and Gutowsky, H. S.},\n"
+            "  title = {Relaxation of conformers and isomers in seeded supersonic jets of inert gases},\n"
+            "  journal = {The Journal of Chemical Physics},\n"
+            "  volume = {93},\n"
+            "  number = {5},\n"
+            "  pages = {3142--3150},\n"
+            "  year = {1990},\n"
+            "  doi = {10.1063/1.458848}\n"
+            "}"
+        ),
+    ),
+    "tddft_runge_gross": EngineCitation(
+        engine_id="tddft_runge_gross",
+        name="Runge-Gross Time-Dependent Density Functional Theory (TD-DFT)",
+        category="Excited-State Electronic Structure",
+        description="Foundational Runge-Gross theorem establishing time-dependent density functional theory for excited electronic states.",
+        doi="10.1103/PhysRevLett.52.997",
+        url="https://doi.org/10.1103/PhysRevLett.52.997",
+        bibtex=(
+            "@article{Runge1984TDDFT,\n"
+            "  author = {Runge, Erich and Gross, E. K. U.},\n"
+            "  title = {Density-Functional Theory for Time-Dependent Systems},\n"
+            "  journal = {Physical Review Letters},\n"
+            "  volume = {52},\n"
+            "  number = {12},\n"
+            "  pages = {997--1000},\n"
+            "  year = {1984},\n"
+            "  doi = {10.1103/PhysRevLett.52.997}\n"
+            "}"
+        ),
+    ),
+    "dlpno_ccsd_t1": EngineCitation(
+        engine_id="dlpno_ccsd_t1",
+        name="DLPNO-CCSD(T1) Iterative Perturbative Triples",
+        category="Coupled Cluster Method",
+        description="Improved iterative linear-scaling perturbative triples correction (T1) for domain-based local pair natural orbital coupled cluster.",
+        doi="10.1063/1.5011798",
+        url="https://doi.org/10.1063/1.5011798",
+        bibtex=(
+            "@article{Guo2018DLPNOT1,\n"
+            "  author = {Guo, Yang and Riplinger, Christoph and Becker, Ute and Liakos, Dimitrios G. and Minenkov, Yury and Cavallo, Luigi and Neese, Frank},\n"
+            "  title = {Communication: {An} improved linear scaling perturbative triples correction for the domain based local pair-natural orbital based singles and doubles coupled cluster method [{DLPNO-CCSD(T)}]},\n"
+            "  journal = {The Journal of Chemical Physics},\n"
+            "  volume = {148},\n"
+            "  number = {1},\n"
+            "  pages = {011101},\n"
+            "  year = {2018},\n"
+            "  doi = {10.1063/1.5011798}\n"
+            "}"
+        ),
+    ),
+    "barone_vpt2": EngineCitation(
+        engine_id="barone_vpt2",
+        name="Barone Automated Second-Order Vibrational Perturbation Theory (VPT2)",
+        category="Anharmonic Vibrational Spectroscopy",
+        description="Fully automated second-order vibrational perturbation theory (VPT2) for anharmonic vibrational frequencies and rotational constants.",
+        doi="10.1063/1.1824881",
+        url="https://doi.org/10.1063/1.1824881",
+        bibtex=(
+            "@article{Barone2005VPT2,\n"
+            "  author = {Barone, Vincenzo},\n"
+            "  title = {Anharmonic vibrational properties by a fully automated second-order perturbative approach},\n"
+            "  journal = {The Journal of Chemical Physics},\n"
+            "  volume = {122},\n"
+            "  number = {1},\n"
+            "  pages = {014108},\n"
+            "  year = {2005},\n"
+            "  doi = {10.1063/1.1824881}\n"
+            "}"
+        ),
+    ),
+    "multiwfn_hole_electron": EngineCitation(
+        engine_id="multiwfn_hole_electron",
+        name="Multiwfn Hole-Electron Excitation Analysis",
+        category="Excited-State Analysis",
+        description="Real-space hole-electron distribution and charge-transfer metrics (S_r, D, t indices) for electronic excitations in Multiwfn.",
+        doi="10.1016/j.carbon.2020.05.023",
+        url="https://doi.org/10.1016/j.carbon.2020.05.023",
+        bibtex=(
+            "@article{Liu2020HoleElectron,\n"
+            "  author = {Liu, Zeyu and Lu, Tian and Chen, Qinxue},\n"
+            "  title = {An sp-hybridized all-carboatomic ring, cyclo[18]carbon: {Electronic} structure, electronic spectrum, and optical nonlinearity},\n"
+            "  journal = {Carbon},\n"
+            "  volume = {165},\n"
+            "  pages = {461--467},\n"
+            "  year = {2020},\n"
+            "  doi = {10.1016/j.carbon.2020.05.023}\n"
+            "}"
+        ),
+    ),
 }
 
 # Alias resolution mapping for flexible identifier lookup
@@ -1168,7 +1366,9 @@ _ALIAS_MAP: dict[str, str] = {
     "dlpno": "dlpno_ccsd_t",
     "dlpno-ccsd(t)": "dlpno_ccsd_t",
     "dlpno_ccsd_t": "dlpno_ccsd_t",
-    "dlpno-ccsd(t1)": "dlpno_ccsd_t",
+    "dlpno-ccsd(t1)": "dlpno_ccsd_t1",
+    "dlpno_ccsd_t1": "dlpno_ccsd_t1",
+    "dlpno-ccsd-t1": "dlpno_ccsd_t1",
     "d3": "dft_d3",
     "dft-d3": "dft_d3",
     "dft_d3": "dft_d3",
@@ -1224,6 +1424,8 @@ _ALIAS_MAP: dict[str, str] = {
     "surf": "surf_cp_ftmw",
     "surf-cp-ftmw": "surf_cp_ftmw",
     "surf_cp_ftmw": "surf_cp_ftmw",
+    "surf_cpftmw": "surf_cp_ftmw",
+    "surf-cpftmw": "surf_cp_ftmw",
     "cp-ftmw": "surf_cp_ftmw",
     "cp_ftmw": "surf_cp_ftmw",
     "l-ftmw": "surf_cp_ftmw",
@@ -1235,26 +1437,66 @@ _ALIAS_MAP: dict[str, str] = {
     "watson_reduction": "watson_reduction",
     "watson-a": "watson_reduction",
     "watson-s": "watson_reduction",
+    "vpt2": "barone_vpt2",
+    "gvpt2": "barone_vpt2",
+    "barone-vpt2": "barone_vpt2",
+    "barone_vpt2": "barone_vpt2",
+    "ruoff": "ruoff_jet_relaxation",
+    "ruoff-jet": "ruoff_jet_relaxation",
+    "ruoff_jet_relaxation": "ruoff_jet_relaxation",
+    "jet-relaxation": "ruoff_jet_relaxation",
+    "jet_relaxation": "ruoff_jet_relaxation",
     "colbert-miller": "colbert_miller_dvr",
     "colbert_miller": "colbert_miller_dvr",
     "colbert_miller_dvr": "colbert_miller_dvr",
     "sinc-dvr": "colbert_miller_dvr",
     "sinc_dvr": "colbert_miller_dvr",
-    # Reaction Path, Thermochemistry & Solvation
+    # Reaction Path, Kinetics, Thermochemistry & Solvation
     "neb-ts": "neb_ts",
     "neb_ts": "neb_ts",
     "nebts": "neb_ts",
+    "eyring": "eyring_tst",
+    "eyring-tst": "eyring_tst",
+    "eyring_tst": "eyring_tst",
+    "tst": "eyring_tst",
+    "eckart": "eckart_tunneling",
+    "eckart-tunneling": "eckart_tunneling",
+    "eckart_tunneling": "eckart_tunneling",
+    "wigner": "wigner_tunneling",
+    "wigner-tunneling": "wigner_tunneling",
+    "wigner_tunneling": "wigner_tunneling",
     "qrrho": "grimme_qrrho",
     "grimme-qrrho": "grimme_qrrho",
     "grimme_qrrho": "grimme_qrrho",
     "smd": "smd",
+    "smd-solvation": "smd",
+    "smd_solvation": "smd",
+    # Benchmarks
+    "gmtkn55": "gmtkn55",
+    "gmtkn-55": "gmtkn55",
+    "gmtkn_55": "gmtkn55",
     # NMR Spectroscopy
     "giao": "giao",
+    "giao-nmr": "giao",
+    "giao_nmr": "giao",
     "dp4+": "dp4_plus",
     "dp4-plus": "dp4_plus",
     "dp4_plus": "dp4_plus",
     "dp4plus": "dp4_plus",
+    "pcsseg": "pcsseg",
+    "pcsseg-n": "pcsseg",
+    "pcsseg_n": "pcsseg",
+    "pcsseg-1": "pcsseg",
+    "pcsseg-2": "pcsseg",
+    "pcsseg-3": "pcsseg",
+    "pcsseg-4": "pcsseg",
     # Excited States & Photophysics
+    "tddft": "tddft_runge_gross",
+    "td-dft": "tddft_runge_gross",
+    "td_dft": "tddft_runge_gross",
+    "tddft_runge_gross": "tddft_runge_gross",
+    "runge-gross": "tddft_runge_gross",
+    "runge_gross": "tddft_runge_gross",
     "steom-dlpno-ccsd": "steom_dlpno_ccsd",
     "steom_dlpno_ccsd": "steom_dlpno_ccsd",
     "steom-ccsd": "steom_dlpno_ccsd",
@@ -1264,6 +1506,10 @@ _ALIAS_MAP: dict[str, str] = {
     "orca-esd": "orca_esd",
     "orca_esd": "orca_esd",
     "esd": "orca_esd",
+    "hole-electron": "multiwfn_hole_electron",
+    "hole_electron": "multiwfn_hole_electron",
+    "multiwfn-hole-electron": "multiwfn_hole_electron",
+    "multiwfn_hole_electron": "multiwfn_hole_electron",
 }
 
 
@@ -1543,7 +1789,12 @@ class CitationTracker:
             self._tracked_engines.add("orca")
             detected.extend(["dlpno_led", "orca"])
 
-        if re.search(r"(?i)\bdlpno(?:[-_]ccsd\(?t\d*\)?)?\b", method_string):
+        if re.search(r"(?i)\bdlpno[-_]ccsd(?:\(t1\)|[-_]t1)(?!\w)", method_string):
+            self._tracked_engines.add("dlpno_ccsd_t1")
+            self._tracked_engines.add("dlpno_ccsd_t")
+            self._tracked_engines.add("orca")
+            detected.extend(["dlpno_ccsd_t1", "dlpno_ccsd_t", "orca"])
+        elif re.search(r"(?i)\bdlpno(?:[-_]ccsd\(?t\d*\)?)?\b", method_string):
             if not (
                 re.search(r"(?i)\bsteom[-_]dlpno[-_]ccsd\b", method_string)
                 or re.search(r"(?i)\bdlpno[-_]?led\b", method_string)
@@ -1633,6 +1884,43 @@ class CitationTracker:
             self._tracked_engines.add("orca_esd")
             self._tracked_engines.add("orca")
             detected.extend(["orca_esd", "orca"])
+
+        if re.search(r"(?i)\b(?:eyring(?:[-_\s]?tst)?|transition\s+state\s+theory)\b", method_string):
+            self._tracked_engines.add("eyring_tst")
+            detected.append("eyring_tst")
+
+        if re.search(r"(?i)\beckart(?:[-_\s]?tunneling)?\b", method_string):
+            self._tracked_engines.add("eckart_tunneling")
+            detected.append("eckart_tunneling")
+
+        if re.search(r"(?i)\bwigner(?:[-_\s]?tunneling)?\b", method_string):
+            self._tracked_engines.add("wigner_tunneling")
+            detected.append("wigner_tunneling")
+
+        if re.search(r"(?i)\bgmtkn[-_]?55\b", method_string):
+            self._tracked_engines.add("gmtkn55")
+            detected.append("gmtkn55")
+
+        if re.search(r"(?i)\bpcsseg(?:[-_]?[0-4n])?\b", method_string):
+            self._tracked_engines.add("pcsseg")
+            detected.append("pcsseg")
+
+        if re.search(r"(?i)\b(?:ruoff(?:[-_\s]?jet(?:[-_\s]?relaxation)?)?|jet[-_\s]?relaxation)\b", method_string):
+            self._tracked_engines.add("ruoff_jet_relaxation")
+            detected.append("ruoff_jet_relaxation")
+
+        if re.search(r"(?i)\b(?:td[-_]?dft|runge[-_\s]?gross)\b", method_string):
+            self._tracked_engines.add("tddft_runge_gross")
+            detected.append("tddft_runge_gross")
+
+        if re.search(r"(?i)\b(?:barone[-_\s]?)?g?vpt2\b", method_string):
+            self._tracked_engines.add("barone_vpt2")
+            detected.append("barone_vpt2")
+
+        if re.search(r"(?i)\b(?:multiwfn[-_\s]?)?hole[-_\s\u2013]?electron\b", method_string):
+            self._tracked_engines.add("multiwfn_hole_electron")
+            self._tracked_engines.add("multiwfn")
+            detected.extend(["multiwfn_hole_electron", "multiwfn"])
 
         if re.search(r"(?i)\b(?:sapt0?|sapt2\+?|sapt|autopes)\b", method_string):
             self._tracked_engines.add("sapt")

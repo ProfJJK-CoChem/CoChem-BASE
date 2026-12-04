@@ -856,3 +856,19 @@ def test_v2_handoff_chem311_course_id_and_atomic_cleanup_on_failed_verify(tmp_pa
         )
     assert list(fail_out.glob("*.zip")) == [], "Orphan .zip must be cleaned up when self-verify fails"
     assert list(fail_out.glob("*.sha256")) == [], "Orphan .sha256 must be cleaned up when self-verify fails"
+
+
+def test_student_guides_route_chem312_and_chem490_to_cu_ferpa_portal() -> None:
+    """Guard CHEM 312 / CHEM 490 student guides against regressing to Shared Course Folder handoffs."""
+    for rel in (
+        "student/README.md",
+        "student/CHEM312L_STEP_BY_STEP_GUIDE.md",
+        "student/CHEM490_STEP_BY_STEP_GUIDE.md",
+    ):
+        text = (REPO_ROOT / rel).read_text(encoding="utf-8")
+        assert "CU FERPA Grading Portal" in text, f"{rel} missing CU FERPA Grading Portal handoff route"
+        assert "5. CompChem Lab" in text, f"{rel} missing Tab 5. CompChem Lab route"
+        assert "Cloud Pipeline 5.0.0" in text, f"{rel} missing Cloud Pipeline 5.0.0 reference"
+        assert "CoChem-ORACLE" in text, f"{rel} missing CoChem-ORACLE verified return reference"
+        assert "Shared Course Folder" not in text, f"{rel} regressed to legacy Shared Course Folder handoff"
+

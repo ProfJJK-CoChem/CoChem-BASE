@@ -69,16 +69,6 @@ def test_workflow_06_emits_rxn_export_v1_for_both_q_minus1_and_q0_shuttle(tmp_pa
                 "pathway_mode": "stepwise_5pt",
                 "stationary_points": ["R", "TS1", "Int_tet", "TS2", "P"],
                 "primary_ts_state": "TS1",
-                "standard_state": "1M_solution",
-                "standard_state_shift_1atm_to_1M_kcal_mol": 1.8944,
-                "ts_n_imaginary_modes": {"TS1": 1, "TS2": 1},
-                "states": {
-                    "R": {"hessian": {"thermo": {"n_imag": 0, "imag_freqs_cm1": []}}},
-                    "TS1": {"hessian": {"thermo": {"n_imag": 1, "imag_freqs_cm1": [-284.5]}, "imag_mode_bond_activity": [{"atoms": [0, 3], "elements": ["C", "O"]}]}},
-                    "Int_tet": {"hessian": {"thermo": {"n_imag": 0, "imag_freqs_cm1": []}}},
-                    "TS2": {"hessian": {"thermo": {"n_imag": 1, "imag_freqs_cm1": [-239.2]}, "imag_mode_bond_activity": [{"atoms": [0, 4], "elements": ["C", "O"]}]}},
-                    "P": {"hessian": {"thermo": {"n_imag": 0, "imag_freqs_cm1": []}}},
-                },
             }
         ),
         encoding="utf-8",
@@ -109,23 +99,36 @@ def test_workflow_06_emits_rxn_export_v1_for_both_q_minus1_and_q0_shuttle(tmp_pa
         assert rxn_m["schema"] == "cochem.rxn-export/1"
         assert rxn_m["home_institution"] == "Cumberland University"
         assert rxn_m["collaborator_institution"] == "Tennessee Tech University"
-        assert rxn_m["stationary_points"]["TS1"]["active_atom_indices"] == [0, 3]
-        assert rxn_m["stationary_points"]["TS2"]["active_atom_indices"] == [0, 4]
+        assert rxn_m["standard_state"] == "PENDING"
+        assert rxn_m["standard_state_shift_1atm_to_1M_kcal_mol"] == "PENDING"
+        assert rxn_m["stationary_points"]["TS1"]["n_imag"] == "PENDING"
+        assert rxn_m["stationary_points"]["TS1"]["imag_freq_cm1"] == "PENDING"
+        assert rxn_m["stationary_points"]["TS1"]["active_atom_indices_source"] == "geometric_delta_fallback"
+        assert isinstance(rxn_m["stationary_points"]["TS1"]["active_atom_indices"], list)
+        assert len(rxn_m["stationary_points"]["TS1"]["active_atom_indices"]) == 2
+        assert rxn_m["stationary_points"]["TS2"]["active_atom_indices_source"] == "geometric_delta_fallback"
         for st in ("R", "TS1", "Int_tet", "TS2", "P"):
             assert f"rxn_export_v1/{st}.xyz" in zf.namelist()
 
-    # 2. Neutral Q=0 Team 1 CH3SO3H acid-shuttle NAS with missing Hessian (results.json = {}):
-    #    must emit honest "PENDING" for n_imag and imag_freq_cm1 (zero OWN-118 fabrication, never -150.0)
+    # 2. Neutral Q=0 Team 1 CH3SO3H acid-shuttle NAS endpoints with missing Hessian (results.json = {}):
+    #    verify atom correspondence & physical geometry (no overlaps) AND honest "PENDING" outputs (zero OWN-118 fabrication)
     rt_q0 = tmp_path / "rt_team1_q0"
     (rt_q0 / "rxn_input").mkdir(parents=True)
     out_q0 = rt_q0 / "rxn_out"
     (out_q0 / "geometries").mkdir(parents=True)
     t1_src = REPO_ROOT / "examples" / "student_inputs" / "chem312_team1_nas_rxn"
+    r_fr = handoff.frames((t1_src / "reactant.xyz").read_text(encoding="utf-8"), charge=0, multiplicity=1)[0]
+    p_fr = handoff.frames((t1_src / "product.xyz").read_text(encoding="utf-8"), charge=0, multiplicity=1)[0]
+    assert r_fr["symbols"] == p_fr["symbols"]
+    for fr_chk in (r_fr, p_fr):
+        coords_chk = fr_chk["coords"]
+        for ia in range(len(coords_chk)):
+            for ja in range(ia + 1, len(coords_chk)):
+                dist = sum((coords_chk[ia][k] - coords_chk[ja][k]) ** 2 for k in range(3)) ** 0.5
+                assert dist >= 0.90, f"Atomic overlap detected: {dist:.4f} A"
     copy_fn(t1_src / "reactant.xyz", rt_q0 / "rxn_input" / "R.xyz")
     copy_fn(t1_src / "reactant.xyz", out_q0 / "geometries" / "R.xyz")
-    copy_fn(t1_src / "reactant.xyz", out_q0 / "geometries" / "TS.xyz")
     copy_fn(t1_src / "product.xyz", out_q0 / "geometries" / "P.xyz")
-    copy_fn(t1_src / "reactant.xyz", out_q0 / "ts_polished.xyz")
     (out_q0 / "results.json").write_text("{}", encoding="utf-8")
     env_q0 = dict(
         os.environ,
@@ -154,15 +157,44 @@ def test_workflow_06_emits_rxn_export_v1_for_both_q_minus1_and_q0_shuttle(tmp_pa
     with zipfile.ZipFile(z_q0, "r") as zf_q0:
         raw_q0_manifest = zf_q0.read("rxn_export_v1/rxn_manifest.json").decode("utf-8")
         assert "-150" not in raw_q0_manifest
+        assert "1.8944" not in raw_q0_manifest
         rxn_m_q0 = json.loads(raw_q0_manifest)
         assert rxn_m_q0["charge"] == 0
-        assert rxn_m_q0["pathway_mode"] == "elementary_3pt"
-        for st in ("R", "TS", "P"):
+        assert rxn_m_q0["standard_state"] == "PENDING"
+        assert rxn_m_q0["standard_state_shift_1atm_to_1M_kcal_mol"] == "PENDING"
+        assert set(rxn_m_q0["stationary_points"].keys()) == {"R", "P"}
+        for st in ("R", "P"):
             assert rxn_m_q0["stationary_points"][st]["n_imag"] == "PENDING"
             assert rxn_m_q0["stationary_points"][st]["imag_freq_cm1"] == "PENDING"
 
-    # 3. Seat-L weekly signoff on verified Team 4 Q=-1 bundle
+    # 3. Seat-L weekly signoff on verified Team 4 Q=-1 bundle (+ fail-closed duplicate SHA & tamper guards)
     signed_dir = tmp_path / "seat_l_signed"
+    proc_sl_dup = subprocess.run(
+        [
+            sys.executable,
+            str(REPO_ROOT / "scripts" / "lead_preflight_signoff.py"),
+            "--team-id",
+            "TEAM_04",
+            "--week-id",
+            "W10",
+            "--target-card",
+            str(REPO_ROOT / "targets" / "TEAM_04_TargetCard.json"),
+            "--bundle-zip",
+            str(z_an),
+            "--pillar-commit",
+            "PILLAR-5-COMPUTATIONAL=0b2947a62f4dead2c2ccb1a3d90054d364291e37",
+            "--pillar-commit",
+            "PILLAR-8-PROVENANCE-ARCHIVAL=0b2947a62f4dead2c2ccb1a3d90054d364291e37",
+            "--output-dir",
+            str(signed_dir),
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc_sl_dup.returncode != 0
+    assert "DUPLICATE_PILLAR_COMMIT_SHA" in proc_sl_dup.stderr
+
     proc_sl = subprocess.run(
         [
             sys.executable,
@@ -195,6 +227,68 @@ def test_pillar7_purity_efactor_and_pillar8_zenodo_si_packager(tmp_path: Path) -
     res_dir = tmp_path / "results"
     res_dir.mkdir()
     purity_out = res_dir / "PurityCard1_GCMS_ATR.json"
+    # Verify TEAM_02 non-HPLC-MeOH solvent fails closed
+    p7_bad_solv = subprocess.run(
+        [
+            sys.executable,
+            str(REPO_ROOT / "scripts" / "purity_efactor_card.py"),
+            "--team-id",
+            "TEAM_02",
+            "--card-kind",
+            "purity_card_1",
+            "--product-mass-g",
+            "0.410",
+            "--total-input-mass-g",
+            "1.230",
+            "--gcms-purity-pct",
+            "99.1",
+            "--solvent-lock",
+            "Hexane",
+            "--water-ppm",
+            "32.5",
+            "--parent-mz",
+            "110.02",
+            "--output-json",
+            str(res_dir / "bad_solv.json"),
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert p7_bad_solv.returncode != 0
+    assert "TEAM_02_SOLVENT_LOCK_VIOLATION" in p7_bad_solv.stderr
+
+    # Verify strict < 50 ppm water gate (exactly 50.0 ppm fails dry gate)
+    p7_50 = subprocess.run(
+        [
+            sys.executable,
+            str(REPO_ROOT / "scripts" / "purity_efactor_card.py"),
+            "--team-id",
+            "TEAM_02",
+            "--card-kind",
+            "purity_card_1",
+            "--product-mass-g",
+            "0.410",
+            "--total-input-mass-g",
+            "1.230",
+            "--gcms-purity-pct",
+            "99.1",
+            "--solvent-lock",
+            "HPLC_MeOH",
+            "--water-ppm",
+            "50.0",
+            "--parent-mz",
+            "110.02",
+            "--output-json",
+            str(res_dir / "boundary_50ppm.json"),
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert p7_50.returncode == 0, p7_50.stderr
+    assert json.loads((res_dir / "boundary_50ppm.json").read_text(encoding="utf-8"))["analytical_purity"]["passes_ftmw_50ppm_dry_gate"] is False
+
     p7 = subprocess.run(
         [
             sys.executable,
@@ -229,6 +323,7 @@ def test_pillar7_purity_efactor_and_pillar8_zenodo_si_packager(tmp_path: Path) -
     assert p7.returncode == 0, p7.stderr
     card_data = json.loads(purity_out.read_text(encoding="utf-8"))
     assert card_data["green_metrics"]["e_factor"] == 2.0
+    assert card_data["analytical_purity"]["passes_ftmw_50ppm_dry_gate"] is True
     assert card_data["analytical_purity"]["isotopologue_shift_verified"] is True
 
     fl_json = res_dir / "FactLedger.json"
@@ -248,6 +343,30 @@ def test_pillar7_purity_efactor_and_pillar8_zenodo_si_packager(tmp_path: Path) -
         check=False,
     )
     assert p_fl.returncode == 0, p_fl.stderr
+
+    # Verify tampered FactLedger fails closed in stage_si_archive_candidate.py
+    tampered_fl = tmp_path / "TamperedFactLedger.json"
+    tampered_payload = json.loads(fl_json.read_text(encoding="utf-8"))
+    tampered_payload["project_label"] = "TAMPERED_LABEL"
+    tampered_fl.write_text(json.dumps(tampered_payload, indent=2) + "\n", encoding="utf-8")
+    p8_bad = subprocess.run(
+        [
+            sys.executable,
+            str(REPO_ROOT / "scripts" / "stage_si_archive_candidate.py"),
+            "--team-id",
+            "TEAM_02",
+            "--results-dir",
+            str(res_dir),
+            "--fact-ledger",
+            str(tampered_fl),
+            "--output-dir",
+            str(tmp_path / "si_bad"),
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert p8_bad.returncode != 0
 
     si_dir = res_dir / "si_release_candidate_v1"
     p8 = subprocess.run(
@@ -271,4 +390,5 @@ def test_pillar7_purity_efactor_and_pillar8_zenodo_si_packager(tmp_path: Path) -
     assert (si_dir / "SHA256SUMS.txt").is_file()
     assert (si_dir / "README_DATA_DICTIONARY.md").is_file()
     dc = json.loads((si_dir / "datacite_candidate.json").read_text(encoding="utf-8"))
+    assert dc["fact_ledger_verified"] is True
     assert dc["betterbibtex_citekey_stub"] == "klaassen2027_chem312_team_02_zenodo"

@@ -52,21 +52,39 @@ def signoff_weekly_bundle(
     pillar_commits: dict[str, str],
     out_dir: Path,
     ai_usage_log_path: Path | None = None,
+    seat_l_exemption: bool = False,
 ) -> tuple[Path, Path, str]:
     week_norm = week_id.upper()
     if not WEEK_RE.match(week_norm):
         raise ValueError(f"Invalid week_id {week_id!r}; expected W01..W15.")
     if not pillar_commits:
         raise ValueError("At least one --pillar-commit PILLAR-X=40hex_sha is required.")
+    norm_commits: dict[str, str] = {}
     for p_name, p_sha in pillar_commits.items():
         if p_name not in VALID_PILLARS:
             raise ValueError(f"Unknown pillar {p_name!r}; expected one of {sorted(VALID_PILLARS)}.")
-        if not HEX40_RE.match(p_sha.lower()):
+        sha_low = p_sha.lower()
+        if not HEX40_RE.match(sha_low):
             raise ValueError(f"Invalid 40-hex commit SHA for {p_name}: {p_sha!r}")
+        norm_commits[p_name] = sha_low
+
+    if len(norm_commits) >= 2 and not seat_l_exemption:
+        if len(set(norm_commits.values())) < len(norm_commits):
+            raise ValueError(
+                "DUPLICATE_PILLAR_COMMIT_SHA: Distinct 40-hex GitHub commit SHAs are required across "
+                "rotated pillars unless --seat-l-exemption is explicitly authorized."
+            )
 
     card = json.loads(target_card_path.read_text(encoding="utf-8"))
     if card.get("team_id") != team_id.upper():
         raise ValueError(f"TargetCard team_id {card.get('team_id')} != requested {team_id.upper()}")
+
+    # Fail-closed integrity check on the incoming bundle BEFORE extracting or resealing
+    incoming_sidecar = Path(f"{bundle_zip_path}.sha256")
+    handoff.verify(
+        bundle_zip_path,
+        sidecar_path=incoming_sidecar if incoming_sidecar.is_file() else None,
+    )
 
     with tempfile.TemporaryDirectory() as td:
         stage = Path(td) / "stage"
@@ -123,7 +141,9 @@ def signoff_weekly_bundle(
         meta["week_id"] = week_norm
         meta["target_card_sha256"] = hashlib.sha256(target_card_path.read_bytes()).hexdigest()
         meta["seat_l_signoff"] = True
-        meta["pillar_owner_commits"] = {k: v.lower() for k, v in sorted(pillar_commits.items())}
+        if seat_l_exemption:
+            meta["seat_l_exemption"] = True
+        meta["pillar_owner_commits"] = {k: v for k, v in sorted(norm_commits.items())}
         manifest["metadata"] = meta
         manifest.pop("files_sha256", None)
         h_file.unlink()
@@ -148,6 +168,7 @@ def main() -> int:
     ap.add_argument("--bundle-zip", type=Path, required=True)
     ap.add_argument("--pillar-commit", action="append", default=[], help="PILLAR-X=<40hex_sha> (repeatable)")
     ap.add_argument("--ai-usage-log", type=Path, default=None)
+    ap.add_argument("--seat-l-exemption", action="store_true", help="Explicitly authorize identical pillar SHAs (e.g. approved makeup/solo exemption).")
     ap.add_argument("--output-dir", type=Path, required=True)
     args = ap.parse_args()
 
@@ -166,6 +187,7 @@ def main() -> int:
         pillar_commits=commits,
         out_dir=args.output_dir,
         ai_usage_log_path=args.ai_usage_log,
+        seat_l_exemption=bool(args.seat_l_exemption),
     )
     print(json.dumps({"signed_zip": str(z_out), "sidecar": str(s_out), "sha256": digest}, indent=2))
     return 0

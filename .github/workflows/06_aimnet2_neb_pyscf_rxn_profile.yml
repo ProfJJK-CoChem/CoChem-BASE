@@ -267,34 +267,38 @@ jobs:
               if isinstance(r, dict) and r.get("state")
           }
 
-          def _infer_active_pair(st_name: str) -> list[int]:
+          def _infer_active_pair(st_name: str) -> tuple[object, str]:
               st_d = states_blob.get(st_name) if isinstance(states_blob.get(st_name), dict) else {}
               h_d = st_d.get("hessian") if isinstance(st_d.get("hessian"), dict) else (mlff_hess_blob.get(st_name) or {})
               ba = h_d.get("imag_mode_bond_activity") if isinstance(h_d, dict) else None
               if isinstance(ba, list) and ba:
                   for item in ba:
                       if isinstance(item, dict) and item.get("elements") == ["C", "O"] and isinstance(item.get("atoms"), list) and len(item["atoms"]) == 2:
-                          return [int(item["atoms"][0]), int(item["atoms"][1])]
+                          return [int(item["atoms"][0]), int(item["atoms"][1])], "hessian_imag_mode"
                   if isinstance(ba[0], dict) and isinstance(ba[0].get("atoms"), list) and len(ba[0]["atoms"]) == 2:
-                      return [int(ba[0]["atoms"][0]), int(ba[0]["atoms"][1])]
-              # Fallback geometric maximum distance-change pair relative to R.xyz
+                      return [int(ba[0]["atoms"][0]), int(ba[0]["atoms"][1])], "hessian_imag_mode"
+              # Fallback geometric maximum distance-change pair relative to R.xyz (only when genuine displacement > 0)
               r_file = (geom_dir / "R.xyz") if geom_dir.is_dir() else None
               s_file = (geom_dir / f"{st_name}.xyz") if geom_dir.is_dir() else None
               if r_file and s_file and r_file.is_file() and s_file.is_file():
                   r_fr = handoff.frames(r_file.read_text(encoding="utf-8"), charge=charge, multiplicity=mult)[0]
                   s_fr = handoff.frames(s_file.read_text(encoding="utf-8"), charge=charge, multiplicity=mult)[0]
-                  best_pair, best_delta = [0, 1], -1.0
-                  for ia in range(int(r_fr["n_atoms"])):
-                      for ja in range(ia + 1, int(r_fr["n_atoms"])):
+                  best_pair: list[int] | None = None
+                  best_delta = 0.0
+                  n_at = min(int(r_fr["n_atoms"]), int(s_fr["n_atoms"]))
+                  for ia in range(n_at):
+                      for ja in range(ia + 1, n_at):
                           if r_fr["symbols"][ia] == "H" and r_fr["symbols"][ja] == "H":
                               continue
                           dr = sum((r_fr["coords"][ia][k] - r_fr["coords"][ja][k]) ** 2 for k in range(3)) ** 0.5
                           ds = sum((s_fr["coords"][ia][k] - s_fr["coords"][ja][k]) ** 2 for k in range(3)) ** 0.5
-                          if abs(ds - dr) > best_delta:
-                              best_delta = abs(ds - dr)
+                          delta = abs(ds - dr)
+                          if delta > best_delta + 1e-6:
+                              best_delta = delta
                               best_pair = [ia, ja]
-                  return best_pair
-              return [0, 1]
+                  if best_pair is not None:
+                      return best_pair, "geometric_delta_fallback"
+              return "PENDING", "PENDING"
 
           def _valid_n_imag(val):
               return val if (isinstance(val, int) and not isinstance(val, bool) and val >= 0) else None
@@ -328,7 +332,9 @@ jobs:
                           "delta_g_1M_kcal_mol": t_row.get("delta_g_1M_kcal_mol", "PENDING"),
                       }
                       if st.startswith("TS"):
-                          st_entry["active_atom_indices"] = _infer_active_pair(st)
+                          act_pair, act_src = _infer_active_pair(st)
+                          st_entry["active_atom_indices"] = act_pair
+                          st_entry["active_atom_indices_source"] = act_src
                       rxn_export_states[st] = st_entry
 
           rxn_export_manifest = {
@@ -341,8 +347,8 @@ jobs:
               "multiplicity": mult,
               "solvent_name": os.environ["SOLVENT_NAME"],
               "temp_k": float(os.environ["TEMP_K"]),
-              "standard_state": results_data.get("standard_state", "1M_solution"),
-              "standard_state_shift_1atm_to_1M_kcal_mol": results_data.get("standard_state_shift_1atm_to_1M_kcal_mol", 1.8944),
+              "standard_state": results_data.get("standard_state", "PENDING"),
+              "standard_state_shift_1atm_to_1M_kcal_mol": results_data.get("standard_state_shift_1atm_to_1M_kcal_mol", "PENDING"),
               "downstream_tier4b_method": "ORCA 7.0.0 DLPNO-CCSD(T1) TightPNO/2026 aug-cc-pVTZ + CPS(6/7) + SMD (Ruling 3b, GEK nugget >= 0.15 kcal/mol)",
               "stationary_points": rxn_export_states,
           }

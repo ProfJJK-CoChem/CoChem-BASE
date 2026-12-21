@@ -409,14 +409,14 @@
     },
     {
       "path": "examples/student_inputs/chem312_team1_nas_rxn/reactant.xyz",
-      "sha256": "a5929ce9d147b755a99310b57bce05418a5dc7174308df70e4f00e90b7021a89",
+      "sha256": "44d2d62616744125911ca484716e8abdaf482a7b88a467b8f2767f24bbf35b76",
       "purpose": "CHEM 312 Team 1 neutral acid-shuttle NAS (Q=0, M=1) reactant starting coordinates for 06_aimnet2_neb_pyscf_rxn_profile.yml.",
       "provenance_status": "repository_teaching_input",
       "provenance": "CHEM 312 Research Matrix v1.2.0 neutral Q=0 Week-10 NAS starter reactant coordinates. AIMNet2 and PySCF compute all energies live."
     },
     {
       "path": "examples/student_inputs/chem312_team1_nas_rxn/product.xyz",
-      "sha256": "5853e5b367ba01dd86bddff8a6b96f7d854ec7f5b7b4fd318b000fe59a0bea8e",
+      "sha256": "4f2a21b090c25fc50428f113363ce74cfcbff75ee9d3bef4386391f32903a4f1",
       "purpose": "CHEM 312 Team 1 neutral acid-shuttle NAS (Q=0, M=1) product starting coordinates for 06_aimnet2_neb_pyscf_rxn_profile.yml.",
       "provenance_status": "repository_teaching_input",
       "provenance": "CHEM 312 Research Matrix v1.2.0 neutral Q=0 Week-10 NAS starter product coordinates. AIMNet2 and PySCF compute all energies live."

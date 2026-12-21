@@ -15,6 +15,12 @@ import hashlib
 import json
 from pathlib import Path
 import re
+import sys
+
+SCRIPTS_DIR = Path(__file__).resolve().parent
+if str(SCRIPTS_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPTS_DIR))
+import fact_ledger  # noqa: E402
 
 EMAIL_RE = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
 CU_ANUM_RE = re.compile(r"\bA\d{8}\b")
@@ -24,9 +30,9 @@ FORBIDDEN_SUFFIXES = (".gbw", ".exe", ".dll", ".so", ".chk", ".tmp")
 def stage_release_candidate(team_id: str, results_dir: Path, fact_ledger_path: Path, out_dir: Path) -> dict[str, object]:
     if not fact_ledger_path.is_file():
         raise FileNotFoundError(f"Missing verified FactLedger JSON: {fact_ledger_path}")
-    ledger = json.loads(fact_ledger_path.read_text(encoding="utf-8"))
-    if ledger.get("schema") != "cochem.fact-ledger/1":
-        raise ValueError("Invalid FactLedger schema.")
+    # Fail-closed cryptographic verification of FactLedger seal and all hashed on-disk artifacts
+    verified_receipt = fact_ledger.verify_fact_ledger(fact_ledger_path)
+    verified_ledger_sha = str(verified_receipt["ledger_content_sha256"])
 
     out_dir.mkdir(parents=True, exist_ok=True)
     checksums: dict[str, str] = {}
@@ -55,7 +61,7 @@ def stage_release_candidate(team_id: str, results_dir: Path, fact_ledger_path: P
         f"- **Home Institution:** Cumberland University (Dr. Joshua J. Klaassen)\n"
         f"- **CP-FTMW Collaborator:** Tennessee Tech University (Dr. Ranil M. Gurusinghe)\n"
         f"- **Course / Matrix Alignment:** `CHEM312` · `cochem-cure-research-matrix/1.2.0` (`CELL-11`)\n"
-        f"- **FactLedger Content SHA-256:** `{ledger.get('ledger_content_sha256', 'PENDING')}`\n"
+        f"- **FactLedger Content SHA-256 (Verified):** `{verified_ledger_sha}`\n"
         f"- **Audited Artifact Count:** `{len(checksums)}` zero-PII open-data files (`CC-BY-4.0` data / `Apache-2.0` scripts)\n"
         f"- **Downstream Pipeline Target:** Zenodo DataCite DOI (`10.5281/zenodo.*`) -> CoChem Zotero Group Library (`dataset` item + BetterBibTeX key)\n"
     )
@@ -69,7 +75,8 @@ def stage_release_candidate(team_id: str, results_dir: Path, fact_ledger_path: P
         "license": "CC-BY-4.0",
         "home_institution": "Cumberland University",
         "collaborator_institution": "Tennessee Tech University",
-        "fact_ledger_sha256": ledger.get("ledger_content_sha256"),
+        "fact_ledger_verified": True,
+        "fact_ledger_sha256": verified_ledger_sha,
         "artifact_count": len(checksums),
         "betterbibtex_citekey_stub": f"klaassen2027_chem312_{team_id.lower()}_zenodo",
     }

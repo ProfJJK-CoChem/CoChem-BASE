@@ -34,8 +34,14 @@ def build_purity_card(
 ) -> dict[str, object]:
     if product_mass_g <= 0 or total_input_mass_g < product_mass_g:
         raise ValueError("Require 0 < product_mass_g <= total_input_mass_g for Green E-factor calculation.")
-    if team_id.upper() == "TEAM_02" and "etac" in solvent_lock.lower() or "ethyl_acetate" in solvent_lock.lower():
-        raise ValueError("TEAM_02_SOLVENT_LOCK_VIOLATION: Ethyl acetate co-elutes at 2.85 min; use HPLC-grade Methanol.")
+    solv_norm = solvent_lock.strip().lower()
+    if team_id.upper() == "TEAM_02":
+        if "etac" in solv_norm or "ethyl_acetate" in solv_norm or "ethyl acetate" in solv_norm:
+            raise ValueError("TEAM_02_SOLVENT_LOCK_VIOLATION: Ethyl acetate co-elutes at 2.85 min; use HPLC-grade Methanol.")
+        if not ("hplc" in solv_norm and ("meoh" in solv_norm or "methanol" in solv_norm)):
+            raise ValueError(
+                f"TEAM_02_SOLVENT_LOCK_VIOLATION: TEAM_02 requires HPLC-grade Methanol (e.g. 'HPLC_MeOH'), got {solvent_lock!r}."
+            )
     waste_mass_g = max(0.0, total_input_mass_g - product_mass_g)
     e_factor = round(waste_mass_g / product_mass_g, 4)
 
@@ -64,7 +70,7 @@ def build_purity_card(
             "gcms_area_purity_pct": round(gcms_purity_pct, 2),
             "solvent_wash_lock": solvent_lock,
             "sieve_polished_water_ppm": round(water_ppm, 2),
-            "passes_ftmw_50ppm_dry_gate": bool(water_ppm <= 50.0),
+            "passes_ftmw_50ppm_dry_gate": bool(water_ppm < 50.0),
             "parent_ion_mz": round(parent_mz, 3),
             "isotopologue_ion_mz": round(isotopologue_mz, 3) if isotopologue_mz is not None else None,
             "observed_delta_mz": observed_delta,

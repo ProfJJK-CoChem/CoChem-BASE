@@ -406,7 +406,7 @@ def test_module_distribution_manifest_has_verified_adapters_and_passes_loader() 
         "torq": ("torq_provider", "cochem_torq.ecosystem:module_provider", "f5274044493095486b334b0b9212a47b9a6220c5"),
         "geom": ("geom_provider", "cochem_geom.provider:geom_provider", "51511989945cb62a2b245adc811b13a6073f2f80"),
         "spyfy": ("spyfy_provider", "cochem_spyfy.module_provider:spyfy_provider", "4372dbf448471d8bc7b51feb0bbf7d7a53f400d5"),
-        "kinetic": ("kinetic_provider", "cochem_kinetic.provider:kinetic_provider", "311cd5416a45cd4f376a9fe814037fb998790d1b"),
+        "kinetic": ("kinetic_provider", "cochem_kinetic.provider:kinetic_provider", "5aee52b4580d7a796645e51cc6c55fe3130eb205"),
         "scribe": ("scribe_provider", "cochem_scribe.provider:scribe_provider", "8ca3b2b55b284bf9217b7a57eafa300047d9defc"),
     }
     assert "spycfit" not in modules
@@ -466,7 +466,7 @@ def test_p8_student_qualification_fixes_devcontainer_workflows_and_examples() ->
     wf06_raw = (REPO_ROOT / ".github" / "workflows" / "06_aimnet2_neb_pyscf_rxn_profile.yml").read_text(encoding="utf-8")
     wf06 = yaml.safe_load(wf06_raw)
     wf06_inputs = wf06.get("on", wf06.get(True))["workflow_dispatch"]["inputs"]
-    assert "311cd5416a45cd4f376a9fe814037fb998790d1b" in wf06_raw
+    assert "5aee52b4580d7a796645e51cc6c55fe3130eb205" in wf06_raw
     assert "6eade693af" not in wf06_raw
     assert wf06_inputs["input_dir"]["default"] == "examples/student_inputs/chem312_team4_rxn"
     assert wf06_inputs["dft_basis"]["default"] == "def2-TZVPP"
@@ -505,7 +505,7 @@ def test_qa_r2_rxn_profile_2endpoint_workstation_default_seal_and_vdw_guide(tmp_
     wf06 = yaml.safe_load(wf06_raw)
     wf06_inputs = wf06.get("on", wf06.get(True))["workflow_dispatch"]["inputs"]
     assert wf06_inputs["target_continuation"]["default"] == "workstation"
-    assert "311cd5416a45cd4f376a9fe814037fb998790d1b" in wf06_raw
+    assert "5aee52b4580d7a796645e51cc6c55fe3130eb205" in wf06_raw
     assert 'for required in ("R.xyz", "Int_tet.xyz", "P.xyz")' not in wf06_raw
 
     steps = {step.get("name"): step.get("run", "") for step in wf06["jobs"]["rxn_profile"]["steps"]}
@@ -612,7 +612,7 @@ def test_qa_r2_rxn_profile_2endpoint_workstation_default_seal_and_vdw_guide(tmp_
     assert rec_3pt["n_imaginary_modes"] == 1
     assert rec_3pt["candidate_count"] == 3
     assert rec_3pt["metadata"]["pathway_mode"] == "elementary_3pt"
-    assert rec_3pt["metadata"]["kinetic_revision"] == "311cd5416a45cd4f376a9fe814037fb998790d1b"
+    assert rec_3pt["metadata"]["kinetic_revision"] == "5aee52b4580d7a796645e51cc6c55fe3130eb205"
     for member in ("ts_polished.xyz", "results.json", "stationary_table.md", "neb_path.xyz", "irc_path.xyz", "manifest_sha256.json"):
         assert member in rec_3pt["files_sha256"]
 

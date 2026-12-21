@@ -99,7 +99,7 @@ jobs:
           "$py" -m pip install -c "$RUNNER_TEMP/cpu-constraints.txt" --extra-index-url https://download.pytorch.org/whl/cpu \
             'aimnet>=0.2.0' 'ase>=3.22.0' 'sella>=2.3.0' 'pyscf==2.14.0' 'pyscf-dispersion>=1.0.0'
           "$py" -m pip install -c "$RUNNER_TEMP/cpu-constraints.txt" --extra-index-url https://download.pytorch.org/whl/cpu \
-            'git+https://github.com/ProfJJK-CoChem/CoChem-KINETIC.git@311cd5416a45cd4f376a9fe814037fb998790d1b'
+            'git+https://github.com/ProfJJK-CoChem/CoChem-KINETIC.git@5aee52b4580d7a796645e51cc6c55fe3130eb205'
           "$py" -c 'import torch; assert torch.version.cuda is None'
           "$py" - <<'PY'
           from cochem_kinetic import rxn_profile
@@ -464,7 +464,7 @@ jobs:
               "input_mode": input_mode,
               "primary_ts_state": ts_state,
               "dft_basis": os.environ["DFT_BASIS"],
-              "kinetic_revision": "311cd5416a45cd4f376a9fe814037fb998790d1b",
+              "kinetic_revision": "5aee52b4580d7a796645e51cc6c55fe3130eb205",
               "home_institution": "Cumberland University",
               "rxn_export_schema": "cochem.rxn-export/1",
               **traj_meta,

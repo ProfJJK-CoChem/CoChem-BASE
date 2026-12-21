@@ -7,7 +7,8 @@ course:
   institution: "Cumberland University"
   course_code: "CHEM 312L"
   collaborator_institution: "Tennessee Tech University"
-  lms_submission: "Canvas"
+  lms_submission: "Canvas (M1-M4 PDFs) + Seat-L Weekly Friday 17:00 CT Google Drive Folder (W01-W15 Zero-PII Bundles)"
+  project_lead_seat: "SEAT-L"
   atr_resolution_cm1: 0.5
   ai_usage_log: "AI_Usage_Log.md"
 

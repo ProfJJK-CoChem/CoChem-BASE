@@ -8,18 +8,18 @@ This is your **single end-to-end guide** from Day 1 through Milestone 4 (`M1`–
 > - **Public Fork Required (Actions Quota Warning):** Every CHEM 312L student clicks **Fork** on [`ProfJJK-CoChem/CoChem-BASE`](https://github.com/ProfJJK-CoChem/CoChem-BASE), keeps visibility **Public**, and keeps the repository name **`CoChem-BASE`**. Public forks get unlimited free GitHub Actions minutes and are required by **M1 Rubric C4**. Do **not** create a private repo for CHEM 312L: GitHub Free limits private repositories to **2,000 runner-minutes/month**, and a single 10-atom 6-shard GVPT2 run (`05_gvpt2_6shard_anharmonic.yml`) consumes **~310 runner-minutes** (~15.5% of the monthly private quota; plus ~41 runner-min for BSSE and ~81 runner-min for Week 10 NAS).
 > - **100% Browser GitHub Actions + GitHub Codespaces (Zero Local Installs, Zero Licenses):** CHEM 312L runs entirely in your personal GitHub account using **GitHub Actions** (4-thread CPU runners) and **GitHub Codespaces** with open-source engines only (`PySCF 2.14.0`, `xTB`, `CREST 3.0.2`, `AIMNet2`, `CoChem-KINETIC`, `calpgm spcat/spfit`). Students never install local Python/WSL, never touch external cloud GPU notebooks, never use licensed programs (`ORCA`/`CFOUR`), and never enter API tokens.
 > - **Validated Method Matrix v4 DFT Defaults:** Use **`B3LYP-D3BJ`** or **`r2SCAN-D4`** for geometry optimizations and 6-shard Barone GVPT2 (`timeout: 300 min/shard`, `OMP_NUM_THREADS=4`), and **`wB97M-V`** / **`wB97X-V`** (range-separated hybrid DFT with VV10 nonlocal correlation; Guard G7 blocks VV10 + D3/D4 double-counting) for 3-leg counterpoise BSSE and PCM reaction barrier single points.
-> - **Canvas (Milestone PDFs) + CU FERPA Grading Portal Tab `5. CompChem Lab` (Calculation Bundles & Verified Returns):** Every Milestone PDF (`M1`–`M4`) goes to your **Canvas** assignment, and your verified zero-PII `cochem.student-handoff/2` `.zip` calculation bundles (`<= 16 MiB`) and `CoChem-ORACLE` verified return downloads go through **CU FERPA Grading Portal -> Tab `5. CompChem Lab`** (`CoChem-ORACLE` zero-LLM Student Data Auditing Model checks provenance digests).
+> - **Canvas (Milestone PDFs) + Seat-L Weekly Friday Google Drive Intake (`W01`–`W15`, Zero-PII Calculation Bundles & Agent Coaching Cards):** Every Milestone PDF (`M1`–`M4`) goes to your **Canvas** assignment, and your verified zero-PII `cochem.student-handoff/2` `.zip` calculation bundles (`<= 16 MiB`) and `CoChem-ORACLE` verified return downloads go through **Seat-L Linked Weekly Google Drive Folder (`TEAM_0X/W01..W15`)** (`CoChem-ORACLE` zero-LLM Student Data Auditing Model checks provenance digests).
 > - **Standardized Lab Conventions:** Nicolet iS50 diamond ATR-FTIR spectra are recorded at **`0.5 cm^-1` resolution** (`n_1 = 2.417`, `45.0 deg`). Your AI disclosure log is **`AI_Usage_Log.md`** (starter template already committed at the root of your fork).
 
 ---
 
-## Plain-English Organic Chemistry 2 Professor Handoff Box (CU FERPA Grading Portal -> Tab `5. CompChem Lab`)
+## Plain-English Organic Chemistry 2 Professor Handoff Box (Seat-L Linked Weekly Google Drive Folder (`TEAM_0X/W01..W15`))
 
 - **What you submit:**
   1. Upload your Milestone PDF (with your clickable public-fork GitHub Actions Run URL, Commit SHA, `FactLedger` SHA-256, and `AI_Usage_Log.md`) to your **Canvas assignment**.
-  2. Sign in to the **CU FERPA Grading Portal** (CU SSO, Access Key, or Magic-QR), open **Tab `5. CompChem Lab`**, and upload your verified zero-PII `cochem.student-handoff/2` `.zip` calculation bundle (`<= 16 MiB`) under your assigned lab team. *(Never put student names, emails, or Canvas IDs inside the `.zip`.)*
-- **What Cloud Pipeline 5.0.0 + your professor does with it (in Organic Chemistry 2 terms):** Verifies your SHA-256 hashes, scans your bundle in an isolated zero-PII sandbox, and runs high-precision canonical coupled-cluster calculations (`CCSD` / `CCSD(T)` — `DLPNO-CCSD(T)` is banned under Pipeline 5.0.0) and `ORCA 6.1.1` / Colab GPU refinements on Cumberland's department and cloud research compute using your verified 3D structures to pin down subtle hydrogen-bond strengths, exact transition-state barrier heights, and microwave rotational constants too demanding for free classroom runners.
-- **What comes back to your team:** Graded Canvas rubric feedback, your **`CoChem-ORACLE` verified return package** (`<handle>__VERIFIED_RETURN.zip`, `.sha256`, and HMAC receipt—available to download directly in **CU FERPA Grading Portal -> Tab `5. CompChem Lab`** for every team member), the unblinded Week 12 research-grade reference key, and the Tennessee Tech University CP-FTMW spectroscopy collaborator's experimental rotational comparison for your M3/M4 report and poster.
+  2. Your team's **Project Lead (`Seat L`)** runs `python scripts/lead_preflight_signoff.py` (verifying your `targets/TEAM_0X_TargetCard.json` guardrails and distinct 8-pillar teammate Git commit SHAs) and uploads the zero-PII `TEAM_0X_W<NN>_<sha8>.zip` + `.sha256` bundle by **Friday 17:00 CT** to your team's linked Google Drive intake folder. *(Never put student names, emails, or Canvas IDs inside the `.zip`.)*
+- **What CoChem Pipeline 6.0.0 + your professor does with it (in Organic Chemistry 2 terms):** Verifies your SHA-256 hashes, scans your bundle in an isolated zero-PII sandbox, and runs high-precision canonical coupled-cluster calculations (Track-A gas-phase FTMW VdW surfaces use canonical `CCSD(T)-F12/RI` where `DLPNO-CCSD(T)` remains strictly banned under EXIT 408; Track-B 20–40 atom covalent NAS reaction surfaces use Ruling `3b` `DLPNO-CCSD(T1)/TightPNO/2026 + CPS(6/7) + SMD`) and `ORCA 7.0.0` (CUDA 13) / Colab GPU refinements on Cumberland's department and cloud research compute using your verified 3D structures to pin down subtle hydrogen-bond strengths, exact transition-state barrier heights, and microwave rotational constants too demanding for free classroom runners.
+- **What comes back to your team:** Graded Canvas rubric feedback, your **`CoChem-ORACLE` verified return package** (`<handle>__VERIFIED_RETURN.zip`, `.sha256`, and HMAC receipt—available to download directly in **Seat-L Linked Weekly Google Drive Folder (`TEAM_0X/W01..W15`)** for every team member), the unblinded Week 12 research-grade reference key, and the Tennessee Tech University CP-FTMW spectroscopy collaborator's experimental rotational comparison for your M3/M4 report and poster.
 
 ---
 
@@ -249,5 +249,47 @@ python student/handoff.py path/to/CoChem-bundle.zip \
 3. `python scripts/fact_ledger.py --verify results/FactLedger.json` prints `"verified": true`.
 4. `python student/handoff.py bundle.zip --sidecar bundle.zip.sha256 --stage ./received` exits `0`.
 5. `AI_Usage_Log.md` is updated, committed, and attached/included.
-6. Milestone PDF is uploaded to your **Canvas** assignment, and your verified zero-PII `.zip` calculation bundle (`<= 16 MiB`) is uploaded to **CU FERPA Grading Portal -> Tab `5. CompChem Lab`** under your assigned lab team (where you will also download your `CoChem-ORACLE` verified return package).
+6. Milestone PDF is uploaded to your **Canvas** assignment, and your verified zero-PII `.zip` calculation bundle (`<= 16 MiB`) is uploaded to **Seat-L Linked Weekly Google Drive Folder (`TEAM_0X/W01..W15`)** under your assigned lab team (where you will also download your `CoChem-ORACLE` verified return package).
 7. Your GitHub Codespace is **stopped** at [github.com/codespaces](https://github.com/codespaces).
+
+---
+
+## Seat-L Project Lead, Weekly 8-Pillar Role Rotation & Friday Google Drive Checkpoints (`W01`–`W15`)
+
+1. **Group Project Lead (`Seat L` — Fixed All Semester, Ruling `6a`):** Selected in Week 1 by merit application (`10%` Leadership/Cross-Pillar Integration rubric component; first-student co-author priority on Track-A FTMW + anchor co-author seat on Track-B Paper B1/B2). `Seat L` tutors rotating teammates, verifies cross-pillar bridges ($\Delta\nu_{\text{C=O}} \leftrightarrow k_\sigma$ and `rxn_export_v1` `TS1`/`TS2` modes), and holds the **sole check-off and Friday `17:00 CT` Google Drive upload seat** (`scripts/lead_preflight_signoff.py`).
+2. **Weekly All-Hands 8-Pillar Rotation (Weeks 2–13):** Every student rotates across all 8 pillars (2 paired pillars per 2-week block): **(1)** Synthesis & Isotopologues, **(2)** Purification & `< 50 ppm` $\text{H}_2\text{O}$ Polishing, **(3)** Spectroscopy & Split GC-MS Metrology (CU or TTU contingency), **(4)** Literature & Benchmarks, **(5)** Computational Chemistry, **(6)** Scientific Writing, **(7)** Chemical Safety, Green E-Factor & Sample-Chain QA (`scripts/purity_efactor_card.py`), and **(8)** Data Provenance & Zenodo/Zotero Open-Data Packaging (`scripts/stage_si_archive_candidate.py`).
+3. **Two-Tier Target Guardrails (`targets/TEAM_01..06_TargetCard.json`):** Check your assigned `TEAM_0X_TargetCard.json` before running workflows so your molecular formula, formal charge $Q$, multiplicity $2S+1$, isotopic site (`+1 Da` `DCOOR` on Teams 1–3; `+4 Da` $d_4$-EC on Team 6), and Week-10 NAS reacting atom-pair indices match 100%.
+4. **Coaching Weeks vs. Compute-Trigger Weeks:** Every Friday drop returns an automated zero-PII `TEAM_0X_W<NN>_FEEDBACK.md` Coaching Card (`G0`–`G5` pre-flight check). Passing bundles on **`W03` (`M1`)**, **`W07` (`M2`/`GVPT2`)**, **`W10`–`W11` (`M3` + `rxn_export_v1`)**, and **`W13`–`W14` (`M4` SPCAT + Zenodo SI Candidate)** automatically trigger CoChem Pipeline 6.0.0 (`PW-04` 4-Tier Colab GPU + `PW-06` AETHERDESK / `PW-05` Ruling `4c` Spot Pool) and emit offline `PW-12` Canvas Gradebook CSV scores.
+5. **ICMJE Co-Authorship & 7-Day Dual-Channel Revision SLA + Zenodo/Zotero Archival:** Optional post-semester journal co-authorship requires all 4 ICMJE criteria plus the Week-14 offline opt-in contract (personal non-`.edu` email + SMS cell phone + ORCID iD, **7-calendar-day** response SLA with a **10-day** Finals/Dec-holiday buffer; unresponsiveness converts credit to a named CRediT Acknowledgement prior to submission). Final audited datasets are compressed and archived to **Zenodo** (permanent `10.5281/zenodo.*` DOI) and synced into the **CoChem Zotero Group Library**.
+
+```bash
+# Pillar 7: Build Purity Card 1/2 & Green E-Factor JSON
+python scripts/purity_efactor_card.py \
+  --team-id TEAM_02 \
+  --card-kind purity_card_1 \
+  --product-mass-g 0.385 \
+  --total-input-mass-g 1.420 \
+  --gcms-purity-pct 98.7 \
+  --gcms-site CU_or_TTU_Split_GCMS \
+  --solvent-lock HPLC_MeOH \
+  --water-ppm 38.0 \
+  --parent-mz 110.0 \
+  --output-json results/PurityCard1_GCMS_ATR.json
+
+# Pillar 8 (Week 14): Stage Zenodo/Zotero SI Release Candidate
+python scripts/stage_si_archive_candidate.py \
+  --team-id TEAM_02 \
+  --results-dir results \
+  --fact-ledger results/FactLedger.json \
+  --output-dir results/si_release_candidate_v1
+
+# Seat L (Every Friday by 17:00 CT): Verify TargetCard + 8-Pillar Commits & Seal Weekly Bundle
+python scripts/lead_preflight_signoff.py \
+  --team-id TEAM_02 \
+  --week-id W10 \
+  --target-card targets/TEAM_02_TargetCard.json \
+  --bundle-zip results/CoChem-bundle.zip \
+  --pillar-commit PILLAR-5-COMPUTATIONAL=0b2947a62f4dead2c2ccb1a3d90054d364291e37 \
+  --pillar-commit PILLAR-8-PROVENANCE-ARCHIVAL=356a34a20963e1df19bc3a37de699d71882afd27 \
+  --output-dir results/weekly_drive_ready
+```

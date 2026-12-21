@@ -18,7 +18,7 @@ without any local installation.
 | **CHEM 312L Organic Chemistry II Lab (Cumberland University)** | Click **Fork** near the top right | Keep visibility **Public** · Keep name **`CoChem-BASE`** *(gives unlimited free GitHub Actions minutes; required by M1 Rubric C4)* | **[`student/CHEM312L_STEP_BY_STEP_GUIDE.md`](student/CHEM312L_STEP_BY_STEP_GUIDE.md)** |
 | **CHEM 490 Directed Research (Cumberland University)** | Click **Use this template → Create a new repository** | **Private** · Name `CoChem-[target-molecule]` | **[`student/CHEM490_STEP_BY_STEP_GUIDE.md`](student/CHEM490_STEP_BY_STEP_GUIDE.md)** |
 
-> **Course Rule (CHEM 312L & CHEM 490):** **Students do NOT install local Python/WSL, do NOT use Google Colab directly, Classroom50, or personal ORCA Forum licenses, and never enter API tokens.** Open-source engines (`PySCF 2.14.0`, `xTB`, `CREST 3.0.2`, `AIMNet2`, `TOPOS`, `BENCH`, `TORQ`, `GEOM`, `SCRIBE`, `spfit`/`spcat`, plus optional `CoChem-SPYFY`) run in your **GitHub Codespace** and **GitHub Actions** using validated **Method Matrix v4** defaults (`B3LYP-D3BJ`, `r2SCAN-D4`, `wB97M-V`, `wB97X-V`; Guard G7 blocks VV10 + D3/D4 double-counting). Optional `ORCA 6.1.1` / canonical `CCSD`/`CCSD(T)` / `VPT2` jobs (`DLPNO-CCSD(T)` is banned under Pipeline 5.0.0) are run by Dr. Klaassen on Cumberland University's department research computers via the Student ↔ Professor Handoff. `CoChem-ORACLE` is the zero-LLM Student Data Auditing Model.
+> **Course Rule (CHEM 312L & CHEM 490):** **Students do NOT install local Python/WSL, do NOT use Google Colab directly, Classroom50, or personal ORCA Forum licenses, and never enter API tokens.** Open-source engines (`PySCF 2.14.0`, `xTB`, `CREST 3.0.2`, `AIMNet2`, `TOPOS`, `BENCH`, `TORQ`, `GEOM`, `SCRIBE`, `spfit`/`spcat`, plus optional `CoChem-SPYFY`) run in your **GitHub Codespace** and **GitHub Actions** using validated **Method Matrix v4** defaults (`B3LYP-D3BJ`, `r2SCAN-D4`, `wB97M-V`, `wB97X-V`; Guard G7 blocks VV10 + D3/D4 double-counting). Optional `ORCA 7.0.0 (CUDA 13)` / canonical `CCSD`/`CCSD(T)` / `VPT2` jobs (`DLPNO-CCSD(T)` is banned on VdW conformers/surfaces under Pipeline 6.0.0 EXIT 408; Ruling 3b permits `DLPNO-CCSD(T1) TightPNO/2026 + CPS(6/7)` strictly on 20-40 atom Track-B covalent NAS surfaces) are run by Dr. Klaassen on Cumberland University's department research computers via the Student ↔ Professor Handoff. `CoChem-ORACLE` is the zero-LLM Student Data Auditing Model.
 
 ---
 
@@ -93,7 +93,7 @@ with **Tennessee Tech University** (external CP-FTMW microwave spectroscopy
 collaborator) supports an open-engine public-fork CURE route covering
 `H, B, C, N, O, F, Si, P, S, Cl, Br`, charges `-2..+2`, multiplicities `1..3`, up
 to 64 atoms, and 256 conformer/trajectory frames. (Separate private/template
-research projects for CHEM 490 also support optional ORCA 6.1.1, CFOUR, SPFIT,
+research projects for CHEM 490 also support optional ORCA 7.0.0 (CUDA 13), CFOUR, SPFIT,
 and SPCAT workflows via the Student ↔ Professor Handoff.)
 
 ### How to Submit to Your Professor (Plain-English Organic Chemistry 2 Handoff)

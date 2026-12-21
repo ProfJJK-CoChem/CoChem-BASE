@@ -401,12 +401,12 @@ def test_module_distribution_manifest_has_verified_adapters_and_passes_loader() 
     manifest = manage_modules.load_manifest()
     modules = manifest["modules"]
     expected = {
-        "bench": ("bench_provider", "cochem_bench.provider:bench_provider", "b903ca63713deba093edce57afd9ffd94d1e9564"),
+        "bench": ("bench_provider", "cochem_bench.provider:bench_provider", "97485f0ffb48e86438ba903c598f11c6505cc073"),
         "topos": ("topos_provider", "topos.base_provider:provider", "b2ad5fc3dec6097a91f121ca8e65261ac4775b5a"),
         "torq": ("torq_provider", "cochem_torq.ecosystem:module_provider", "f5274044493095486b334b0b9212a47b9a6220c5"),
-        "geom": ("geom_provider", "cochem_geom.provider:geom_provider", "9935c513a455ab1f3f9615162bc1671626ff15ce"),
+        "geom": ("geom_provider", "cochem_geom.provider:geom_provider", "51511989945cb62a2b245adc811b13a6073f2f80"),
         "spyfy": ("spyfy_provider", "cochem_spyfy.module_provider:spyfy_provider", "4372dbf448471d8bc7b51feb0bbf7d7a53f400d5"),
-        "kinetic": ("kinetic_provider", "cochem_kinetic.provider:kinetic_provider", "f872d7d35e9dd4b7035013b2233619bc4b184ad3"),
+        "kinetic": ("kinetic_provider", "cochem_kinetic.provider:kinetic_provider", "311cd5416a45cd4f376a9fe814037fb998790d1b"),
         "scribe": ("scribe_provider", "cochem_scribe.provider:scribe_provider", "8ca3b2b55b284bf9217b7a57eafa300047d9defc"),
     }
     assert "spycfit" not in modules
@@ -466,7 +466,7 @@ def test_p8_student_qualification_fixes_devcontainer_workflows_and_examples() ->
     wf06_raw = (REPO_ROOT / ".github" / "workflows" / "06_aimnet2_neb_pyscf_rxn_profile.yml").read_text(encoding="utf-8")
     wf06 = yaml.safe_load(wf06_raw)
     wf06_inputs = wf06.get("on", wf06.get(True))["workflow_dispatch"]["inputs"]
-    assert "f872d7d35e9dd4b7035013b2233619bc4b184ad3" in wf06_raw
+    assert "311cd5416a45cd4f376a9fe814037fb998790d1b" in wf06_raw
     assert "6eade693af" not in wf06_raw
     assert wf06_inputs["input_dir"]["default"] == "examples/student_inputs/chem312_team4_rxn"
     assert wf06_inputs["dft_basis"]["default"] == "def2-TZVPP"
@@ -505,7 +505,7 @@ def test_qa_r2_rxn_profile_2endpoint_workstation_default_seal_and_vdw_guide(tmp_
     wf06 = yaml.safe_load(wf06_raw)
     wf06_inputs = wf06.get("on", wf06.get(True))["workflow_dispatch"]["inputs"]
     assert wf06_inputs["target_continuation"]["default"] == "workstation"
-    assert "f872d7d35e9dd4b7035013b2233619bc4b184ad3" in wf06_raw
+    assert "311cd5416a45cd4f376a9fe814037fb998790d1b" in wf06_raw
     assert 'for required in ("R.xyz", "Int_tet.xyz", "P.xyz")' not in wf06_raw
 
     steps = {step.get("name"): step.get("run", "") for step in wf06["jobs"]["rxn_profile"]["steps"]}
@@ -612,7 +612,7 @@ def test_qa_r2_rxn_profile_2endpoint_workstation_default_seal_and_vdw_guide(tmp_
     assert rec_3pt["n_imaginary_modes"] == 1
     assert rec_3pt["candidate_count"] == 3
     assert rec_3pt["metadata"]["pathway_mode"] == "elementary_3pt"
-    assert rec_3pt["metadata"]["kinetic_revision"] == "f872d7d35e9dd4b7035013b2233619bc4b184ad3"
+    assert rec_3pt["metadata"]["kinetic_revision"] == "311cd5416a45cd4f376a9fe814037fb998790d1b"
     for member in ("ts_polished.xyz", "results.json", "stationary_table.md", "neb_path.xyz", "irc_path.xyz", "manifest_sha256.json"):
         assert member in rec_3pt["files_sha256"]
 
@@ -858,17 +858,14 @@ def test_v2_handoff_chem311_course_id_and_atomic_cleanup_on_failed_verify(tmp_pa
     assert list(fail_out.glob("*.sha256")) == [], "Orphan .sha256 must be cleaned up when self-verify fails"
 
 
-def test_student_guides_route_chem312_and_chem490_to_cu_ferpa_portal() -> None:
-    """Guard CHEM 312 / CHEM 490 student guides against regressing to Shared Course Folder handoffs."""
-    for rel in (
-        "student/README.md",
-        "student/CHEM312L_STEP_BY_STEP_GUIDE.md",
-        "student/CHEM490_STEP_BY_STEP_GUIDE.md",
-    ):
-        text = (REPO_ROOT / rel).read_text(encoding="utf-8")
-        assert "CU FERPA Grading Portal" in text, f"{rel} missing CU FERPA Grading Portal handoff route"
-        assert "5. CompChem Lab" in text, f"{rel} missing Tab 5. CompChem Lab route"
-        assert "Cloud Pipeline 5.0.0" in text, f"{rel} missing Cloud Pipeline 5.0.0 reference"
-        assert "CoChem-ORACLE" in text, f"{rel} missing CoChem-ORACLE verified return reference"
-        assert "Shared Course Folder" not in text, f"{rel} regressed to legacy Shared Course Folder handoff"
+def test_student_guides_route_chem312_to_seat_l_weekly_drive_and_chem490_cleanly() -> None:
+    """Guard CHEM 312 Seat-L Weekly Friday Google Drive intake (Pipeline 6.0.0) and forbid legacy Shared Course Folder."""
+    g312 = (REPO_ROOT / "student" / "CHEM312L_STEP_BY_STEP_GUIDE.md").read_text(encoding="utf-8")
+    assert "Seat-L" in g312 and "lead_preflight_signoff.py" in g312
+    assert "CoChem Pipeline 6.0.0" in g312
+    assert "ORCA 7.0.0" in g312
+    assert "Zenodo" in g312 and "Zotero" in g312
+    assert "CoChem-ORACLE" in g312
+    for rel in ("student/README.md", "student/CHEM312L_STEP_BY_STEP_GUIDE.md", "student/CHEM490_STEP_BY_STEP_GUIDE.md"):
+        assert "Shared Course Folder" not in (REPO_ROOT / rel).read_text(encoding="utf-8")
 

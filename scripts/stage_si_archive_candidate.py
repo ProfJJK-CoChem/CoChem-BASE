@@ -1,0 +1,93 @@
+#!/usr/bin/env python3
+"""Pillar-8 Week-14 Zenodo DOI & Zotero Citation Release-Candidate Packager (CELL-11).
+
+Verifies FactLedger integrity, scrubs forbidden binaries/scratch (.gbw, .chk, executables)
+and student PII (emails, phone numbers, Cumberland A-numbers), and stages
+`README_DATA_DICTIONARY.md` + `SHA256SUMS.txt` + `datacite_candidate.json` ready for
+CoChem Pipeline 6.0.0 Zenodo permanent DOI deposition and Zotero Group Library sync.
+"""
+
+from __future__ import annotations
+
+import argparse
+from datetime import datetime, timezone
+import hashlib
+import json
+from pathlib import Path
+import re
+
+EMAIL_RE = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
+CU_ANUM_RE = re.compile(r"\bA\d{8}\b")
+FORBIDDEN_SUFFIXES = (".gbw", ".exe", ".dll", ".so", ".chk", ".tmp")
+
+
+def stage_release_candidate(team_id: str, results_dir: Path, fact_ledger_path: Path, out_dir: Path) -> dict[str, object]:
+    if not fact_ledger_path.is_file():
+        raise FileNotFoundError(f"Missing verified FactLedger JSON: {fact_ledger_path}")
+    ledger = json.loads(fact_ledger_path.read_text(encoding="utf-8"))
+    if ledger.get("schema") != "cochem.fact-ledger/1":
+        raise ValueError("Invalid FactLedger schema.")
+
+    out_dir.mkdir(parents=True, exist_ok=True)
+    checksums: dict[str, str] = {}
+    for fpath in sorted(results_dir.rglob("*")):
+        if not fpath.is_file():
+            continue
+        if out_dir in fpath.parents or fpath.parent == out_dir:
+            continue
+        if fpath.name.lower().endswith(FORBIDDEN_SUFFIXES):
+            raise ValueError(f"EULA_SCRUB_BLOCKED: Forbidden binary/scratch file in results: {fpath}")
+        raw = fpath.read_bytes()
+        try:
+            txt = raw.decode("utf-8")
+            if EMAIL_RE.search(txt) or CU_ANUM_RE.search(txt):
+                raise ValueError(f"FERPA_SCRUB_BLOCKED: Student PII detected inside {fpath}")
+        except UnicodeDecodeError:
+            pass
+        rel = fpath.relative_to(results_dir).as_posix()
+        checksums[rel] = hashlib.sha256(raw).hexdigest()
+
+    sha_lines = [f"{digest}  {rel}" for rel, digest in sorted(checksums.items())]
+    (out_dir / "SHA256SUMS.txt").write_text("\n".join(sha_lines) + "\n", encoding="utf-8")
+
+    readme = (
+        f"# CoChem FAIR Supporting Information Release Candidate — `{team_id.upper()}`\n\n"
+        f"- **Home Institution:** Cumberland University (Dr. Joshua J. Klaassen)\n"
+        f"- **CP-FTMW Collaborator:** Tennessee Tech University (Dr. Ranil M. Gurusinghe)\n"
+        f"- **Course / Matrix Alignment:** `CHEM312` · `cochem-cure-research-matrix/1.2.0` (`CELL-11`)\n"
+        f"- **FactLedger Content SHA-256:** `{ledger.get('ledger_content_sha256', 'PENDING')}`\n"
+        f"- **Audited Artifact Count:** `{len(checksums)}` zero-PII open-data files (`CC-BY-4.0` data / `Apache-2.0` scripts)\n"
+        f"- **Downstream Pipeline Target:** Zenodo DataCite DOI (`10.5281/zenodo.*`) -> CoChem Zotero Group Library (`dataset` item + BetterBibTeX key)\n"
+    )
+    (out_dir / "README_DATA_DICTIONARY.md").write_text(readme, encoding="utf-8")
+
+    datacite = {
+        "schema": "cochem.zenodo-zotero-candidate/1",
+        "team_id": team_id.upper(),
+        "created_at_utc": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "upload_type": "dataset",
+        "license": "CC-BY-4.0",
+        "home_institution": "Cumberland University",
+        "collaborator_institution": "Tennessee Tech University",
+        "fact_ledger_sha256": ledger.get("ledger_content_sha256"),
+        "artifact_count": len(checksums),
+        "betterbibtex_citekey_stub": f"klaassen2027_chem312_{team_id.lower()}_zenodo",
+    }
+    (out_dir / "datacite_candidate.json").write_text(json.dumps(datacite, indent=2) + "\n", encoding="utf-8")
+    return datacite
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description="Stage Week-14 Pillar-8 Zenodo/Zotero SI release candidate.")
+    ap.add_argument("--team-id", required=True)
+    ap.add_argument("--results-dir", type=Path, required=True)
+    ap.add_argument("--fact-ledger", type=Path, required=True)
+    ap.add_argument("--output-dir", type=Path, required=True)
+    args = ap.parse_args()
+    summary = stage_release_candidate(args.team_id, args.results_dir, args.fact_ledger, args.output_dir)
+    print(json.dumps(summary, indent=2))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

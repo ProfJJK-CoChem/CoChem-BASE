@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Cryptographic L1-L3 SHA-256 FactLedger Builder & Fail-Closed Verifier.
 
-CHEM 312 Module 4 (Tennessee Tech University) — Builds and verifies `FactLedger.json`
+CHEM 312 Module 4 (Cumberland University — partnering with Tennessee Tech University CP-FTMW Collaborator) — Builds and verifies `FactLedger.json`
 and `FactLedger.md` across the three provenance tiers:
   - L1 (Primary / Raw Evidence): raw QM outputs, XYZ geometries, `handoff.json`,
     Pickett `.var`/`.int`/`.cat` decks, `bsse_counterpoise.json`,

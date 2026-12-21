@@ -115,8 +115,12 @@ def get_allowed_course_ids() -> tuple[str, ...]:
     except Exception:
         return V2_ALLOWED_COURSE_IDS
 
+DEFAULT_HOME_INSTITUTION = "Cumberland University"
 DEFAULT_COLLABORATOR_INSTITUTION = "Tennessee Tech University"
-ALLOWED_COLLABORATOR_INSTITUTIONS: tuple[str, ...] = (DEFAULT_COLLABORATOR_INSTITUTION,)
+ALLOWED_COLLABORATOR_INSTITUTIONS: tuple[str, ...] = (
+    DEFAULT_COLLABORATOR_INSTITUTION,
+    "Cumberland University — Tennessee Tech University CP-FTMW Collaborator",
+)
 
 _HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
 _HEX40_RE = re.compile(r"^[0-9a-f]{40}$")

@@ -1,0 +1,128 @@
+{
+  "schema": "cochem.student-target-card/1",
+  "course_id": "CHEM312",
+  "term": "2027SP",
+  "team_id": "TEAM_05",
+  "family": "Family_B_Battery_Carbonates (Paper B2)",
+  "iupac_name": "4-methyl-1,3-dioxolan-2-one (propylene carbonate, PC)",
+  "monomer_guardrails": {
+    "canonical_smiles": "CC1COC(=O)O1",
+    "inchikey_connectivity_14": "RUOJZAUFBMNUDX",
+    "hill_formula": "C4H6O3",
+    "n_atoms_total": 13,
+    "n_heavy_atoms": 7,
+    "element_counts": {
+      "C": 4,
+      "H": 6,
+      "O": 3
+    },
+    "charge": 0,
+    "multiplicity": 1
+  },
+  "isotopologue_guardrails": {
+    "label": "PC...D2O / HOD heterodimer isotopic substitution control",
+    "hill_formula": "C4H6O3",
+    "deuterium_count": 0,
+    "expected_parent_mass_shift_da": 0,
+    "ame2020_parent_mass_u": 102.031694,
+    "ame2020_isotopologue_mass_u": 102.031694
+  },
+  "vdw_1to1_complex_guardrails": [
+    {
+      "partner_id": "H2O",
+      "complex_label": "PC...H2O",
+      "monomer_a_atoms": 13,
+      "complex_n_atoms_total": 16,
+      "complex_element_counts": {
+        "C": 4,
+        "H": 8,
+        "O": 4
+      },
+      "complex_hill_formula": "C4H8O4",
+      "charge": 0,
+      "multiplicity": 1
+    },
+    {
+      "partner_id": "CO2",
+      "complex_label": "PC...CO2",
+      "monomer_a_atoms": 13,
+      "complex_n_atoms_total": 16,
+      "complex_element_counts": {
+        "C": 5,
+        "H": 6,
+        "O": 5
+      },
+      "complex_hill_formula": "C5H6O5",
+      "charge": 0,
+      "multiplicity": 1
+    }
+  ],
+  "wk10_track_b_nas_guardrails": {
+    "reaction_class": "Anionic ring-closing propylene carbonate transesterification (regioisomeric primary vs. secondary alkoxide closure)",
+    "charge": -1,
+    "multiplicity": 1,
+    "solvent": "acetonitrile",
+    "required_stationary_points": [
+      "R",
+      "TS1",
+      "Int_tet",
+      "TS2",
+      "P"
+    ],
+    "conserved_n_atoms_total": 18,
+    "conserved_element_counts": {
+      "C": 5,
+      "H": 9,
+      "O": 4
+    },
+    "reactant_inchikey_connectivity_14": "MPOPANDKZHYEDI",
+    "int_tet_inchikey_connectivity_14": "TVFOYJSCZLZTDX",
+    "product_inchikey_connectivity_14": "OUMQJFXCDFUABN",
+    "active_bond_pairs": [
+      [
+        "C_carbonyl",
+        "O_secondary_alkoxide"
+      ],
+      [
+        "C_carbonyl",
+        "O_methoxide_leaving"
+      ]
+    ]
+  },
+  "bench_safety_and_gcms_locks": [
+    "1,2-propanediol + 2.0 eq DMC + cat. K2CO3; Pasteur silica plug + 4A sieve dry (< 50 ppm H2O)."
+  ],
+  "broad_physical_sanity_windows": {
+    "rotational_b0_mhz_range": [
+      1700.0,
+      2900.0
+    ],
+    "kk_atr_carbonyl_cm1_range": [
+      1760.0,
+      1815.0
+    ],
+    "nas_barrier_kcal_mol_range": [
+      1.0,
+      26.0
+    ]
+  },
+  "weekly_checkpoint_schedule": {
+    "coaching_only_weeks": [
+      "W01",
+      "W02",
+      "W04",
+      "W05",
+      "W06",
+      "W08",
+      "W09",
+      "W12",
+      "W15"
+    ],
+    "compute_trigger_weeks": {
+      "W03": "M1 Monomer CREST/PySCF -> Tier-R1 S02-S06 Monomer Benchmark",
+      "W07": "M2 Isotopologue + 6-Shard GVPT2 -> Tier-R1 S04/S05 VPT2 + EFG",
+      "W10": "M3 1:1 VdW Dimer + Track-B NAS rxn_export_v1 -> 3D F12 PES + 2D DLPNO-CCSD(T1) CPS(6/7) PES",
+      "W13": "M4 SPCAT 8-18 GHz TTU Beamtime Dossier & Zenodo SI Candidate"
+    }
+  }
+}

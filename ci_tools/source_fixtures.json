@@ -364,6 +364,62 @@
       "purpose": "CHEM 312 Team 4 anionic cyclization (C4H7O4-, Q=-1, M=1) product state P (alias) starting coordinates for 06_aimnet2_neb_pyscf_rxn_profile.yml.",
       "provenance_status": "repository_teaching_input",
       "provenance": "Copied verbatim from ProfJJK-CoChem/CoChem-KINETIC@bd83c8c530a4241ada9fc02229bc19d7c46095c8 benchmarks/chem312_t_kin_01/case_b_team4_ec_cyclization/inputs/ (product state P (alias)). AIMNet2 and PySCF compute all energies live."
+    },
+    {
+      "path": "examples/student_inputs/chem312_team1_propargyl_formate.xyz",
+      "sha256": "af4a858d5fc38cfee74973b0d28caff8c0919eed6bea923583c7a54e245765b2",
+      "purpose": "CHEM 312 Team 1 monomer (propargyl formate, C4H4O2, Q=0, M=1) starting coordinates for student_conformers.yml and M1-M4 workflows.",
+      "provenance_status": "repository_teaching_input",
+      "provenance": "CHEM 312 Research Matrix v1.2.0 starter monomer input coordinates. CREST, xTB, and PySCF compute all energies live."
+    },
+    {
+      "path": "examples/student_inputs/chem312_team2_difluoroethyl_formate.xyz",
+      "sha256": "de6de4f9468a4c90961cd477d8492b111bef7a51ec45cec2a27f082a44aeb66b",
+      "purpose": "CHEM 312 Team 2 monomer (2,2-difluoroethyl formate, C3H4F2O2, Q=0, M=1) starting coordinates for student_conformers.yml and M1-M4 workflows.",
+      "provenance_status": "repository_teaching_input",
+      "provenance": "CHEM 312 Research Matrix v1.2.0 starter monomer input coordinates. CREST, xTB, and PySCF compute all energies live."
+    },
+    {
+      "path": "examples/student_inputs/chem312_team3_trifluoroethyl_formate.xyz",
+      "sha256": "d2e9dfb4e565056472f64e5b2389f7610dc9172c40212c288e346c213c9f3b66",
+      "purpose": "CHEM 312 Team 3 monomer (2,2,2-trifluoroethyl formate, C3H3F3O2, Q=0, M=1) starting coordinates for student_conformers.yml and M1-M4 workflows.",
+      "provenance_status": "repository_teaching_input",
+      "provenance": "CHEM 312 Research Matrix v1.2.0 starter monomer input coordinates. CREST, xTB, and PySCF compute all energies live."
+    },
+    {
+      "path": "examples/student_inputs/chem312_team4_ethylene_carbonate.xyz",
+      "sha256": "3a3fdddc5a7982e4e162a4acbbb7d29c0fc6d92f43ec6846b9134d992c84071d",
+      "purpose": "CHEM 312 Team 4 monomer (ethylene carbonate, C3H4O3, Q=0, M=1) starting coordinates for student_conformers.yml and M1-M4 workflows.",
+      "provenance_status": "repository_teaching_input",
+      "provenance": "CHEM 312 Research Matrix v1.2.0 starter monomer input coordinates. CREST, xTB, and PySCF compute all energies live."
+    },
+    {
+      "path": "examples/student_inputs/chem312_team5_propylene_carbonate.xyz",
+      "sha256": "478b1d5d9a32a18cc90f3d3b6280bd9adf8fff5d056e08118cd9101e446f9985",
+      "purpose": "CHEM 312 Team 5 monomer (propylene carbonate, C4H6O3, Q=0, M=1) starting coordinates for student_conformers.yml and M1-M4 workflows.",
+      "provenance_status": "repository_teaching_input",
+      "provenance": "CHEM 312 Research Matrix v1.2.0 starter monomer input coordinates. CREST, xTB, and PySCF compute all energies live."
+    },
+    {
+      "path": "examples/student_inputs/chem312_team6_ethyl_methyl_carbonate.xyz",
+      "sha256": "d4bc5023a24999c8274e6214d011b4fbaf3b4e5ae1a57a08da42a7e85e247e6a",
+      "purpose": "CHEM 312 Team 6 monomer/partner (ethyl methyl carbonate, C4H8O3, Q=0, M=1) starting coordinates for student_conformers.yml and M1-M4 workflows.",
+      "provenance_status": "repository_teaching_input",
+      "provenance": "CHEM 312 Research Matrix v1.2.0 starter monomer input coordinates. CREST, xTB, and PySCF compute all energies live."
+    },
+    {
+      "path": "examples/student_inputs/chem312_team1_nas_rxn/reactant.xyz",
+      "sha256": "44d2d62616744125911ca484716e8abdaf482a7b88a467b8f2767f24bbf35b76",
+      "purpose": "CHEM 312 Team 1 neutral acid-shuttle NAS (Q=0, M=1) reactant starting coordinates for 06_aimnet2_neb_pyscf_rxn_profile.yml.",
+      "provenance_status": "repository_teaching_input",
+      "provenance": "CHEM 312 Research Matrix v1.2.0 neutral Q=0 Week-10 NAS starter reactant coordinates. AIMNet2 and PySCF compute all energies live."
+    },
+    {
+      "path": "examples/student_inputs/chem312_team1_nas_rxn/product.xyz",
+      "sha256": "4f2a21b090c25fc50428f113363ce74cfcbff75ee9d3bef4386391f32903a4f1",
+      "purpose": "CHEM 312 Team 1 neutral acid-shuttle NAS (Q=0, M=1) product starting coordinates for 06_aimnet2_neb_pyscf_rxn_profile.yml.",
+      "provenance_status": "repository_teaching_input",
+      "provenance": "CHEM 312 Research Matrix v1.2.0 neutral Q=0 Week-10 NAS starter product coordinates. AIMNet2 and PySCF compute all energies live."
     }
   ]
 }

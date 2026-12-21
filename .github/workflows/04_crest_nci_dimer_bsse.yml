@@ -66,7 +66,7 @@ on:
         required: true
         default: def2-TZVPD
         type: choice
-        options: [def2-TZVPD, ma-def2-TZVP, def2-TZVP, def2-TZVPP, def2-SVP]
+        options: [def2-TZVPD, def2-TZVPPD, ma-def2-TZVP, def2-TZVP, def2-TZVPP, def2-SVP]
       max_refine_conformers:
         description: Top K CREST --nci dimer conformers to refine with PySCF + verify N_imag == 0 (default 3)
         required: false
@@ -79,13 +79,13 @@ on:
         type: choice
         options: [gas]
       course_id:
-        description: Course identifier (Tennessee Tech University)
+        description: Course identifier (Cumberland University — Tennessee Tech University CP-FTMW Collaborator)
         required: true
         default: CHEM312
         type: choice
         options: [CHEM312, CHEM490, CHEM410, CHEM411]
       target_continuation:
-        description: Pipeline 5.0.0 continuation lane
+        description: CoChem Pipeline 6.0.0 continuation lane
         required: true
         default: workstation
         type: choice

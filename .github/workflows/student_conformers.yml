@@ -44,7 +44,7 @@ on:
         required: true
         default: def2-SVP
         type: choice
-        options: [def2-SVP, def2-TZVP, def2-TZVPP, STO-3G]
+        options: [def2-SVP, def2-TZVP, def2-TZVPD, def2-TZVPP, def2-TZVPPD]
       solvation:
         description: Implicit solvation model (PCM defaults to C-PCM matching CoChem-KINETIC)
         required: true
@@ -78,13 +78,13 @@ on:
         default: '5'
         type: string
       course_id:
-        description: Course identifier (Tennessee Tech University)
+        description: Course identifier (Cumberland University — Tennessee Tech University CP-FTMW Collaborator)
         required: true
         default: CHEM312
         type: choice
         options: [CHEM312, CHEM490, CHEM410, CHEM411]
       target_continuation:
-        description: Pipeline 5.0.0 continuation lane
+        description: CoChem Pipeline 6.0.0 continuation lane
         required: true
         default: workstation
         type: choice

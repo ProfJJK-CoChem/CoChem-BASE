@@ -1,0 +1,133 @@
+{
+  "schema": "cochem.student-target-card/1",
+  "course_id": "CHEM312",
+  "term": "2027SP",
+  "team_id": "TEAM_03",
+  "family": "Family_A_Formates (Paper B1)",
+  "iupac_name": "2,2,2-trifluoroethyl formate",
+  "monomer_guardrails": {
+    "canonical_smiles": "O=COCC(F)(F)F",
+    "inchikey_connectivity_14": "CAFROQYMUICGNO",
+    "hill_formula": "C3H3F3O2",
+    "n_atoms_total": 11,
+    "n_heavy_atoms": 8,
+    "element_counts": {
+      "C": 3,
+      "F": 3,
+      "H": 3,
+      "O": 2
+    },
+    "charge": 0,
+    "multiplicity": 1
+  },
+  "isotopologue_guardrails": {
+    "label": "2,2,2-trifluoroethyl formate-d1 (formyl-DCOOCH2CF3)",
+    "hill_formula": "C3H3F3O2",
+    "deuterium_count": 1,
+    "expected_parent_mass_shift_da": 1,
+    "ame2020_parent_mass_u": 128.008514,
+    "ame2020_isotopologue_mass_u": 129.014791
+  },
+  "vdw_1to1_complex_guardrails": [
+    {
+      "partner_id": "H2O",
+      "complex_label": "TFEF...H2O",
+      "monomer_a_atoms": 11,
+      "complex_n_atoms_total": 14,
+      "complex_element_counts": {
+        "C": 3,
+        "F": 3,
+        "H": 5,
+        "O": 3
+      },
+      "complex_hill_formula": "C3H5F3O3",
+      "charge": 0,
+      "multiplicity": 1
+    },
+    {
+      "partner_id": "CO2",
+      "complex_label": "TFEF...CO2",
+      "monomer_a_atoms": 11,
+      "complex_n_atoms_total": 14,
+      "complex_element_counts": {
+        "C": 4,
+        "F": 3,
+        "H": 3,
+        "O": 4
+      },
+      "complex_hill_formula": "C4H3F3O4",
+      "charge": 0,
+      "multiplicity": 1
+    }
+  ],
+  "wk10_track_b_nas_guardrails": {
+    "reaction_class": "Acid-shuttle trifluoroethyl formate esterification (CH3SO3H catalyst surrogate)",
+    "charge": 0,
+    "multiplicity": 1,
+    "solvent": "acetonitrile",
+    "required_stationary_points": [
+      "R",
+      "TS1",
+      "Int_tet",
+      "TS2",
+      "P"
+    ],
+    "conserved_n_atoms_total": 23,
+    "conserved_element_counts": {
+      "C": 4,
+      "F": 3,
+      "H": 9,
+      "O": 6,
+      "S": 1
+    },
+    "reactant_inchikey_connectivity_14": "MPKYLMBWGDVTTA",
+    "int_tet_inchikey_connectivity_14": "KCZRBUNSWBMFCP",
+    "product_inchikey_connectivity_14": "KTMMUIGSGIIBFF",
+    "active_bond_pairs": [
+      [
+        "C_formyl",
+        "O_trifluoroalkoxide"
+      ],
+      [
+        "C_formyl",
+        "O_leaving_water"
+      ]
+    ]
+  },
+  "bench_safety_and_gcms_locks": [
+    "VOLATILITY LOCK (bp 61 C): Ice-water Hickman collar (60-63 C), PTFE volatile cap on Nicolet iS50 ATR, and 1.80 min GC-MS filament delay."
+  ],
+  "broad_physical_sanity_windows": {
+    "rotational_b0_mhz_range": [
+      750.0,
+      2900.0
+    ],
+    "kk_atr_carbonyl_cm1_range": [
+      1720.0,
+      1785.0
+    ],
+    "nas_barrier_kcal_mol_range": [
+      8.0,
+      42.0
+    ]
+  },
+  "weekly_checkpoint_schedule": {
+    "coaching_only_weeks": [
+      "W01",
+      "W02",
+      "W04",
+      "W05",
+      "W06",
+      "W08",
+      "W09",
+      "W12",
+      "W15"
+    ],
+    "compute_trigger_weeks": {
+      "W03": "M1 Monomer CREST/PySCF -> Tier-R1 S02-S06 Monomer Benchmark",
+      "W07": "M2 Isotopologue + 6-Shard GVPT2 -> Tier-R1 S04/S05 VPT2 + EFG",
+      "W10": "M3 1:1 VdW Dimer + Track-B NAS rxn_export_v1 -> 3D F12 PES + 2D DLPNO-CCSD(T1) CPS(6/7) PES",
+      "W13": "M4 SPCAT 8-18 GHz TTU Beamtime Dossier & Zenodo SI Candidate"
+    }
+  }
+}

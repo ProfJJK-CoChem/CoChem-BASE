@@ -176,7 +176,7 @@ if [ -x "$ui_python" ]; then
 
   echo "Installing CoChem-BENCH into ui-env..."
   "$ui_python" -m pip install --no-cache-dir --no-input --quiet \
-    "git+https://github.com/ProfJJK-CoChem/CoChem-BENCH.git@b903ca63713deba093edce57afd9ffd94d1e9564" \
+    "git+https://github.com/ProfJJK-CoChem/CoChem-BENCH.git@97485f0ffb48e86438ba903c598f11c6505cc073" \
     || echo "Warning: CoChem-BENCH install into ui-env skipped." >&2
 
   echo "Installing CoChem-SCRIBE into ui-env..."
@@ -194,7 +194,7 @@ if [ ! -x "$geom_env/bin/cochem-geom" ]; then
     python3 -m venv "$geom_env"
     "$geom_env/bin/python" -m pip install --no-cache-dir --no-input --quiet --upgrade pip
     "$geom_env/bin/python" -m pip install --no-cache-dir --no-input --quiet \
-      "git+https://github.com/ProfJJK-CoChem/CoChem-GEOM.git@9935c513a455ab1f3f9615162bc1671626ff15ce"
+      "git+https://github.com/ProfJJK-CoChem/CoChem-GEOM.git@51511989945cb62a2b245adc811b13a6073f2f80"
   ) || echo "Warning: isolated CoChem-GEOM env install skipped." >&2
 fi
 

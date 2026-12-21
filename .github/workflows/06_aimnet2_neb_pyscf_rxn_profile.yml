@@ -40,7 +40,7 @@ on:
         required: true
         default: def2-TZVPP
         type: choice
-        options: [def2-TZVPP, def2-TZVP, def2-SVP, STO-3G]
+        options: [def2-TZVPPD, def2-TZVPP, def2-TZVPD, def2-TZVP, def2-SVP]
       stage:
         description: Execution stage (all = full AIMNet2 + PySCF/PCM; mlff = AIMNet2 CI-NEB/TS/IRC only; validate = stoichiometry check)
         required: true
@@ -48,13 +48,13 @@ on:
         type: choice
         options: [all, mlff, validate]
       course_id:
-        description: Course identifier (Tennessee Tech University)
+        description: Course identifier (Cumberland University — Tennessee Tech University CP-FTMW Collaborator)
         required: true
         default: CHEM312
         type: choice
         options: [CHEM312, CHEM490, CHEM410, CHEM411]
       target_continuation:
-        description: Pipeline 5.0.0 continuation lane
+        description: CoChem Pipeline 6.0.0 continuation lane
         required: true
         default: workstation
         type: choice
@@ -99,7 +99,7 @@ jobs:
           "$py" -m pip install -c "$RUNNER_TEMP/cpu-constraints.txt" --extra-index-url https://download.pytorch.org/whl/cpu \
             'aimnet>=0.2.0' 'ase>=3.22.0' 'sella>=2.3.0' 'pyscf==2.14.0' 'pyscf-dispersion>=1.0.0'
           "$py" -m pip install -c "$RUNNER_TEMP/cpu-constraints.txt" --extra-index-url https://download.pytorch.org/whl/cpu \
-            'git+https://github.com/ProfJJK-CoChem/CoChem-KINETIC.git@f872d7d35e9dd4b7035013b2233619bc4b184ad3'
+            'git+https://github.com/ProfJJK-CoChem/CoChem-KINETIC.git@5aee52b4580d7a796645e51cc6c55fe3130eb205'
           "$py" -c 'import torch; assert torch.version.cuda is None'
           "$py" - <<'PY'
           from cochem_kinetic import rxn_profile
@@ -162,6 +162,8 @@ jobs:
             --xc wb97m_v \
             --disp none \
             --basis "$DFT_BASIS" \
+            --auto-diffuse-anions \
+            --standard-state auto \
             --dft-engine cpu \
             --stage "$STAGE"
       - name: Seal and verify cochem.student-handoff/2 reaction profile bundle
@@ -253,15 +255,106 @@ jobs:
               if p_src.is_file():
                   shutil.copyfile(p_src, stage / polished)
 
-          # Copy individual stationary geometries and assemble ordered multi-frame reaction profile XYZ
+          # Copy individual stationary geometries and assemble ordered multi-frame reaction profile XYZ + rxn_export_v1/
           profile_frames: list[str] = []
+          rxn_export_dir = stage / "rxn_export_v1"
+          rxn_export_dir.mkdir(exist_ok=True)
+          states_blob = results_data.get("states") if isinstance(results_data.get("states"), dict) else {}
+          mlff_hess_blob = mlff_data.get("hessians") if isinstance(mlff_data.get("hessians"), dict) else {}
+          table_by_state = {
+              str(r.get("state")): r
+              for r in (results_data.get("stationary_table") or [])
+              if isinstance(r, dict) and r.get("state")
+          }
+
+          def _infer_active_pair(st_name: str) -> tuple[object, str]:
+              st_d = states_blob.get(st_name) if isinstance(states_blob.get(st_name), dict) else {}
+              h_d = st_d.get("hessian") if isinstance(st_d.get("hessian"), dict) else (mlff_hess_blob.get(st_name) or {})
+              ba = h_d.get("imag_mode_bond_activity") if isinstance(h_d, dict) else None
+              if isinstance(ba, list) and ba:
+                  for item in ba:
+                      if isinstance(item, dict) and item.get("elements") == ["C", "O"] and isinstance(item.get("atoms"), list) and len(item["atoms"]) == 2:
+                          return [int(item["atoms"][0]), int(item["atoms"][1])], "hessian_imag_mode"
+                  if isinstance(ba[0], dict) and isinstance(ba[0].get("atoms"), list) and len(ba[0]["atoms"]) == 2:
+                      return [int(ba[0]["atoms"][0]), int(ba[0]["atoms"][1])], "hessian_imag_mode"
+              # Fallback geometric maximum distance-change pair relative to R.xyz (only when genuine displacement > 0)
+              r_file = (geom_dir / "R.xyz") if geom_dir.is_dir() else None
+              s_file = (geom_dir / f"{st_name}.xyz") if geom_dir.is_dir() else None
+              if r_file and s_file and r_file.is_file() and s_file.is_file():
+                  r_fr = handoff.frames(r_file.read_text(encoding="utf-8"), charge=charge, multiplicity=mult)[0]
+                  s_fr = handoff.frames(s_file.read_text(encoding="utf-8"), charge=charge, multiplicity=mult)[0]
+                  best_pair: list[int] | None = None
+                  best_delta = 0.0
+                  n_at = min(int(r_fr["n_atoms"]), int(s_fr["n_atoms"]))
+                  for ia in range(n_at):
+                      for ja in range(ia + 1, n_at):
+                          if r_fr["symbols"][ia] == "H" and r_fr["symbols"][ja] == "H":
+                              continue
+                          dr = sum((r_fr["coords"][ia][k] - r_fr["coords"][ja][k]) ** 2 for k in range(3)) ** 0.5
+                          ds = sum((s_fr["coords"][ia][k] - s_fr["coords"][ja][k]) ** 2 for k in range(3)) ** 0.5
+                          delta = abs(ds - dr)
+                          if delta > best_delta + 1e-6:
+                              best_delta = delta
+                              best_pair = [ia, ja]
+                  if best_pair is not None:
+                      return best_pair, "geometric_delta_fallback"
+              return "PENDING", "PENDING"
+
+          def _valid_n_imag(val):
+              return val if (isinstance(val, int) and not isinstance(val, bool) and val >= 0) else None
+
+          rxn_export_states: dict[str, object] = {}
           if geom_dir.is_dir():
               (stage / "geometries").mkdir(exist_ok=True)
               for st in state_order:
                   p = geom_dir / f"{st}.xyz"
                   if p.is_file():
                       shutil.copyfile(p, stage / "geometries" / f"{st}.xyz")
+                      shutil.copyfile(p, rxn_export_dir / f"{st}.xyz")
                       profile_frames.append(p.read_text(encoding="utf-8").strip())
+                      st_d = states_blob.get(st) if isinstance(states_blob.get(st), dict) else {}
+                      h_d = st_d.get("hessian") if isinstance(st_d.get("hessian"), dict) else (mlff_hess_blob.get(st) or {})
+                      th_d = h_d.get("thermo") if isinstance(h_d, dict) and isinstance(h_d.get("thermo"), dict) else {}
+                      st_nimag = _valid_n_imag(th_d.get("n_imag"))
+                      if st_nimag is None:
+                          raw_ts_nimag = results_data.get("ts_n_imaginary_modes")
+                          if isinstance(raw_ts_nimag, dict) and st in raw_ts_nimag:
+                              st_nimag = _valid_n_imag(raw_ts_nimag.get(st))
+                          elif st == ts_state:
+                              st_nimag = _valid_n_imag(raw_ts_nimag)
+                      im_list = th_d.get("imag_freqs_cm1") if isinstance(th_d.get("imag_freqs_cm1"), list) else []
+                      im_val = float(im_list[0]) if im_list else (None if st_nimag == 0 else "PENDING")
+                      t_row = table_by_state.get(st, {})
+                      st_entry: dict[str, object] = {
+                          "xyz_relpath": f"rxn_export_v1/{st}.xyz",
+                          "n_imag": st_nimag if st_nimag is not None else "PENDING",
+                          "imag_freq_cm1": im_val,
+                          "delta_g_1M_kcal_mol": t_row.get("delta_g_1M_kcal_mol", "PENDING"),
+                      }
+                      if st.startswith("TS"):
+                          act_pair, act_src = _infer_active_pair(st)
+                          st_entry["active_atom_indices"] = act_pair
+                          st_entry["active_atom_indices_source"] = act_src
+                      rxn_export_states[st] = st_entry
+
+          rxn_export_manifest = {
+              "schema": "cochem.rxn-export/1",
+              "home_institution": "Cumberland University",
+              "collaborator_institution": "Tennessee Tech University",
+              "course_id": os.environ["COURSE_ID"],
+              "pathway_mode": pathway_mode or ("stepwise_5pt" if len(state_order) == 5 else "elementary_3pt"),
+              "charge": charge,
+              "multiplicity": mult,
+              "solvent_name": os.environ["SOLVENT_NAME"],
+              "temp_k": float(os.environ["TEMP_K"]),
+              "standard_state": results_data.get("standard_state", "PENDING"),
+              "standard_state_shift_1atm_to_1M_kcal_mol": results_data.get("standard_state_shift_1atm_to_1M_kcal_mol", "PENDING"),
+              "downstream_tier4b_method": "ORCA 7.0.0 DLPNO-CCSD(T1) TightPNO/2026 aug-cc-pVTZ + CPS(6/7) + SMD (Ruling 3b, GEK nugget >= 0.15 kcal/mol)",
+              "stationary_points": rxn_export_states,
+          }
+          (rxn_export_dir / "rxn_manifest.json").write_text(
+              json.dumps(rxn_export_manifest, indent=2) + "\n", encoding="utf-8"
+          )
 
           ensemble_rel = None
           cand_count = 1
@@ -320,9 +413,6 @@ jobs:
                   traj_meta[f"{stem}_staged_frames"] = staged_n
                   traj_meta[f"{stem}_full_sha256"] = full_sha
 
-          def _valid_n_imag(val):
-              return val if (isinstance(val, int) and not isinstance(val, bool) and val >= 0) else None
-
           n_imag = None
           results_ts_n_imag = results_data.get("ts_n_imaginary_modes")
           if _valid_n_imag(results_ts_n_imag) is not None:
@@ -380,7 +470,9 @@ jobs:
               "input_mode": input_mode,
               "primary_ts_state": ts_state,
               "dft_basis": os.environ["DFT_BASIS"],
-              "kinetic_revision": "f872d7d35e9dd4b7035013b2233619bc4b184ad3",
+              "kinetic_revision": "5aee52b4580d7a796645e51cc6c55fe3130eb205",
+              "home_institution": "Cumberland University",
+              "rxn_export_schema": "cochem.rxn-export/1",
               **traj_meta,
           }
           if results_ts_n_imag is not None:

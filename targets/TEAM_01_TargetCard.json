@@ -1,0 +1,130 @@
+{
+  "schema": "cochem.student-target-card/1",
+  "course_id": "CHEM312",
+  "term": "2027SP",
+  "team_id": "TEAM_01",
+  "family": "Family_A_Formates (Paper B1)",
+  "iupac_name": "prop-2-yn-1-yl formate (propargyl formate)",
+  "monomer_guardrails": {
+    "canonical_smiles": "C#CCOC=O",
+    "inchikey_connectivity_14": "KDIDLLIMHZHOHO",
+    "hill_formula": "C4H4O2",
+    "n_atoms_total": 10,
+    "n_heavy_atoms": 6,
+    "element_counts": {
+      "C": 4,
+      "H": 4,
+      "O": 2
+    },
+    "charge": 0,
+    "multiplicity": 1
+  },
+  "isotopologue_guardrails": {
+    "label": "propargyl formate-d1 (formyl-DCOOCH2C#CH)",
+    "hill_formula": "C4H4O2",
+    "deuterium_count": 1,
+    "expected_parent_mass_shift_da": 1,
+    "ame2020_parent_mass_u": 84.021129,
+    "ame2020_isotopologue_mass_u": 85.027406
+  },
+  "vdw_1to1_complex_guardrails": [
+    {
+      "partner_id": "H2O",
+      "complex_label": "propargyl_formate...H2O",
+      "monomer_a_atoms": 10,
+      "complex_n_atoms_total": 13,
+      "complex_element_counts": {
+        "C": 4,
+        "H": 6,
+        "O": 3
+      },
+      "complex_hill_formula": "C4H6O3",
+      "charge": 0,
+      "multiplicity": 1
+    },
+    {
+      "partner_id": "CO2",
+      "complex_label": "propargyl_formate...CO2",
+      "monomer_a_atoms": 10,
+      "complex_n_atoms_total": 13,
+      "complex_element_counts": {
+        "C": 5,
+        "H": 4,
+        "O": 4
+      },
+      "complex_hill_formula": "C5H4O4",
+      "charge": 0,
+      "multiplicity": 1
+    }
+  ],
+  "wk10_track_b_nas_guardrails": {
+    "reaction_class": "Acid-shuttle formate esterification (CH3SO3H catalyst surrogate)",
+    "charge": 0,
+    "multiplicity": 1,
+    "solvent": "acetonitrile",
+    "required_stationary_points": [
+      "R",
+      "TS1",
+      "Int_tet",
+      "TS2",
+      "P"
+    ],
+    "conserved_n_atoms_total": 22,
+    "conserved_element_counts": {
+      "C": 5,
+      "H": 10,
+      "O": 6,
+      "S": 1
+    },
+    "reactant_inchikey_connectivity_14": "ZEYQZJNXPOPYAZ",
+    "int_tet_inchikey_connectivity_14": "QFVMGCRMGYGYPS",
+    "product_inchikey_connectivity_14": "HNZPKVSTGLRGKD",
+    "active_bond_pairs": [
+      [
+        "C_formyl",
+        "O_propargyl"
+      ],
+      [
+        "C_formyl",
+        "O_leaving_water"
+      ]
+    ]
+  },
+  "bench_safety_and_gcms_locks": [
+    "5.0 mmol propargyl alcohol + 1.5 eq HCOOH (or DCOOH) + Amberlyst-15 + 3A sieves; Hickman distillation.",
+    "GC-MS isomer lock: verify absence of methyl propiolate constitutional isomer (HC#C-COOCH3)."
+  ],
+  "broad_physical_sanity_windows": {
+    "rotational_b0_mhz_range": [
+      1200.0,
+      4800.0
+    ],
+    "kk_atr_carbonyl_cm1_range": [
+      1705.0,
+      1765.0
+    ],
+    "nas_barrier_kcal_mol_range": [
+      8.0,
+      38.0
+    ]
+  },
+  "weekly_checkpoint_schedule": {
+    "coaching_only_weeks": [
+      "W01",
+      "W02",
+      "W04",
+      "W05",
+      "W06",
+      "W08",
+      "W09",
+      "W12",
+      "W15"
+    ],
+    "compute_trigger_weeks": {
+      "W03": "M1 Monomer CREST/PySCF -> Tier-R1 S02-S06 Monomer Benchmark",
+      "W07": "M2 Isotopologue + 6-Shard GVPT2 -> Tier-R1 S04/S05 VPT2 + EFG",
+      "W10": "M3 1:1 VdW Dimer + Track-B NAS rxn_export_v1 -> 3D F12 PES + 2D DLPNO-CCSD(T1) CPS(6/7) PES",
+      "W13": "M4 SPCAT 8-18 GHz TTU Beamtime Dossier & Zenodo SI Candidate"
+    }
+  }
+}

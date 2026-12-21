@@ -114,7 +114,54 @@ def test_workflow_06_emits_rxn_export_v1_for_both_q_minus1_and_q0_shuttle(tmp_pa
         for st in ("R", "TS1", "Int_tet", "TS2", "P"):
             assert f"rxn_export_v1/{st}.xyz" in zf.namelist()
 
-    # 2. Neutral Q=0 Team 1 CH3SO3H acid-shuttle NAS starter verification + Seat-L weekly signoff!
+    # 2. Neutral Q=0 Team 1 CH3SO3H acid-shuttle NAS with missing Hessian (results.json = {}):
+    #    must emit honest "PENDING" for n_imag and imag_freq_cm1 (zero OWN-118 fabrication, never -150.0)
+    rt_q0 = tmp_path / "rt_team1_q0"
+    (rt_q0 / "rxn_input").mkdir(parents=True)
+    out_q0 = rt_q0 / "rxn_out"
+    (out_q0 / "geometries").mkdir(parents=True)
+    t1_src = REPO_ROOT / "examples" / "student_inputs" / "chem312_team1_nas_rxn"
+    copy_fn(t1_src / "reactant.xyz", rt_q0 / "rxn_input" / "R.xyz")
+    copy_fn(t1_src / "reactant.xyz", out_q0 / "geometries" / "R.xyz")
+    copy_fn(t1_src / "reactant.xyz", out_q0 / "geometries" / "TS.xyz")
+    copy_fn(t1_src / "product.xyz", out_q0 / "geometries" / "P.xyz")
+    copy_fn(t1_src / "reactant.xyz", out_q0 / "ts_polished.xyz")
+    (out_q0 / "results.json").write_text("{}", encoding="utf-8")
+    env_q0 = dict(
+        os.environ,
+        RUNNER_TEMP=str(rt_q0),
+        INPUT_DIR="examples/student_inputs/chem312_team1_nas_rxn",
+        INPUT_NAME="auto",
+        STAGE="mlff",
+        CHARGE="0",
+        MULTIPLICITY="1",
+        DFT_BASIS="def2-TZVPP",
+        SOLVENT_NAME="acetonitrile",
+        TEMP_K="298.15",
+        COURSE_ID="CHEM312",
+        TARGET_CONTINUATION="workstation",
+        GITHUB_REPOSITORY="ProfJJK-CoChem/CoChem-BASE",
+        GITHUB_SHA="356a34a20963e1df19bc3a37de699d71882afd27",
+        GITHUB_RUN_ID="77002",
+        GITHUB_RUN_ATTEMPT="1",
+    )
+    proc_q0 = subprocess.run([sys.executable, "-B", "-c", seal_script], cwd=str(REPO_ROOT), env=env_q0, capture_output=True, text=True, check=False)
+    assert proc_q0.returncode == 0, proc_q0.stderr
+    z_q0 = next((rt_q0 / "handoff").glob("*.zip"))
+    rec_q0 = handoff.verify(z_q0, sidecar_path=z_q0.with_suffix(".zip.sha256"))
+    assert rec_q0["hessian_calculated"] is False
+    assert rec_q0["n_imaginary_modes"] is None
+    with zipfile.ZipFile(z_q0, "r") as zf_q0:
+        raw_q0_manifest = zf_q0.read("rxn_export_v1/rxn_manifest.json").decode("utf-8")
+        assert "-150" not in raw_q0_manifest
+        rxn_m_q0 = json.loads(raw_q0_manifest)
+        assert rxn_m_q0["charge"] == 0
+        assert rxn_m_q0["pathway_mode"] == "elementary_3pt"
+        for st in ("R", "TS", "P"):
+            assert rxn_m_q0["stationary_points"][st]["n_imag"] == "PENDING"
+            assert rxn_m_q0["stationary_points"][st]["imag_freq_cm1"] == "PENDING"
+
+    # 3. Seat-L weekly signoff on verified Team 4 Q=-1 bundle
     signed_dir = tmp_path / "seat_l_signed"
     proc_sl = subprocess.run(
         [

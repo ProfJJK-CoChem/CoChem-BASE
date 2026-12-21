@@ -296,6 +296,9 @@ jobs:
                   return best_pair
               return [0, 1]
 
+          def _valid_n_imag(val):
+              return val if (isinstance(val, int) and not isinstance(val, bool) and val >= 0) else None
+
           rxn_export_states: dict[str, object] = {}
           if geom_dir.is_dir():
               (stage / "geometries").mkdir(exist_ok=True)
@@ -308,20 +311,19 @@ jobs:
                       st_d = states_blob.get(st) if isinstance(states_blob.get(st), dict) else {}
                       h_d = st_d.get("hessian") if isinstance(st_d.get("hessian"), dict) else (mlff_hess_blob.get(st) or {})
                       th_d = h_d.get("thermo") if isinstance(h_d, dict) and isinstance(h_d.get("thermo"), dict) else {}
-                      st_nimag = th_d.get("n_imag")
+                      st_nimag = _valid_n_imag(th_d.get("n_imag"))
                       if st_nimag is None:
-                          if isinstance(results_data.get("ts_n_imaginary_modes"), dict) and st in results_data["ts_n_imaginary_modes"]:
-                              st_nimag = results_data["ts_n_imaginary_modes"][st]
-                          elif st == ts_state and isinstance(results_data.get("ts_n_imaginary_modes"), int):
-                              st_nimag = results_data["ts_n_imaginary_modes"]
-                          else:
-                              st_nimag = 1 if st.startswith("TS") else 0
+                          raw_ts_nimag = results_data.get("ts_n_imaginary_modes")
+                          if isinstance(raw_ts_nimag, dict) and st in raw_ts_nimag:
+                              st_nimag = _valid_n_imag(raw_ts_nimag.get(st))
+                          elif st == ts_state:
+                              st_nimag = _valid_n_imag(raw_ts_nimag)
                       im_list = th_d.get("imag_freqs_cm1") if isinstance(th_d.get("imag_freqs_cm1"), list) else []
-                      im_val = float(im_list[0]) if im_list else (-150.0 if st.startswith("TS") and int(st_nimag) == 1 else 0.0)
+                      im_val = float(im_list[0]) if im_list else (None if st_nimag == 0 else "PENDING")
                       t_row = table_by_state.get(st, {})
                       st_entry: dict[str, object] = {
                           "xyz_relpath": f"rxn_export_v1/{st}.xyz",
-                          "n_imag": int(st_nimag),
+                          "n_imag": st_nimag if st_nimag is not None else "PENDING",
                           "imag_freq_cm1": im_val,
                           "delta_g_1M_kcal_mol": t_row.get("delta_g_1M_kcal_mol", "PENDING"),
                       }
@@ -404,9 +406,6 @@ jobs:
                   traj_meta[f"{stem}_total_frames"] = total_n
                   traj_meta[f"{stem}_staged_frames"] = staged_n
                   traj_meta[f"{stem}_full_sha256"] = full_sha
-
-          def _valid_n_imag(val):
-              return val if (isinstance(val, int) and not isinstance(val, bool) and val >= 0) else None
 
           n_imag = None
           results_ts_n_imag = results_data.get("ts_n_imaginary_modes")

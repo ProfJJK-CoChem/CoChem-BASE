@@ -72,7 +72,7 @@
     "scripts/airgap_trap.py": "339f287e41974736f1081c26c12bb9837e7dc8dc9be0c6478e636a5af786f29c",
     "scripts/auto_version_bump.py": "ab090a27dc82642730933f36bc9ffa127eaa429b67c6b45b9136c29530fa4388",
     "scripts/bootstrap_environment.py": "75258851a09e4516b88110c9f1ddcf622e4445de7513783a320248808d0067b4",
-    "scripts/build_student_xyz.py": "ca471231a7da968033353e9ceccfb9c3720b833c7b172094ade02e2901733ff0",
+    "scripts/build_student_xyz.py": "b9126a6cc7c3b985d01ec0f687f81141191b3cd6841d341b4d478f9faa9822cd",
     "scripts/cfour-distribution.json": "fe0a1aace83ae96479db4528f6f58021c12cea3786215276d180b0138136678e",
     "scripts/check_student_project_setup.py": "e767c83484e232e10ed1c8375c4c8558a08070ec9112575f80bbd51261c75821",
     "scripts/configure_lab_project.py": "6dd79bd06543301a597af679df5f7e4506dc6f89ee32e1770678d1ede5610387",

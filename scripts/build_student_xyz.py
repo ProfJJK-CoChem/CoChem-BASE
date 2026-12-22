@@ -26,29 +26,6 @@ from typing import Any, Sequence
 
 import numpy as np
 
-# AME2020 monoisotopic nuclear masses (amu) for common CHEM 312 / organic isotopes (POD4-05)
-AME2020_ISOTOPE_MASSES_AMU: dict[tuple[str, int], float] = {
-    ("H", 1): 1.00782503223,
-    ("H", 2): 2.01410177812,
-    ("D", 2): 2.01410177812,
-    ("C", 12): 12.0000000,
-    ("C", 13): 13.00335483507,
-    ("N", 14): 14.00307400443,
-    ("N", 15): 15.00010889888,
-    ("O", 16): 15.99491461957,
-    ("O", 18): 17.99915961286,
-    ("F", 19): 18.99840316273,
-    ("S", 32): 31.9720711744,
-    ("S", 34): 33.96786701,
-    ("Cl", 35): 34.968852682,
-    ("Cl", 37): 36.965902602,
-    ("Br", 79): 78.9183376,
-    ("Br", 81): 80.9162897,
-}
-AME2020_PRINCIPAL_MASS_NUM: dict[str, int] = {
-    "H": 1, "C": 12, "N": 14, "O": 16, "F": 19, "S": 32, "Cl": 35, "Br": 79,
-}
-
 PARTNER_TEMPLATES: dict[str, tuple[list[str], np.ndarray]] = {
     # Canonical equilibrium geometries (Angstrom) centered near origin;
     # D2O uses "H" symbol in XYZ to match V2_ALLOWED_ELEMENTS while tagging partner_id=D2O in comment.
@@ -122,17 +99,38 @@ def _compute_masses_sha256(masses_amu: Sequence[float]) -> str:
 
 def _resolve_monoisotopic_mass(symbol: str, isotope_num: int, periodic_table: Any | None = None) -> float:
     sym = str(symbol).strip().capitalize()
-    iso = int(isotope_num) if int(isotope_num) > 0 else AME2020_PRINCIPAL_MASS_NUM.get(sym, 0)
-    if (sym, iso) in AME2020_ISOTOPE_MASSES_AMU:
-        return AME2020_ISOTOPE_MASSES_AMU[(sym, iso)]
-    if periodic_table is not None:
-        z = periodic_table.GetAtomicNumber(sym)
+    iso = int(isotope_num)
+    if sym == "D":
+        sym = "H"
+        if iso <= 0:
+            iso = 2
+    pt = periodic_table
+    if pt is None:
+        try:
+            from rdkit import Chem
+            pt = Chem.GetPeriodicTable()
+        except Exception:
+            pt = None
+    if pt is not None:
+        z = pt.GetAtomicNumber(sym)
         if iso > 0:
-            mass_val = float(periodic_table.GetMassForIsotope(z, iso))
+            mass_val = float(pt.GetMassForIsotope(z, iso))
             if mass_val > 0.0:
                 return mass_val
-        return float(periodic_table.GetMostCommonIsotopeMass(z))
-    raise ValueError(f"Unsupported element/isotope ({sym}, {iso}) without RDKit PeriodicTable.")
+        return float(pt.GetMostCommonIsotopeMass(z))
+    try:
+        import mendeleev
+        el = mendeleev.element(sym)
+        if iso > 0:
+            for item in el.isotopes:
+                if int(item.mass_number) == iso and item.mass is not None:
+                    return float(item.mass)
+        for item in sorted(el.isotopes, key=lambda x: float(x.abundance or 0.0), reverse=True):
+            if item.mass is not None:
+                return float(item.mass)
+    except Exception:
+        pass
+    raise ValueError(f"Unsupported element/isotope ({sym}, {iso}) without dynamic mass provider.")
 
 
 def read_xyz(path: Path) -> tuple[list[str], np.ndarray, str]:

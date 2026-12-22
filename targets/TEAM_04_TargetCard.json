@@ -20,9 +20,12 @@
     "multiplicity": 1
   },
   "isotopologue_guardrails": {
-    "label": "EC...D2O / HOD heterodimer isotopic substitution control",
+    "label": "EC d2o_control (deuterium_count=0; Purity Card 2 uses --card-variant d2o_control; use singly substituted natural-abundance 13C/18O EC for Kraitchman |r_s|)",
     "hill_formula": "C3H4O3",
+    "isotopic_hill_formula": "C3H4O3",
     "deuterium_count": 0,
+    "purity_card_2_variant": "d2o_control",
+    "kraitchman_rs_species": "natural-abundance singly substituted 13C / 18O ethylene carbonate",
     "expected_parent_mass_shift_da": 0,
     "ame2020_parent_mass_u": 88.016044,
     "ame2020_isotopologue_mass_u": 88.016044
@@ -53,12 +56,15 @@
         "O": 4
       },
       "complex_hill_formula": "C3H6O4",
+      "isotopic_hill_formula": "C3H4D2O4",
+      "deuterium_count": 2,
       "charge": 0,
       "multiplicity": 1
     },
     {
       "partner_id": "EC_homodimer",
       "complex_label": "(EC)2_Ci_dipole_silent_control",
+      "ftmw_observability_note": "Centrosymmetric Ci (EC)2 has zero net dipole and is FTMW-silent; polar EC...H2O / EC...D2O is the primary FTMW-observable dimer target.",
       "monomer_a_atoms": 10,
       "complex_n_atoms_total": 20,
       "complex_element_counts": {
@@ -104,9 +110,20 @@
     ]
   },
   "bench_safety_and_gcms_locks": [
-    "Ethylene glycol + 2.0 eq dimethyl carbonate (DMC) + cat. K2CO3 azeotrope drive; micro-recrystallization + 4A sieve dry (< 50 ppm H2O).",
+    "Ethylene glycol + 2.0 eq dimethyl carbonate (DMC) + cat. K2CO3 azeotrope drive; mandatory Pasteur silica plug (removes residual K2CO3 before heated nozzle vaporization) + micro-recrystallization + 4A sieve dry (< 50 ppm H2O).",
+    "HEATED-RESERVOIR BLANK LOCK: Run a neat heated-reservoir (90 C) blank before TTU beamtime to confirm zero K2CO3-catalyzed EC decarboxylation / spurious CO2 or EC...CO2 lines.",
     "Fermi dyad metrology: deperturb 1774 / 1803 cm^-1 carbonyl doublet via scripts/fermi_deperturb.py."
   ],
+  "ttu_nozzle_regime": {
+    "bp_C": 248.0,
+    "dHvap_kJ_mol": 56.5,
+    "P_25C_torr": 0.02,
+    "reservoir_T_C": 90.0,
+    "seed_fraction_target": "0.2-0.5% in 2 bar Ne/Ar",
+    "valve_T_limit_check": "PASS (90 C <= 150 C heated pulsed valve limit; silica plug + neat heated blank required)",
+    "regime_class": "low_volatility_heated_reservoir",
+    "vapor_pressure_falsification_band": "factor_2_vs_literature_or_measured"
+  },
   "broad_physical_sanity_windows": {
     "rotational_b0_mhz_range": [
       3200.0,

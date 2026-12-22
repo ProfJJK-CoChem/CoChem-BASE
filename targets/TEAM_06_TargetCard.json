@@ -19,10 +19,26 @@
     "charge": 0,
     "multiplicity": 1
   },
+  "secondary_monomer_guardrails": {
+    "label": "ethyl methyl carbonate (EMC, 15-atom acyclic monomer reference)",
+    "canonical_smiles": "CCOC(=O)OC",
+    "hill_formula": "C4H8O3",
+    "n_atoms_total": 15,
+    "n_heavy_atoms": 7,
+    "element_counts": {
+      "C": 4,
+      "H": 8,
+      "O": 3
+    },
+    "charge": 0,
+    "multiplicity": 1
+  },
   "isotopologue_guardrails": {
-    "label": "ethylene carbonate-4,4,5,5-d4 (d4-EC, +4 Da Fermi-collapse & Kraitchman r_s benchmark)",
+    "label": "ethylene carbonate-4,4,5,5-d4 (d4-EC, +4 Da Fermi-collapse & r0/rm mass-shift benchmark; use singly substituted natural-abundance 13C/18O EC for Kraitchman |r_s|)",
     "hill_formula": "C3H4O3",
+    "isotopic_hill_formula": "C3D4O3",
     "deuterium_count": 4,
+    "kraitchman_rs_species": "natural-abundance singly substituted 13C / 18O ethylene carbonate (d4-EC is 4-atom substituted -> r0/rm fit only)",
     "expected_parent_mass_shift_da": 4,
     "ame2020_parent_mass_u": 88.016044,
     "ame2020_isotopologue_mass_u": 92.041151
@@ -39,12 +55,14 @@
         "O": 4
       },
       "complex_hill_formula": "C3H6O4",
+      "isotopic_hill_formula": "C3H2D4O4",
+      "deuterium_count": 4,
       "charge": 0,
       "multiplicity": 1
     },
     {
-      "partner_id": "EMC_monomer",
-      "complex_label": "EMC_acyclic_reference",
+      "partner_id": "EC_EMC_heterodimer",
+      "complex_label": "d4-EC...EMC_heterodimer",
       "monomer_a_atoms": 10,
       "complex_n_atoms_total": 25,
       "complex_element_counts": {
@@ -53,6 +71,8 @@
         "O": 6
       },
       "complex_hill_formula": "C7H12O6",
+      "isotopic_hill_formula": "C7H8D4O6",
+      "deuterium_count": 4,
       "charge": 0,
       "multiplicity": 1
     }
@@ -90,8 +110,25 @@
     ]
   },
   "bench_safety_and_gcms_locks": [
-    "HO(CD2)2OH (ethylene glycol-d4) + 2.0 eq DMC + cat. K2CO3 -> d4-EC (+4 Da m/z = 92 parent ion check; collapses EC 1774/1803 cm^-1 Fermi dyad to ~1792 cm^-1!)."
+    "HO(CD2)2OH (ethylene glycol-d4) + 2.0 eq DMC + cat. K2CO3 -> d4-EC (+4 Da m/z = 92 parent ion check; collapses EC 1774/1803 cm^-1 Fermi dyad to ~1792 cm^-1!).",
+    "MANDATORY SILICA PLUG & HEATED BLANK: Pass d4-EC through a Pasteur silica plug to remove residual K2CO3 before 90 C heated nozzle vaporization; seed volatile EMC (bp 107 C, ~940-2650x higher P_vap than EC) via separate ambient carrier line."
   ],
+  "ttu_nozzle_regime": {
+    "bp_C": 248.0,
+    "dHvap_kJ_mol": 56.5,
+    "P_25C_torr": 0.02,
+    "reservoir_T_C": 90.0,
+    "secondary_partner_emc": {
+      "bp_C": 107.0,
+      "dHvap_kJ_mol": 37.8,
+      "P_25C_torr": 25.0,
+      "reservoir_T_C": 20.0
+    },
+    "seed_fraction_target": "0.2-0.5% d4-EC (90 C heated nozzle) + 0.5-1.0% EMC (ambient upstream carrier line)",
+    "valve_T_limit_check": "PASS (dual-stage: 90 C heated d4-EC nozzle <= 150 C limit + ambient EMC carrier feed)",
+    "regime_class": "dual_stage_heated_plus_ambient_carrier",
+    "vapor_pressure_falsification_band": "factor_2_vs_literature_or_measured"
+  },
   "broad_physical_sanity_windows": {
     "rotational_b0_mhz_range": [
       2700.0,

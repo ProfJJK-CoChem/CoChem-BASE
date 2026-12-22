@@ -597,6 +597,7 @@ def test_lead_preflight_signoff_h2o_co2_4fork_and_ai_log_guard(tmp_path: Path) -
             partner_id="D2O",
             out_dir=tmp_path / "out_t4_ai_fail",
             strict_ai_log=True,
+            allow_root_ai_log=True,
         )
 
     z_t4_ok, _, _ = lead_preflight_signoff.signoff_weekly_bundle(
@@ -946,7 +947,7 @@ def test_spcat_runner_v13_reductions_json_autoimport_ethanol_guard_and_provenanc
     assert b"\r\n" not in out_json.read_bytes()
     assert b"\r\n" not in (scr_a / "mol.var").read_bytes()
 
-    # S-reduction writes 's' card and +d1/+d2
+    # S-reduction writes 's' card, +d1 (40100), and +d2 (50000)
     scr_s = tmp_path / "scr_s"
     cfg_s = spcat_runner.SPCATDeckConfig(
         a_mhz=4120.5, b_mhz=2840.2, c_mhz=1950.8, reduction="S", dj_khz=0.40, d1_khz=-0.08, d2_khz=-0.01
@@ -954,7 +955,8 @@ def test_spcat_runner_v13_reductions_json_autoimport_ethanol_guard_and_provenanc
     var_s_p, _ = spcat_runner.write_pickett_decks(cfg_s, scr_s)
     var_s = var_s_p.read_text(encoding="utf-8")
     assert "s    1  1   0   30" in var_s
-    assert "-0.000080000" in var_s  # +d1 = -0.08 kHz in MHz
+    assert "40100      -0.000080000" in var_s  # +d1 = -0.08 kHz in MHz
+    assert "50000      -0.000010000" in var_s  # +d2 = -0.01 kHz in MHz
 
 
 # ---------------------------------------------------------------------------

@@ -20,11 +20,10 @@ import shutil
 import subprocess
 import sys
 import uuid
-import warnings
 from pathlib import Path
 from typing import Any, Literal, Mapping, Sequence
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 INSTITUTION_HEADER = "Cumberland University (TTU CP-FTMW Collaborator)"
 ETHANOL_DEFAULT_A_MHZ = 34891.800
@@ -50,7 +49,7 @@ class MethodologyViolationError(ValueError):
 
 
 class SPCATDeckConfig(BaseModel):
-    """Configuration for Pickett SPCAT calculation."""
+    """Configuration for Pickett SPCAT calculation (Watson A- or S-reduction; CP-FTMW default T_rot=2.0 K)."""
 
     model_config = {"extra": "allow"}
 
@@ -58,24 +57,28 @@ class SPCATDeckConfig(BaseModel):
     b_mhz: float = Field(..., gt=0.0, description="Rotational constant B (MHz)")
     c_mhz: float = Field(..., gt=0.0, description="Rotational constant C (MHz)")
     reduction: Literal["A", "S"] = Field(
-        default="A", description="Watson quartic reduction: A (Delta_J/JK/K, delta_J/K) or S (D_J/JK/K, d_1/d_2)"
+        default="A", description="Watson quartic reduction: A (DJ, DJK, DK, dJ, dK) or S (D_J, D_JK, D_K, d_1, d_2)"
     )
     dj_khz: float = Field(default=0.0, description="Quartic distortion Delta_J (A) or D_J (S) in kHz")
     djk_khz: float = Field(default=0.0, description="Quartic distortion Delta_JK (A) or D_JK (S) in kHz")
     dk_khz: float = Field(default=0.0, description="Quartic distortion Delta_K (A) or D_K (S) in kHz")
     delta_j_khz: float | None = Field(
-        default=None, description="Watson A-reduction off-diagonal quartic delta_J (kHz)"
+        default=None, description="Watson A-reduction off-diagonal quartic delta_J (kHz; A-reduction only)"
     )
     delta_k_khz: float | None = Field(
-        default=None, description="Watson A-reduction off-diagonal quartic delta_K (kHz)"
+        default=None, description="Watson A-reduction off-diagonal quartic delta_K (kHz; A-reduction only)"
     )
-    d1_khz: float = Field(default=0.0, description="Watson S-reduction d_1 (kHz) or legacy alias for A-reduction delta_J")
-    d2_khz: float = Field(default=0.0, description="Watson S-reduction d_2 (kHz) or legacy alias for A-reduction delta_K")
+    d1_khz: float | None = Field(
+        default=None, description="Watson S-reduction off-diagonal quartic d_1 (kHz; S-reduction only)"
+    )
+    d2_khz: float | None = Field(
+        default=None, description="Watson S-reduction off-diagonal quartic d_2 (kHz; S-reduction only)"
+    )
     mu_a: float = Field(default=0.0, description="Dipole moment component mu_a (Debye)")
     mu_b: float = Field(default=0.0, description="Dipole moment component mu_b (Debye)")
     mu_c: float = Field(default=0.0, description="Dipole moment component mu_c (Debye)")
     temperature_k: float = Field(
-        default=298.15, gt=0.0, description="Simulation temperature (K)"
+        default=2.0, gt=0.0, description="Simulation rotational temperature T_rot (K; CP-FTMW jet default 2.0 K)"
     )
     constant_type: Literal["B0", "Be"] = Field(
         default="B0", description="Constant type: B0 (ground) or Be (equilibrium)"
@@ -83,6 +86,30 @@ class SPCATDeckConfig(BaseModel):
     delta_b_vib_mhz: float | None = Field(
         default=None, description="Vibrational correction Delta B_vib (MHz)"
     )
+
+    @model_validator(mode="after")
+    def _validate_reduction_quartics(self) -> "SPCATDeckConfig":
+        """Fail closed on cross-reduction Watson A<->S quartic parameter mixing (POD5-13)."""
+        red = str(self.reduction).upper()
+        if red == "A":
+            if (self.d1_khz is not None and abs(float(self.d1_khz)) > 0.0) or (
+                self.d2_khz is not None and abs(float(self.d2_khz)) > 0.0
+            ):
+                raise MethodologyViolationError(
+                    "WATSON_REDUCTION_MISMATCH: Watson S-reduction d1_khz/d2_khz cannot be aliased to "
+                    "Watson A-reduction delta_J/delta_K (d_1 ~ -delta_J and d_2 != delta_K). "
+                    "Supply delta_j_khz/delta_k_khz for reduction='A' or set reduction='S'."
+                )
+        elif red == "S":
+            if (self.delta_j_khz is not None and abs(float(self.delta_j_khz)) > 0.0) or (
+                self.delta_k_khz is not None and abs(float(self.delta_k_khz)) > 0.0
+            ):
+                raise MethodologyViolationError(
+                    "WATSON_REDUCTION_MISMATCH: Watson A-reduction delta_j_khz/delta_k_khz cannot be passed "
+                    "directly into Watson S-reduction without Watson transformation. "
+                    "Supply d1_khz/d2_khz for reduction='S' or set reduction='A'."
+                )
+        return self
 
 
 def _read_xyz_header_and_counts(xyz_path: Path) -> tuple[str, dict[str, int]]:
@@ -173,11 +200,11 @@ def load_spcat_params_from_json(
         if reduction == "A":
             qa = rovib.get("quartic_distortion_A_reduction_khz")
             if isinstance(qa, Mapping):
-                params["dj_khz"] = float(qa.get("Delta_J") or 0.0)
-                params["djk_khz"] = float(qa.get("Delta_JK") or 0.0)
-                params["dk_khz"] = float(qa.get("Delta_K") or 0.0)
-                params["delta_j_khz"] = float(qa.get("delta_J") or 0.0)
-                params["delta_k_khz"] = float(qa.get("delta_K") or 0.0)
+                params["dj_khz"] = float(qa.get("DJ") if qa.get("DJ") is not None else (qa.get("Delta_J") or 0.0))
+                params["djk_khz"] = float(qa.get("DJK") if qa.get("DJK") is not None else (qa.get("Delta_JK") or 0.0))
+                params["dk_khz"] = float(qa.get("DK") if qa.get("DK") is not None else (qa.get("Delta_K") or 0.0))
+                params["delta_j_khz"] = float(qa.get("dJ") if qa.get("dJ") is not None else (qa.get("delta_J") or 0.0))
+                params["delta_k_khz"] = float(qa.get("dK") if qa.get("dK") is not None else (qa.get("delta_K") or 0.0))
         else:
             qs = rovib.get("quartic_distortion_S_reduction_khz")
             if isinstance(qs, Mapping):
@@ -358,26 +385,33 @@ def write_pickett_decks(
 
     red = str(config.reduction).upper()
     if red == "A":
-        if config.delta_j_khz is None and abs(config.d1_khz) > 0.0:
-            warnings.warn(
-                "Using legacy alias d1_khz as Watson A-reduction delta_J (kHz); prefer explicit delta_j_khz.",
-                UserWarning,
-                stacklevel=2,
+        # Exact JPL Pickett A-reduction parameter IDs & signs (POD5-13):
+        #   200 = -Delta_J, 1100 = -Delta_JK, 2000 = -Delta_K, 40100 = -delta_J, 41000 = -delta_K
+        if (config.d1_khz is not None and abs(float(config.d1_khz)) > 0.0) or (
+            config.d2_khz is not None and abs(float(config.d2_khz)) > 0.0
+        ):
+            raise MethodologyViolationError(
+                "WATSON_REDUCTION_MISMATCH: d1_khz/d2_khz are S-reduction parameters and cannot be used in A-reduction."
             )
-        if config.delta_k_khz is None and abs(config.d2_khz) > 0.0:
-            warnings.warn(
-                "Using legacy alias d2_khz as Watson A-reduction delta_K (kHz); prefer explicit delta_k_khz.",
-                UserWarning,
-                stacklevel=2,
-            )
-        off1_val = -(config.delta_j_khz if config.delta_j_khz is not None else config.d1_khz) / 1000.0
-        off2_val = -(config.delta_k_khz if config.delta_k_khz is not None else config.d2_khz) / 1000.0
+        off1_code = 40100
+        off2_code = 41000
+        off1_val = -float(config.delta_j_khz or 0.0) / 1000.0
+        off2_val = -float(config.delta_k_khz or 0.0) / 1000.0
         red_char = "a"
         red_label = "Watson A-reduction"
     else:
-        # Pickett S-reduction: 200 = -D_J, 1100 = -D_JK, 2000 = -D_K, 40100 = +d_1, 41000 = +d_2
-        off1_val = float(config.d1_khz) / 1000.0
-        off2_val = float(config.d2_khz) / 1000.0
+        # Exact JPL Pickett S-reduction parameter IDs & signs (POD5-13):
+        #   200 = -D_J, 1100 = -D_JK, 2000 = -D_K, 40100 = +d_1, 50000 = +d_2
+        if (config.delta_j_khz is not None and abs(float(config.delta_j_khz)) > 0.0) or (
+            config.delta_k_khz is not None and abs(float(config.delta_k_khz)) > 0.0
+        ):
+            raise MethodologyViolationError(
+                "WATSON_REDUCTION_MISMATCH: delta_j_khz/delta_k_khz are A-reduction parameters and cannot be used in S-reduction."
+            )
+        off1_code = 40100
+        off2_code = 50000
+        off1_val = float(config.d1_khz or 0.0) / 1000.0
+        off2_val = float(config.d2_khz or 0.0) / 1000.0
         red_char = "s"
         red_label = "Watson S-reduction"
 
@@ -391,8 +425,8 @@ def write_pickett_decks(
         f"         200  {-config.dj_khz / 1000.0:16.9f} 1.000000E-08",
         f"        1100  {-config.djk_khz / 1000.0:16.9f} 1.000000E-08",
         f"        2000  {-config.dk_khz / 1000.0:16.9f} 1.000000E-08",
-        f"       40100  {off1_val:16.9f} 1.000000E-08",
-        f"       41000  {off2_val:16.9f} 1.000000E-08",
+        f"       {off1_code:5d}  {off1_val:16.9f} 1.000000E-08",
+        f"       {off2_code:5d}  {off2_val:16.9f} 1.000000E-08",
     ]
     var_path.write_text("\n".join(var_lines) + "\n", encoding="utf-8", newline="\n")
 
@@ -625,10 +659,10 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--dj-khz", type=float, default=None, help="Quartic distortion Delta_J (A) or D_J (S) in kHz.")
     p.add_argument("--djk-khz", type=float, default=None, help="Quartic distortion Delta_JK (A) or D_JK (S) in kHz.")
     p.add_argument("--dk-khz", type=float, default=None, help="Quartic distortion Delta_K (A) or D_K (S) in kHz.")
-    p.add_argument("--delta-j-khz", type=float, default=None, help="Watson A-reduction quartic delta_J (kHz).")
-    p.add_argument("--delta-k-khz", type=float, default=None, help="Watson A-reduction quartic delta_K (kHz).")
-    p.add_argument("--d1-khz", type=float, default=None, help="Watson S-reduction d_1 (kHz) or legacy alias for delta_J.")
-    p.add_argument("--d2-khz", type=float, default=None, help="Watson S-reduction d_2 (kHz) or legacy alias for delta_K.")
+    p.add_argument("--delta-j-khz", type=float, default=None, help="Watson A-reduction quartic delta_J (kHz; A-reduction only).")
+    p.add_argument("--delta-k-khz", type=float, default=None, help="Watson A-reduction quartic delta_K (kHz; A-reduction only).")
+    p.add_argument("--d1-khz", type=float, default=None, help="Watson S-reduction quartic d_1 (kHz; S-reduction only).")
+    p.add_argument("--d2-khz", type=float, default=None, help="Watson S-reduction quartic d_2 (kHz; S-reduction only).")
     p.add_argument("--mu-a", type=float, default=None, help="Dipole component mu_a (Debye).")
     p.add_argument("--mu-b", type=float, default=None, help="Dipole component mu_b (Debye).")
     p.add_argument("--mu-c", type=float, default=None, help="Dipole component mu_c (Debye).")
@@ -674,16 +708,6 @@ def main(argv: Sequence[str] | None = None) -> int:
             "Rotational constants --a-mhz, --b-mhz, --c-mhz are required unless provided by --gvpt2-json or --pyscf-json."
         )
 
-    if args.reduction == "A" and (
-        (args.d1_khz is not None and args.delta_j_khz is None and abs(args.d1_khz) > 0.0)
-        or (args.d2_khz is not None and args.delta_k_khz is None and abs(args.d2_khz) > 0.0)
-    ):
-        print(
-            "WARNING: --d1-khz/--d2-khz are legacy aliases for Watson A-reduction --delta-j-khz/--delta-k-khz; "
-            "switch to --delta-j-khz/--delta-k-khz or pass --reduction S.",
-            file=sys.stderr,
-        )
-
     geom_prov: dict[str, Any] | None = None
     if args.xyz is not None:
         check_ethanol_default_mismatch(args.xyz, float(a_mhz), float(b_mhz), float(c_mhz))
@@ -699,8 +723,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         dk_khz=float(_pick(args.dk_khz, "dk_khz", 0.0)),
         delta_j_khz=_pick(args.delta_j_khz, "delta_j_khz", None),
         delta_k_khz=_pick(args.delta_k_khz, "delta_k_khz", None),
-        d1_khz=float(_pick(args.d1_khz, "d1_khz", 0.0)),
-        d2_khz=float(_pick(args.d2_khz, "d2_khz", 0.0)),
+        d1_khz=_pick(args.d1_khz, "d1_khz", None),
+        d2_khz=_pick(args.d2_khz, "d2_khz", None),
         mu_a=float(_pick(args.mu_a, "mu_a", 0.0)),
         mu_b=float(_pick(args.mu_b, "mu_b", 0.0)),
         mu_c=float(_pick(args.mu_c, "mu_c", 0.0)),
@@ -716,6 +740,24 @@ def main(argv: Sequence[str] | None = None) -> int:
         freq_min_ghz=args.freq_min_ghz,
         freq_max_ghz=args.freq_max_ghz,
     )
+    kappa = compute_ray_asymmetry_parameter(cfg.a_mhz, cfg.b_mhz, cfg.c_mhz)
+    quartics_out = (
+        {
+            "DJ": cfg.dj_khz,
+            "DJK": cfg.djk_khz,
+            "DK": cfg.dk_khz,
+            "dJ": float(cfg.delta_j_khz or 0.0),
+            "dK": float(cfg.delta_k_khz or 0.0),
+        }
+        if cfg.reduction == "A"
+        else {
+            "D_J": cfg.dj_khz,
+            "D_JK": cfg.djk_khz,
+            "D_K": cfg.dk_khz,
+            "d_1": float(cfg.d1_khz or 0.0),
+            "d_2": float(cfg.d2_khz or 0.0),
+        }
+    )
     summary: dict[str, Any] = {
         "schema": "cochem.spcat-catalog/1",
         "status": runner.last_status,
@@ -724,13 +766,15 @@ def main(argv: Sequence[str] | None = None) -> int:
         "home_institution": "Cumberland University",
         "collaborator_institution": INSTITUTION_HEADER,
         "reduction": cfg.reduction,
+        "recommended_reduction_from_kappa": "S" if abs(kappa) > 0.9 else "A",
         "constant_type": cfg.constant_type,
         "temperature_k": cfg.temperature_k,
         "freq_min_ghz": args.freq_min_ghz,
         "freq_max_ghz": args.freq_max_ghz,
         "rotational_constants_mhz": {"A": cfg.a_mhz, "B": cfg.b_mhz, "C": cfg.c_mhz},
+        "quartic_distortion_khz": quartics_out,
         "dipole_debye": {"mu_a": cfg.mu_a, "mu_b": cfg.mu_b, "mu_c": cfg.mu_c},
-        "ray_asymmetry_kappa": compute_ray_asymmetry_parameter(cfg.a_mhz, cfg.b_mhz, cfg.c_mhz),
+        "ray_asymmetry_kappa": kappa,
         "n_transitions": len(records),
         "decks": runner.last_deck_paths,
     }

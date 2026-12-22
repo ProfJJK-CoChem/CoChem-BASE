@@ -337,7 +337,7 @@ jobs:
           name: gvpt2-plan-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/gvpt2_plan/
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 90
 
   gvpt2_shard:
     needs: plan_eq_hessian
@@ -395,7 +395,7 @@ jobs:
           name: gvpt2-shard-${{ matrix.shard_id }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/shard_out/shard_${{ matrix.shard_id }}.json
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 90
 
   aggregate_and_seal:
     needs: [plan_eq_hessian, gvpt2_shard]
@@ -490,6 +490,19 @@ jobs:
 
           nm = json.loads((plan_dir / "normal_modes.json").read_text(encoding="utf-8"))
           solv = os.environ["SOLVATION"]
+          resolved_basis = str(nm.get("basis", os.environ["BASIS"]))
+          basis_downgrade = resolved_basis.strip().lower() == "def2-svp"
+          downgrade_reason = (
+              f"basis={resolved_basis} (< default def2-TZVP for publication GVPT2; teaching-tier downgrade)"
+              if basis_downgrade
+              else None
+          )
+          if manifest_json_path.is_file():
+              manifest_doc = json.loads(manifest_json_path.read_text(encoding="utf-8"))
+              manifest_doc["basis_downgrade"] = basis_downgrade
+              manifest_doc["downgrade_reason"] = downgrade_reason
+              manifest_doc["publication_eligible"] = not basis_downgrade
+              manifest_json_path.write_text(json.dumps(manifest_doc, indent=2) + "\n", encoding="utf-8", newline="\n")
           manifest = {
               "workflow_type": "vpt2_anharmonic",
               "input_name": Path(os.environ["XYZ"]).name,
@@ -497,7 +510,7 @@ jobs:
               "multiplicity": int(os.environ["MULTIPLICITY"]),
               "length_unit": "angstrom",
               "method": f"GVPT2-12Shard + {nm.get('method', os.environ['METHOD'])}",
-              "basis": nm.get("basis", os.environ["BASIS"]),
+              "basis": resolved_basis,
               "solvation": solv,
               "solvent_name": os.environ["SOLVENT_NAME"] if solv != "gas" else None,
               "hessian_calculated": True,
@@ -522,6 +535,9 @@ jobs:
                   "mass_convention": "monoisotopic_principal_isotope",
                   "grid_level": 5,
                   "n_shards": 12,
+                  "basis_downgrade": basis_downgrade,
+                  "downgrade_reason": downgrade_reason,
+                  "publication_eligible": not basis_downgrade,
                   "completed_shards": agg["completed_shards"],
                   "missing_shards": agg["missing_shards"],
                   "lam_modes_below_120cm1": lam_modes,
@@ -537,7 +553,7 @@ jobs:
           name: CoChem-gvpt2-12shard-handoff-v2-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/handoff/
           if-no-files-found: error
-          retention-days: 30
+          retention-days: 90
       - name: Summarize 12-shard GVPT2 handoff and inputs
         if: always()
         env:

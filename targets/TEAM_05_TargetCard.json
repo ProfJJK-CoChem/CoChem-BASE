@@ -20,9 +20,12 @@
     "multiplicity": 1
   },
   "isotopologue_guardrails": {
-    "label": "PC...D2O / HOD heterodimer isotopic substitution control",
+    "label": "PC d2o_control (deuterium_count=0; Purity Card 2 uses --card-variant d2o_control; use singly substituted natural-abundance 13C/18O PC for Kraitchman |r_s|)",
     "hill_formula": "C4H6O3",
+    "isotopic_hill_formula": "C4H6O3",
     "deuterium_count": 0,
+    "purity_card_2_variant": "d2o_control",
+    "kraitchman_rs_species": "natural-abundance singly substituted 13C / 18O propylene carbonate",
     "expected_parent_mass_shift_da": 0,
     "ame2020_parent_mass_u": 102.031694,
     "ame2020_isotopologue_mass_u": 102.031694
@@ -90,8 +93,19 @@
     ]
   },
   "bench_safety_and_gcms_locks": [
-    "1,2-propanediol + 2.0 eq DMC + cat. K2CO3; Pasteur silica plug + 4A sieve dry (< 50 ppm H2O)."
+    "1,2-propanediol + 2.0 eq DMC + cat. K2CO3; mandatory Pasteur silica plug (removes residual K2CO3 before heated nozzle vaporization) + 4A sieve dry (< 50 ppm H2O).",
+    "HEATED-RESERVOIR BLANK LOCK: Run a neat heated-reservoir (85 C) blank before TTU beamtime to confirm zero K2CO3-catalyzed PC decarboxylation / spurious CO2 or PC...CO2 lines."
   ],
+  "ttu_nozzle_regime": {
+    "bp_C": 242.0,
+    "dHvap_kJ_mol": 55.2,
+    "P_25C_torr": 0.045,
+    "reservoir_T_C": 85.0,
+    "seed_fraction_target": "0.2-0.5% in 2 bar Ne/Ar",
+    "valve_T_limit_check": "PASS (85 C <= 150 C heated pulsed valve limit; silica plug + neat heated blank required)",
+    "regime_class": "low_volatility_heated_reservoir",
+    "vapor_pressure_falsification_band": "factor_2_vs_literature_or_measured"
+  },
   "broad_physical_sanity_windows": {
     "rotational_b0_mhz_range": [
       1700.0,

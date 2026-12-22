@@ -23,6 +23,7 @@
   "isotopologue_guardrails": {
     "label": "2,2,2-trifluoroethyl formate-d1 (formyl-DCOOCH2CF3)",
     "hill_formula": "C3H3F3O2",
+    "isotopic_hill_formula": "C3H2DF3O2",
     "deuterium_count": 1,
     "expected_parent_mass_shift_da": 1,
     "ame2020_parent_mass_u": 128.008514,
@@ -97,6 +98,16 @@
   "bench_safety_and_gcms_locks": [
     "VOLATILITY LOCK (bp 61 C): Ice-water Hickman collar (60-63 C), PTFE volatile cap on Nicolet iS50 ATR, and 1.80 min GC-MS filament delay."
   ],
+  "ttu_nozzle_regime": {
+    "bp_C": 61.0,
+    "dHvap_kJ_mol": 32.5,
+    "P_25C_torr": 210.0,
+    "reservoir_T_C": -15.0,
+    "seed_fraction_target": "0.8-1.5% in 2 bar Ne/Ar",
+    "valve_T_limit_check": "PASS (-15 C << 150 C Parker Series 9 max)",
+    "regime_class": "high_volatility_subzero_chilled_reservoir",
+    "vapor_pressure_falsification_band": "factor_2_vs_literature_or_measured"
+  },
   "broad_physical_sanity_windows": {
     "rotational_b0_mhz_range": [
       750.0,

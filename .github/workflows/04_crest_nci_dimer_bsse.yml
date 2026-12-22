@@ -241,7 +241,7 @@ jobs:
           name: nci-plan-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/nci_plan/
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 90
 
   refine_and_bsse:
     needs: plan_crest_nci
@@ -298,7 +298,7 @@ jobs:
           name: nci-shard-${{ matrix.conformer_index }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/nci_shard_${{ matrix.conformer_index }}/
           if-no-files-found: ignore
-          retention-days: 7
+          retention-days: 90
 
   aggregate_and_seal:
     needs: [plan_crest_nci, refine_and_bsse]
@@ -353,7 +353,7 @@ jobs:
           name: CoChem-nci-dimer-bsse-handoff-v2-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/handoff/
           if-no-files-found: error
-          retention-days: 30
+          retention-days: 90
       - name: Summarize parallel NCI dimer BSSE handoff
         if: always()
         env:
@@ -367,6 +367,11 @@ jobs:
             echo "| \`xyz\` / \`partner_id\` | \`$XYZ\` / \`$PARTNER_ID\` |"
             echo "| \`opt_method\` / \`opt_basis\` | \`$OPT_METHOD\` / \`$OPT_BASIS\` |"
             echo "| \`bsse_method\` / \`bsse_basis\` | \`$METHOD\` / \`$BSSE_BASIS\` |"
+            if [ "$OPT_METHOD" = "none" ] || [ "$OPT_BASIS" = "def2-SVP" ] || [ "$BSSE_BASIS" = "def2-SVP" ] || [ "$BSSE_BASIS" = "def2-TZVP" ] || [ "$BSSE_BASIS" = "def2-TZVPP" ]; then
+              echo "| \`basis_downgrade\` | \`true\` (teaching tier; non-default basis or opt_method=none) |"
+            else
+              echo "| \`basis_downgrade\` | \`false\` |"
+            fi
             echo "| \`course_id\` / \`target_continuation\` | \`$COURSE_ID\` / \`$TARGET_CONTINUATION\` |"
             echo ""
             if [ -n "$ARTIFACT_URL" ]; then

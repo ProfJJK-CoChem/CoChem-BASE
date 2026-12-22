@@ -23,6 +23,7 @@
   "isotopologue_guardrails": {
     "label": "2,2-difluoroethyl formate-d1 (formyl-DCOOCH2CHF2)",
     "hill_formula": "C3H4F2O2",
+    "isotopic_hill_formula": "C3H3DF2O2",
     "deuterium_count": 1,
     "expected_parent_mass_shift_da": 1,
     "ame2020_parent_mass_u": 110.017936,
@@ -98,6 +99,16 @@
     "HARD SAFETY LOCK: Use ONLY 2,2-difluoroethanol; 2-fluoroethanol (CAS 371-62-0) is strictly banned.",
     "MANDATORY GC-MS SOLVENT LOCK: Dilute & syringe-wash strictly in HPLC-grade Methanol (Ethyl Acetate co-elutes at 2.85 min!)."
   ],
+  "ttu_nozzle_regime": {
+    "bp_C": 75.0,
+    "dHvap_kJ_mol": 34.8,
+    "P_25C_torr": 105.0,
+    "reservoir_T_C": 0.0,
+    "seed_fraction_target": "1.0-1.5% in 2 bar Ne/Ar",
+    "valve_T_limit_check": "PASS (0 C << 150 C Parker Series 9 max)",
+    "regime_class": "volatile_chilled_reservoir",
+    "vapor_pressure_falsification_band": "factor_2_vs_literature_or_measured"
+  },
   "broad_physical_sanity_windows": {
     "rotational_b0_mhz_range": [
       900.0,

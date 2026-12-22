@@ -224,7 +224,7 @@ jobs:
           name: CoChem-student-handoff-v2-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/handoff/
           if-no-files-found: error
-          retention-days: 30
+          retention-days: 90
       - name: Summarize Pipeline 6.0.0 handoff artifact
         if: always()
         env:
@@ -250,3 +250,4 @@ jobs:
             ${{ runner.temp }}/student-calc/bundle/pyscf.log
             ${{ runner.temp }}/free/engines.json
           if-no-files-found: ignore
+          retention-days: 90

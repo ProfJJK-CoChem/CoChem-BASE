@@ -22,6 +22,7 @@
   "isotopologue_guardrails": {
     "label": "propargyl formate-d1 (formyl-DCOOCH2C#CH)",
     "hill_formula": "C4H4O2",
+    "isotopic_hill_formula": "C4H3DO2",
     "deuterium_count": 1,
     "expected_parent_mass_shift_da": 1,
     "ame2020_parent_mass_u": 84.021129,
@@ -91,9 +92,20 @@
     ]
   },
   "bench_safety_and_gcms_locks": [
+    "HARD SAFETY LOCK (Propargyl Alcohol): Acutely toxic by oral, dermal, and inhalation routes and corrosive — dispense strictly in certified fume hood with SDS-verified chemical-resistant gloves; ZERO Cu/Ag/brass contact (explosive metal acetylide hazard) — use stainless steel/PTFE lines only for bench, shipping, and TTU nozzle manifolds.",
     "5.0 mmol propargyl alcohol + 1.5 eq HCOOH (or DCOOH) + Amberlyst-15 + 3A sieves; Hickman distillation.",
     "GC-MS isomer lock: verify absence of methyl propiolate constitutional isomer (HC#C-COOCH3)."
   ],
+  "ttu_nozzle_regime": {
+    "bp_C": 83.0,
+    "dHvap_kJ_mol": 36.5,
+    "P_25C_torr": 68.0,
+    "reservoir_T_C": 10.0,
+    "seed_fraction_target": "1.2-1.8% in 2 bar Ne/Ar",
+    "valve_T_limit_check": "PASS (10 C << 150 C Parker Series 9 max; stainless/PTFE lines only — ZERO Cu/Ag/brass)",
+    "regime_class": "volatile_chilled_reservoir",
+    "vapor_pressure_falsification_band": "factor_2_vs_literature_or_measured"
+  },
   "broad_physical_sanity_windows": {
     "rotational_b0_mhz_range": [
       1200.0,

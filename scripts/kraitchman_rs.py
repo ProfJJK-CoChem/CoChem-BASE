@@ -67,6 +67,10 @@ ROT_CONST_CONVERSION_MHZ_AMU_A2 = PLANCK_H_J_S / (8.0 * (math.pi ** 2) * ATOMIC_
 COSTAIN_CONSTANT_A2 = 0.0015
 SYMMETRIC_TOP_REL_TOL = 1.0e-4
 ZERO_NOISE_TOL_A2 = 1.0e-12
+SINGLE_SUB_MAX_DELTA_M_AMU = 1.1
+NEAR_AXIS_WARNING_THRESHOLD_A = 0.15
+PLANAR_INERTIAL_DEFECT_TOL_AMU_A2 = 0.5
+HD_DELTA_M_AMU = 1.00627674587
 FALLBACK_COURSE_IDS: tuple[str, ...] = ("CHEM311", "CHEM312", "CHEM490", "CHEM410", "CHEM411")
 
 
@@ -81,8 +85,8 @@ def _get_allowed_course_ids() -> tuple[str, ...]:
             loaded = tuple(str(cid).strip() for cid in _loader_allowed_course_ids() if str(cid).strip())
             if loaded:
                 return loaded
-        except Exception:
-            pass
+        except (AttributeError, RuntimeError, TypeError, ValueError):
+            loaded = ()
     try:
         from cochem_cure import provider as _cure_provider
     except ImportError:
@@ -95,8 +99,8 @@ def _get_allowed_course_ids() -> tuple[str, ...]:
             loaded = tuple(str(cid).strip() for cid in _cure_provider.get_allowed_course_ids() if str(cid).strip())
             if loaded:
                 return loaded
-        except Exception:
-            pass
+        except (AttributeError, RuntimeError, TypeError, ValueError):
+            loaded = ()
     return FALLBACK_COURSE_IDS
 
 
@@ -191,6 +195,7 @@ def _summarize_axis(axis: str, rs_squared: float, *, in_plane_fixed: bool = Fals
             "imaginary": False,
             "abs_rs_angstrom": 0.0,
             "costain_uncertainty_angstrom": None,
+            "near_axis_warning": False,
             "in_plane_fixed": True,
             "note": "Fixed at 0.0 A by planar-mode assumption (substitution in ab-plane).",
         }
@@ -201,6 +206,7 @@ def _summarize_axis(axis: str, rs_squared: float, *, in_plane_fixed: bool = Fals
             "imaginary": True,
             "abs_rs_angstrom": None,
             "costain_uncertainty_angstrom": None,
+            "near_axis_warning": True,
             "in_plane_fixed": False,
             "note": (
                 "Costain imaginary coordinate (r_s^2 < 0): atom lies near a principal axis or "
@@ -210,14 +216,23 @@ def _summarize_axis(axis: str, rs_squared: float, *, in_plane_fixed: bool = Fals
         }
     abs_rs = math.sqrt(val)
     costain_err = (COSTAIN_CONSTANT_A2 / abs_rs) if abs_rs > 1.0e-12 else None
+    near_axis = bool(abs_rs < NEAR_AXIS_WARNING_THRESHOLD_A)
+    note_txt = (
+        f"NEAR_AXIS_WARNING: |r_s| = {abs_rs:.4f} A < {NEAR_AXIS_WARNING_THRESHOLD_A:.2f} A; "
+        "Costain uncertainty (0.0015/|r_s|) diverges near principal axes/symmetry planes and "
+        "zero-point vibrational contamination makes small |r_s| coordinates unreliable."
+        if near_axis
+        else None
+    )
     return {
         "axis": axis,
         "rs_squared_angstrom2": val,
         "imaginary": False,
         "abs_rs_angstrom": abs_rs,
         "costain_uncertainty_angstrom": costain_err,
+        "near_axis_warning": near_axis,
         "in_plane_fixed": False,
-        "note": None,
+        "note": note_txt,
     }
 
 
@@ -323,6 +338,8 @@ def compute_kraitchman_rs(
     mode: str = "nonplanar",
     label: str = "single_substitution",
     course_id: str = "CHEM312",
+    n_substituted: int = 1,
+    allow_multi_sub_diagnostic: bool = False,
 ) -> dict[str, Any]:
     """Compute exact Kraitchman single-substitution |r_s| coordinates for asymmetric, planar, or symmetric rotors."""
     if len(parent_abc_mhz) != 3 or len(iso_abc_mhz) != 3:
@@ -331,6 +348,25 @@ def compute_kraitchman_rs(
     dm = float(delta_mass_amu)
     if not math.isfinite(dm) or abs(dm) < 1.0e-12:
         raise ValueError(f"delta_mass_amu must be finite and non-zero, got {delta_mass_amu}.")
+
+    n_sub = int(n_substituted)
+    if n_sub < 1:
+        raise ValueError(f"n_substituted must be >= 1, got {n_substituted}.")
+
+    # POD1-08 / POD5-05: Fail closed on multi-atom substitution (delta_m > 1.1 u or n_substituted > 1, e.g. d4-EC 4.025 u)
+    is_multi_sub = (abs(dm) > SINGLE_SUB_MAX_DELTA_M_AMU) or (n_sub > 1)
+    multi_sub_recommendation: str | None = None
+    if is_multi_sub:
+        multi_sub_recommendation = (
+            "Kraitchman single-substitution equations are invalid for multi-atom substitutions "
+            "(|delta_m| > 1.1 u or n_substituted > 1, e.g., d4-EC 4.025 u). Use an r0/rm least-squares "
+            "structure fit for multi-substituted species or singly substituted DCOOR / natural-abundance 13C / 18O isotopologues."
+        )
+        if not allow_multi_sub_diagnostic:
+            raise ValueError(
+                f"MULTI_ATOM_SUBSTITUTION_REJECTED: delta_mass_amu={dm:.6f} u, n_substituted={n_sub}. "
+                f"{multi_sub_recommendation} Pass --allow-multi-sub-diagnostic only for diagnostic inspection."
+            )
 
     if reduced_mass_amu is not None:
         mu = float(reduced_mass_amu)
@@ -380,6 +416,7 @@ def compute_kraitchman_rs(
 
     symmetric_kind = detect_symmetric_top(i_a, i_b, i_c)
 
+    planar_mode_diagnostic: str | None = None
     if requested_mode == "symmetric":
         if symmetric_kind is None:
             raise ValueError(
@@ -393,7 +430,8 @@ def compute_kraitchman_rs(
             effective_mode = symmetric_kind
         else:
             is_planar = (
-                abs(p_c) < 0.25
+                abs(inertial_defect_parent) < PLANAR_INERTIAL_DEFECT_TOL_AMU_A2
+                and abs(p_c) < 0.25
                 and abs(p_cp) < 0.25
                 and abs(dp_c) < 0.05
             )
@@ -401,9 +439,16 @@ def compute_kraitchman_rs(
     elif requested_mode == "nonplanar":
         effective_mode = symmetric_kind if symmetric_kind is not None else "nonplanar"
     else:
-        # requested_mode == "planar"
+        # requested_mode == "planar" (POD5-17: only allow planar when |Delta_parent| < 0.5 u*A^2)
         if symmetric_kind == "symmetric_oblate":
             effective_mode = "symmetric_oblate"
+        elif abs(inertial_defect_parent) >= PLANAR_INERTIAL_DEFECT_TOL_AMU_A2:
+            effective_mode = "nonplanar"
+            planar_mode_diagnostic = (
+                f"NONPLANAR_FALLBACK: Requested planar mode rejected because |Delta_parent| = "
+                f"{abs(inertial_defect_parent):.4f} u*A^2 >= {PLANAR_INERTIAL_DEFECT_TOL_AMU_A2:.2f} u*A^2; "
+                "using 3D nonplanar Kraitchman equations instead."
+            )
         else:
             effective_mode = "planar"
 
@@ -501,6 +546,20 @@ def compute_kraitchman_rs(
             )
             r_from_com = float(np.linalg.norm(r_vec))
 
+    near_axis_warnings = [
+        ax_k
+        for ax_k, ax_entry in coords.items()
+        if bool(ax_entry.get("near_axis_warning"))
+    ]
+    is_hd_sub = abs(abs(dm) - HD_DELTA_M_AMU) < 0.02
+    hd_zpve_caveat = (
+        "H/D ZPVE CAVEAT: H->D substitution induces anharmonic C-H/O-H bond shrinkage (~0.005-0.010 A) "
+        "not captured by Costain's empirical 0.0015/|r_s| formula; treat |r_s(H/D)| as vibrationally "
+        "averaged and cross-check with r0/rm or GVPT2 B_0/B_e shifts."
+        if is_hd_sub
+        else None
+    )
+
     result: dict[str, Any] = {
         "schema": "cochem.kraitchman-rs/1",
         "course_institution": "Cumberland University",
@@ -511,6 +570,13 @@ def compute_kraitchman_rs(
         "requested_mode": requested_mode,
         "effective_mode": effective_mode,
         "mode_used": effective_mode,
+        "kraitchman_single_sub_valid": not is_multi_sub,
+        "n_substituted": n_sub,
+        "multi_substitution_recommendation": multi_sub_recommendation,
+        "planar_mode_diagnostic": planar_mode_diagnostic,
+        "near_axis_warning_threshold_angstrom": NEAR_AXIS_WARNING_THRESHOLD_A,
+        "near_axis_warnings": near_axis_warnings,
+        "hd_zpve_caveat": hd_zpve_caveat,
         "conversion_constant_mhz_amu_a2": ROT_CONST_CONVERSION_MHZ_AMU_A2,
         "mass": {
             "parent_mass_amu": m_parent_out,
@@ -703,6 +769,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--iso-abc", nargs=3, type=float, metavar=("A", "B", "C"), default=None, help="Direct isotopologue rotational constants A B C in MHz.")
     p.add_argument("--parent-mass-amu", type=float, default=None, help="Parent molecular mass M in amu.")
     p.add_argument("--delta-mass-amu", type=float, default=None, help="Isotopic mass shift Delta_m = m_iso - m_parent in amu (e.g., 1.006277 for H->D).")
+    p.add_argument("--n-substituted", type=int, default=1, help="Number of simultaneously substituted atoms (Kraitchman requires 1; >1 fails closed unless --allow-multi-sub-diagnostic).")
+    p.add_argument("--allow-multi-sub-diagnostic", action="store_true", help="Permit diagnostic evaluation when |delta_m| > 1.1 u or n_substituted > 1 (stamps kraitchman_single_sub_valid=false).")
     p.add_argument("--reduced-mass-amu", type=float, default=None, help="Optional explicit Kraitchman reduced mass mu in amu.")
     p.add_argument(
         "--mode",
@@ -779,6 +847,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         mode=args.mode,
         label=args.label,
         course_id=args.course_id,
+        n_substituted=args.n_substituted,
+        allow_multi_sub_diagnostic=bool(args.allow_multi_sub_diagnostic),
     )
     if inputs_sha256:
         result["inputs_sha256"] = inputs_sha256

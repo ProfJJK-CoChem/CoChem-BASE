@@ -8,8 +8,12 @@ Supports 3-job GitHub Actions matrix parallelization (`K=3` conformers in ~85 mi
      fast analytical Hessian) vs `bsse_basis` (`def2-TZVPD`, 5-leg `wB97M-V` CP BSSE + monomer
      deformation), emitting concise flushed stdout heartbeats + `shard_<idx>.json`.
   3. `--aggregate-shards`: merges all surviving shard outputs, deduplicates conformers, computes
-     Boltzmann-weighted CP energies (298.15 K & 2.0 K), writes `bsse_counterpoise.json` and
-     `handoff_manifest.json` with `metadata.partner_id`, and optionally seals v2 handoff `.zip`.
+     Boltzmann-weighted CP energies at the reservoir/nozzle temperature (`--nozzle-temp-k`,
+     default 298.15 K; tagging barriers < 400 cm^-1 / 1.144 kcal/mol as `relaxes_in_ar`, while
+     reserving 2.0 K strictly for SPCAT rotational partition function Q_rot), validates explicit
+     `masses_amu` for `D2O` / deuterated species (`POD5-14`), stamps `basis_downgrade` provenance
+     (`POD5-12`), writes `bsse_counterpoise.json` and `handoff_manifest.json` with
+     `metadata.partner_id`, and optionally seals v2 handoff `.zip`.
 """
 from __future__ import annotations
 
@@ -17,6 +21,7 @@ import argparse
 from collections import Counter
 from datetime import datetime, timezone
 import difflib
+import hashlib
 import json
 import math
 import os
@@ -42,6 +47,13 @@ DEFAULT_OPT_METHOD = "r2SCAN-D4"
 DEFAULT_OPT_BASIS = "def2-TZVP"
 DEFAULT_BSSE_METHOD = "wB97M-V"
 DEFAULT_BSSE_BASIS = "def2-TZVPD"
+DEFAULT_NOZZLE_TEMP_K = 298.15
+AR_RELAXATION_BARRIER_CM1 = 400.0
+AR_RELAXATION_BARRIER_KCAL_MOL = AR_RELAXATION_BARRIER_CM1 / 349.7550112
+DEUTERIUM_MASS_AMU = 2.01410177812
+HARTREE_TO_KCAL_MOL = 627.5094740631
+_NON_DIFFUSE_BSSE_BASES: frozenset[str] = frozenset({"def2-svp", "def2-tzvp", "def2-tzvpp"})
+_DOWNGRADED_OPT_BASES: frozenset[str] = frozenset({"def2-svp"})
 
 KNOWN_PARTNER_STOICHIOMETRIES: tuple[tuple[dict[str, int], str], ...] = (
     ({"H": 2, "O": 1}, "H2O"),
@@ -66,6 +78,82 @@ def _heartbeat(msg: str) -> None:
 def _write_json_lf(path: Path, payload: Any) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8", newline="\n")
+
+
+def compute_masses_sha256(masses_amu: Sequence[float]) -> str:
+    canonical = json.dumps([round(float(m), 9) for m in masses_amu], separators=(",", ":")).encode("utf-8")
+    return hashlib.sha256(canonical).hexdigest()
+
+
+def load_masses_amu_from_json(path: Path) -> list[float]:
+    resolved = Path(path).resolve()
+    if not resolved.is_file():
+        raise FileNotFoundError(f"Masses JSON file not found: {resolved}")
+    raw = json.loads(resolved.read_text(encoding="utf-8"))
+    if isinstance(raw, list):
+        return [float(x) for x in raw]
+    if isinstance(raw, Mapping) and isinstance(raw.get("masses_amu"), list):
+        return [float(x) for x in raw["masses_amu"]]
+    raise ValueError(f"Masses JSON {resolved.name} must be a list of floats or contain 'masses_amu': [...].")
+
+
+def validate_nci_isotope_masses(
+    *,
+    symbols: Sequence[str],
+    partner_id: str,
+    deuterium_count: int = 0,
+    masses_amu: Sequence[float] | None = None,
+) -> tuple[list[float] | None, str | None]:
+    """Require explicit per-atom masses_amu whenever partner_id == D2O or deuterium_count > 0 (POD5-14)."""
+    n_atoms = len(symbols)
+    has_d_symbol = any(str(s).strip().upper() == "D" for s in symbols)
+    is_d2o = str(partner_id).strip().upper() == "D2O"
+    d_required = max(int(deuterium_count), 2 if is_d2o else 0, sum(1 for s in symbols if str(s).strip().upper() == "D"))
+    requires_explicit = is_d2o or int(deuterium_count) > 0 or has_d_symbol
+
+    if masses_amu is None:
+        if requires_explicit:
+            raise ValueError(
+                f"EXPLICIT_MASSES_AMU_REQUIRED: partner_id={partner_id!r}, deuterium_count={deuterium_count} "
+                f"requires an explicit per-atom masses_amu vector (length {n_atoms} with D={DEUTERIUM_MASS_AMU} u); "
+                "refusing silent 1H principal-isotope fallback."
+            )
+        return None, None
+
+    masses_list = [float(m) for m in masses_amu]
+    if len(masses_list) != n_atoms:
+        raise ValueError(f"masses_amu length ({len(masses_list)}) != atom count ({n_atoms}).")
+    if not all(math.isfinite(m) and m > 0.0 for m in masses_list):
+        raise ValueError("All entries in masses_amu must be finite and strictly positive.")
+
+    if requires_explicit:
+        d_found = sum(1 for m in masses_list if abs(m - DEUTERIUM_MASS_AMU) < 0.01)
+        if d_found < max(1, d_required):
+            raise ValueError(
+                f"DEUTERIUM_MASS_MISMATCH: Expected at least {max(1, d_required)} deuterium atom(s) "
+                f"(mass ~{DEUTERIUM_MASS_AMU} u) in masses_amu for partner_id={partner_id!r} / "
+                f"deuterium_count={deuterium_count}, found {d_found}."
+            )
+    return masses_list, compute_masses_sha256(masses_list)
+
+
+def assess_nci_basis_downgrade(
+    *,
+    opt_method: str,
+    opt_basis: str,
+    bsse_basis: str,
+) -> tuple[bool, str | None]:
+    """Check whether non-default lower basis or opt_method=none was selected (POD5-12)."""
+    reasons: list[str] = []
+    if str(opt_method).strip().lower() == "none":
+        reasons.append("opt_method=none (skipped DFT dimer/monomer optimization and analytical Hessian)")
+    elif str(opt_basis).strip().lower() in _DOWNGRADED_OPT_BASES:
+        reasons.append(f"opt_basis={opt_basis} (< default {DEFAULT_OPT_BASIS})")
+    if str(bsse_basis).strip().lower() in _NON_DIFFUSE_BSSE_BASES:
+        reasons.append(f"bsse_basis={bsse_basis} (lacks diffuse functions vs default {DEFAULT_BSSE_BASIS})")
+    if reasons:
+        return True, "; ".join(reasons)
+    return False, None
 
 
 def detect_partner_id(
@@ -129,13 +217,16 @@ def plan_crest_nci(
     monomer_b_multiplicity: int = 1,
     max_refine_conformers: int = 3,
     partner_id: str = "auto",
+    deuterium_count: int = 0,
+    masses_amu: Sequence[float] | None = None,
+    masses_json: Path | None = None,
     work_dir: Path | None = None,
     output_dir: Path | None = None,
     cores: int = 4,
     preflight_only: bool = False,
     github_output: Path | None = None,
 ) -> dict[str, Any]:
-    """Validate dimer stoichiometry/spin parity, detect `partner_id`, and run CREST `--nci` planning."""
+    """Validate dimer stoichiometry/spin parity, detect `partner_id`, enforce isotope masses, and run CREST `--nci` planning."""
     src = _resolve_input_xyz(xyz)
     original = handoff.read_input(src, charge=int(charge), multiplicity=int(multiplicity))
     n_total = len(original["symbols"])
@@ -163,6 +254,15 @@ def plan_crest_nci(
         symbols_a=syms_a,
         comment_hint=comment_hint,
     )
+    resolved_masses_raw = list(masses_amu) if masses_amu is not None else (
+        load_masses_amu_from_json(masses_json) if masses_json is not None else None
+    )
+    validated_masses, masses_sha256 = validate_nci_isotope_masses(
+        symbols=original["symbols"],
+        partner_id=detected_partner,
+        deuterium_count=int(deuterium_count),
+        masses_amu=resolved_masses_raw,
+    )
     k_cap = max(1, int(max_refine_conformers))
 
     if preflight_only:
@@ -174,6 +274,9 @@ def plan_crest_nci(
             "monomer_a_atoms": na,
             "monomer_b_atoms": n_total - na,
             "partner_id": detected_partner,
+            "deuterium_count": int(deuterium_count),
+            "masses_amu": validated_masses,
+            "masses_amu_sha256": masses_sha256,
             "charge": int(charge),
             "multiplicity": int(multiplicity),
             "max_refine_conformers": k_cap,
@@ -243,6 +346,9 @@ def plan_crest_nci(
         "monomer_a_atoms": na,
         "monomer_b_atoms": n_total - na,
         "partner_id": detected_partner,
+        "deuterium_count": int(deuterium_count),
+        "masses_amu": validated_masses,
+        "masses_amu_sha256": masses_sha256,
         "charge": int(charge),
         "multiplicity": int(multiplicity),
         "monomer_a_charge": int(monomer_a_charge),
@@ -399,6 +505,11 @@ def refine_nci_shard(
         pyscf_log_path=pyscf_log_path,
     )
 
+    basis_downgrade, downgrade_reason = assess_nci_basis_downgrade(
+        opt_method=opt_method_clean,
+        opt_basis=opt_basis_label,
+        bsse_basis=bsse_basis_label,
+    )
     shard_result: dict[str, Any] = {
         "schema": "cochem.nci-bsse-shard/1",
         "conformer_index": int(shard_index),
@@ -408,6 +519,9 @@ def refine_nci_shard(
         "opt_basis": opt_basis_label,
         "bsse_method": bsse_spec["label"],
         "bsse_basis": bsse_basis_label,
+        "basis_downgrade": basis_downgrade,
+        "downgrade_reason": downgrade_reason,
+        "publication_eligible": not basis_downgrade,
         "dimer_opt_method": dimer_opt_used,
         "e_dimer_opt_hartree": e_dimer_opt,
         "g_298_hartree": g_298_opt,
@@ -447,8 +561,15 @@ def aggregate_nci_shards(
     run_id: str | None = None,
     attempt: str | None = None,
     require_true_minimum: bool = True,
+    nozzle_temp_k: float = DEFAULT_NOZZLE_TEMP_K,
 ) -> dict[str, Any]:
-    """Merge surviving NCI BSSE conformer shards, compute Boltzmann-weighted CP energies, and emit manifest."""
+    """Merge surviving NCI BSSE conformer shards, compute nozzle-T Boltzmann CP energies, and emit manifest."""
+    t_nozzle = float(nozzle_temp_k)
+    if not math.isfinite(t_nozzle) or t_nozzle < 20.0:
+        raise ValueError(
+            f"INVALID_NOZZLE_TEMP_K: nozzle_temp_k must be >= 20 K (got {nozzle_temp_k!r}); "
+            "2.0 K is reserved strictly for SPCAT rotational Q_rot, never conformer population weighting."
+        )
     plan = json.loads(plan_path.resolve().read_text(encoding="utf-8"))
     plan_dir = plan_path.resolve().parent
     out = output_dir.resolve()
@@ -474,7 +595,18 @@ def aggregate_nci_shards(
     loaded_shards.sort(key=lambda pair: int(pair[1]["conformer_index"]))
     shard_dir_by_idx = {int(doc["conformer_index"]): sf.parent for sf, doc in loaded_shards}
 
-    # Build records for post-DFT deduplication & Boltzmann weighting (using high-level BSSE dimer energy)
+    # POD5-14: Enforce explicit per-atom masses_amu for D2O or deuterated complexes
+    partner_id = str(plan["partner_id"])
+    deut_count = int(plan.get("deuterium_count", 0))
+    first_syms = loaded_shards[0][1]["symbols"]
+    validated_masses, masses_sha256 = validate_nci_isotope_masses(
+        symbols=first_syms,
+        partner_id=partner_id,
+        deuterium_count=deut_count,
+        masses_amu=plan.get("masses_amu"),
+    )
+
+    # Build records for post-DFT deduplication & nozzle-temperature Boltzmann weighting (POD5-07)
     records_for_dedup: list[dict[str, Any]] = []
     for _, doc in loaded_shards:
         bsse = doc["bsse_report"]
@@ -496,11 +628,16 @@ def aggregate_nci_shards(
         }
         records_for_dedup.append(rec)
 
-    post_dedup = conformer_dedup_ops.deduplicate_conformers_post_dft(records_for_dedup)
+    post_dedup = conformer_dedup_ops.deduplicate_conformers_post_dft(
+        records_for_dedup,
+        masses_amu=validated_masses,
+    )
+    # POD5-07: Weight conformer populations strictly at T_nozzle (NEVER 2.0 K!)
     boltz = conformer_dedup_ops.compute_boltzmann_ensemble_with_degeneracy(
         post_dedup["unique_records"],
-        temperatures_k=(298.15, 2.0),
+        temperatures_k=(t_nozzle,),
     )
+    nozzle_weight_key = f"boltzmann_weight_{int(round(t_nozzle))}K"
 
     valid_minima = [
         r for r in boltz["conformers"]
@@ -518,6 +655,11 @@ def aggregate_nci_shards(
             if r.get("delta_g_298_hartree") is not None
             else r["dft_energy_hartree"]
         ),
+    )
+    winner_e_ref = float(
+        winner_rec["delta_g_298_hartree"]
+        if winner_rec.get("delta_g_298_hartree") is not None
+        else winner_rec["dft_energy_hartree"]
     )
     winner_doc = winner_rec["shard_doc"]
     winner_idx = int(winner_doc["conformer_index"])
@@ -538,7 +680,7 @@ def aggregate_nci_shards(
     if log_src.is_file():
         shutil.copyfile(log_src, out / "pyscf.log")
 
-    # Boltzmann-weighted counterpoise interaction & binding energies
+    # Boltzmann-weighted counterpoise interaction & binding energies at T_nozzle
     def _weighted_avg(field: str, weight_key: str) -> float | None:
         num = 0.0
         den = 0.0
@@ -550,22 +692,67 @@ def aggregate_nci_shards(
                 den += w
         return (num / den) if den > 0.0 else None
 
-    partner_id = str(plan["partner_id"])
+    basis_downgrade, downgrade_reason = assess_nci_basis_downgrade(
+        opt_method=str(winner_doc.get("opt_method", DEFAULT_OPT_METHOD)),
+        opt_basis=str(winner_doc.get("opt_basis", DEFAULT_OPT_BASIS)),
+        bsse_basis=str(winner_doc.get("bsse_basis", DEFAULT_BSSE_BASIS)),
+    )
+
+    avg_int_nozzle = _weighted_avg("delta_e_int_cp_kcal_mol", nozzle_weight_key)
+    avg_bind_nozzle = _weighted_avg("delta_e_bind_cp_kcal_mol", nozzle_weight_key)
+
     winner_bsse = dict(winner_doc["bsse_report"])
     winner_bsse["partner_id"] = partner_id
     winner_bsse["opt_basis"] = winner_doc.get("opt_basis")
     winner_bsse["bsse_basis"] = winner_doc.get("bsse_basis")
+    winner_bsse["basis_downgrade"] = basis_downgrade
+    winner_bsse["downgrade_reason"] = downgrade_reason
+    winner_bsse["publication_eligible"] = not basis_downgrade
     winner_bsse["dimer_opt_method"] = winner_doc.get("dimer_opt_method")
     winner_bsse["e_dimer_opt_hartree"] = winner_doc.get("e_dimer_opt_hartree")
     winner_bsse["hessian_calculated"] = bool(winner_doc.get("hessian_calculated", False))
     winner_bsse["n_imaginary_modes"] = winner_doc.get("n_imaginary_modes")
+    if validated_masses is not None:
+        winner_bsse["masses_amu"] = validated_masses
+        winner_bsse["masses_amu_sha256"] = masses_sha256
     winner_bsse["boltzmann_weighted_cp_kcal_mol"] = {
         "energy_basis": boltz["boltzmann_energy_basis"],
-        "delta_e_int_cp_298K": _weighted_avg("delta_e_int_cp_kcal_mol", "boltzmann_weight_298K"),
-        "delta_e_int_cp_2K": _weighted_avg("delta_e_int_cp_kcal_mol", "boltzmann_weight_2K"),
-        "delta_e_bind_cp_298K": _weighted_avg("delta_e_bind_cp_kcal_mol", "boltzmann_weight_298K"),
-        "delta_e_bind_cp_2K": _weighted_avg("delta_e_bind_cp_kcal_mol", "boltzmann_weight_2K"),
+        "nozzle_temp_k": t_nozzle,
+        "ar_relaxation_barrier_cutoff_cm1": AR_RELAXATION_BARRIER_CM1,
+        "ar_relaxation_barrier_cutoff_kcal_mol": round(AR_RELAXATION_BARRIER_KCAL_MOL, 4),
+        "delta_e_int_cp_nozzle_T": avg_int_nozzle,
+        "delta_e_bind_cp_nozzle_T": avg_bind_nozzle,
+        "delta_e_int_cp_298K": avg_int_nozzle if abs(t_nozzle - 298.15) < 0.5 else None,
+        "delta_e_bind_cp_298K": avg_bind_nozzle if abs(t_nozzle - 298.15) < 0.5 else None,
+        "rotational_temp_note": (
+            "Conformer populations are Boltzmann-weighted at nozzle/reservoir temperature T_nozzle "
+            "(conformers separated by barriers < 400 cm^-1 / 1.144 kcal/mol relax in Ar expansion); "
+            "2.0 K is reserved strictly for SPCAT rotational partition function Q_rot."
+        ),
     }
+
+    cand_rows: list[dict[str, Any]] = []
+    for r in boltz["conformers"]:
+        e_r = float(r["delta_g_298_hartree"] if r.get("delta_g_298_hartree") is not None else r["dft_energy_hartree"])
+        rel_kcal = max(0.0, (e_r - winner_e_ref) * HARTREE_TO_KCAL_MOL)
+        w_nozzle = float(r.get(nozzle_weight_key, 0.0))
+        row_d: dict[str, Any] = {
+            "conformer_index": int(r["conformer_index"]),
+            "energy_hartree": float(r["dft_energy_hartree"]),
+            "g_298_hartree": r.get("delta_g_298_hartree"),
+            "rel_energy_kcal_mol": round(rel_kcal, 4),
+            "relaxes_in_ar": bool(rel_kcal > 0.0 and rel_kcal < AR_RELAXATION_BARRIER_KCAL_MOL),
+            "n_imaginary_modes": r.get("n_imaginary_modes"),
+            "degeneracy_g": int(r.get("degeneracy_g", 1)),
+            "nozzle_temp_k": t_nozzle,
+            "boltzmann_weight_nozzle_T": w_nozzle,
+            "delta_e_int_cp_kcal_mol": r["shard_doc"]["bsse_report"].get("delta_e_int_cp_kcal_mol"),
+            "delta_e_bind_cp_kcal_mol": r["shard_doc"]["bsse_report"].get("delta_e_bind_cp_kcal_mol"),
+        }
+        if abs(t_nozzle - 298.15) < 0.5:
+            row_d["boltzmann_weight_298K"] = w_nozzle
+        cand_rows.append(row_d)
+
     winner_bsse["dimer_conformer_refinement"] = {
         "max_refine_conformers": int(plan.get("max_refine_conformers", len(loaded_shards))),
         "expected_shards": plan.get("conformer_indices", []),
@@ -573,20 +760,9 @@ def aggregate_nci_shards(
         "refined_count": len(loaded_shards),
         "unique_post_dft_count": post_dedup["unique_count"],
         "winner_index": winner_idx,
-        "candidates": [
-            {
-                "conformer_index": int(r["conformer_index"]),
-                "energy_hartree": float(r["dft_energy_hartree"]),
-                "g_298_hartree": r.get("delta_g_298_hartree"),
-                "n_imaginary_modes": r.get("n_imaginary_modes"),
-                "degeneracy_g": int(r.get("degeneracy_g", 1)),
-                "boltzmann_weight_298K": float(r.get("boltzmann_weight_298K", 0.0)),
-                "boltzmann_weight_2K": float(r.get("boltzmann_weight_2K", 0.0)),
-                "delta_e_int_cp_kcal_mol": r["shard_doc"]["bsse_report"].get("delta_e_int_cp_kcal_mol"),
-                "delta_e_bind_cp_kcal_mol": r["shard_doc"]["bsse_report"].get("delta_e_bind_cp_kcal_mol"),
-            }
-            for r in boltz["conformers"]
-        ],
+        "nozzle_temp_k": t_nozzle,
+        "ar_relaxation_barrier_cutoff_cm1": AR_RELAXATION_BARRIER_CM1,
+        "candidates": cand_rows,
     }
     _write_json_lf(out / "bsse_counterpoise.json", winner_bsse)
 
@@ -604,6 +780,36 @@ def aggregate_nci_shards(
     else:
         ensemble_xyz_name = None
         candidate_count = int(plan.get("crest_total_candidates", len(loaded_shards)))
+
+    meta_block: dict[str, Any] = {
+        "partner_id": partner_id,
+        "monomer_a_atoms": int(plan["monomer_a_atoms"]),
+        "opt_basis": winner_doc.get("opt_basis"),
+        "bsse_basis": winner_doc.get("bsse_basis"),
+        "basis_downgrade": basis_downgrade,
+        "downgrade_reason": downgrade_reason,
+        "publication_eligible": not basis_downgrade,
+        "nozzle_temp_k": t_nozzle,
+        "energy_hartree": float(winner_bsse["e_dimer_hartree"]),
+        "e_int_counterpoise_kcal_mol": winner_bsse["e_int_counterpoise_kcal_mol"],
+        "delta_e_def_a_kcal_mol": winner_bsse.get("delta_e_def_a_kcal_mol"),
+        "delta_e_def_b_kcal_mol": winner_bsse.get("delta_e_def_b_kcal_mol"),
+        "delta_e_def_total_kcal_mol": winner_bsse.get("delta_e_def_total_kcal_mol"),
+        "delta_e_bind_cp_kcal_mol": winner_bsse.get("delta_e_bind_cp_kcal_mol"),
+        "bsse_correction_kcal_mol": winner_bsse["bsse_correction_kcal_mol"],
+        "boltzmann_weighted_delta_e_int_cp_nozzle_T": avg_int_nozzle,
+        "boltzmann_weighted_delta_e_bind_cp_nozzle_T": avg_bind_nozzle,
+        "boltzmann_weighted_delta_e_int_cp_298K": winner_bsse["boltzmann_weighted_cp_kcal_mol"]["delta_e_int_cp_298K"],
+        "boltzmann_weighted_delta_e_bind_cp_298K": winner_bsse["boltzmann_weighted_cp_kcal_mol"]["delta_e_bind_cp_298K"],
+        "charge_a": int(plan["monomer_a_charge"]),
+        "multiplicity_a": int(plan["monomer_a_multiplicity"]),
+        "charge_b": int(plan["monomer_b_charge"]),
+        "multiplicity_b": int(plan["monomer_b_multiplicity"]),
+        "winner_conformer_index": winner_idx,
+    }
+    if validated_masses is not None:
+        meta_block["masses_amu"] = validated_masses
+        meta_block["masses_amu_sha256"] = masses_sha256
 
     manifest: dict[str, Any] = {
         "workflow_type": "nci_dimer",
@@ -630,26 +836,7 @@ def aggregate_nci_shards(
         "commit": commit or os.environ.get("GITHUB_SHA", "0" * 40),
         "run_id": run_id or os.environ.get("GITHUB_RUN_ID", "0"),
         "attempt": attempt or os.environ.get("GITHUB_RUN_ATTEMPT", "1"),
-        "metadata": {
-            "partner_id": partner_id,
-            "monomer_a_atoms": int(plan["monomer_a_atoms"]),
-            "opt_basis": winner_doc.get("opt_basis"),
-            "bsse_basis": winner_doc.get("bsse_basis"),
-            "energy_hartree": float(winner_bsse["e_dimer_hartree"]),
-            "e_int_counterpoise_kcal_mol": winner_bsse["e_int_counterpoise_kcal_mol"],
-            "delta_e_def_a_kcal_mol": winner_bsse.get("delta_e_def_a_kcal_mol"),
-            "delta_e_def_b_kcal_mol": winner_bsse.get("delta_e_def_b_kcal_mol"),
-            "delta_e_def_total_kcal_mol": winner_bsse.get("delta_e_def_total_kcal_mol"),
-            "delta_e_bind_cp_kcal_mol": winner_bsse.get("delta_e_bind_cp_kcal_mol"),
-            "bsse_correction_kcal_mol": winner_bsse["bsse_correction_kcal_mol"],
-            "boltzmann_weighted_delta_e_int_cp_298K": winner_bsse["boltzmann_weighted_cp_kcal_mol"]["delta_e_int_cp_298K"],
-            "boltzmann_weighted_delta_e_bind_cp_298K": winner_bsse["boltzmann_weighted_cp_kcal_mol"]["delta_e_bind_cp_298K"],
-            "charge_a": int(plan["monomer_a_charge"]),
-            "multiplicity_a": int(plan["monomer_a_multiplicity"]),
-            "charge_b": int(plan["monomer_b_charge"]),
-            "multiplicity_b": int(plan["monomer_b_multiplicity"]),
-            "winner_conformer_index": winner_idx,
-        },
+        "metadata": meta_block,
     }
     _write_json_lf(out / "handoff_manifest.json", manifest)
 
@@ -658,6 +845,10 @@ def aggregate_nci_shards(
         "partner_id": partner_id,
         "winner_conformer_index": winner_idx,
         "completed_shards": len(loaded_shards),
+        "nozzle_temp_k": t_nozzle,
+        "basis_downgrade": basis_downgrade,
+        "downgrade_reason": downgrade_reason,
+        "masses_amu_sha256": masses_sha256,
         "bsse_counterpoise_json": str(out / "bsse_counterpoise.json"),
         "handoff_manifest_json": str(out / "handoff_manifest.json"),
         "delta_e_int_cp_kcal_mol": winner_bsse["delta_e_int_cp_kcal_mol"],
@@ -700,6 +891,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--monomer-b-multiplicity", type=int, default=1)
     p.add_argument("--max-refine-conformers", type=int, default=3)
     p.add_argument("--partner-id", default="auto", help="Partner ID (auto, H2O, CO2, D2O, etc.).")
+    p.add_argument("--deuterium-count", type=int, default=0, help="Number of deuterium atoms in complex (requires --masses-json if > 0 or partner_id == D2O).")
+    p.add_argument("--masses-json", type=Path, default=None, help="JSON file with explicit per-atom masses_amu list (mandatory for D2O or deuterated species).")
+    p.add_argument("--nozzle-temp-k", type=float, default=DEFAULT_NOZZLE_TEMP_K, help="Reservoir/nozzle temperature (K, default 298.15) for conformer Boltzmann weights (2.0 K reserved strictly for SPCAT Q_rot).")
     p.add_argument("--work-dir", type=Path, default=None)
     p.add_argument("--preflight-only", action="store_true")
     p.add_argument("--github-output", type=Path, default=None)
@@ -743,6 +937,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             monomer_b_multiplicity=args.monomer_b_multiplicity,
             max_refine_conformers=args.max_refine_conformers,
             partner_id=args.partner_id,
+            deuterium_count=args.deuterium_count,
+            masses_json=args.masses_json,
             work_dir=args.work_dir,
             output_dir=args.output_dir,
             cores=args.cores,
@@ -799,6 +995,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             run_id=args.run_id,
             attempt=args.attempt,
             require_true_minimum=not bool(args.allow_no_true_minimum),
+            nozzle_temp_k=args.nozzle_temp_k,
         )
         print(json.dumps(res, indent=2), flush=True)
         return 0

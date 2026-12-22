@@ -263,7 +263,7 @@ jobs:
             ${{ runner.temp }}/rxn_input/
             ${{ runner.temp }}/rxn_out/
           if-no-files-found: ignore
-          retention-days: 7
+          retention-days: 90
 
   dft_sp_matrix:
     needs: mlff_saddle_gate
@@ -329,7 +329,7 @@ jobs:
           name: dft-shard-${{ matrix.state_name }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/dft_shard_out/
           if-no-files-found: ignore
-          retention-days: 7
+          retention-days: 90
 
   aggregate_and_seal:
     needs: [mlff_saddle_gate, dft_sp_matrix]
@@ -613,6 +613,20 @@ jobs:
                           st_entry["active_atom_indices_source"] = act_src
                       rxn_export_states[st] = st_entry
 
+          requested_dft_basis = os.environ["DFT_BASIS"].strip()
+          basis_downgrade = requested_dft_basis.lower() in {"def2-svp", "def2-tzvp", "def2-tzvpd"}
+          downgrade_reason = (
+              f"dft_basis={requested_dft_basis} (< default def2-TZVPP/def2-TZVPPD; teaching-tier downgrade)"
+              if basis_downgrade
+              else None
+          )
+          gate_overridden = (
+              os.environ.get("ALLOW_UNCONVERGED_DFT", "false").strip().lower() == "true"
+              or bool(mlff_data.get("gate_overridden", False))
+              or bool(results_data.get("gate_overridden", False))
+          )
+          publication_eligible = (not gate_overridden) and (not basis_downgrade)
+
           rxn_export_manifest = {
               "schema": "cochem.rxn-export/1",
               "home_institution": "Cumberland University",
@@ -624,13 +638,17 @@ jobs:
               "solvent_name": os.environ["SOLVENT_NAME"],
               "temp_k": float(os.environ["TEMP_K"]),
               "dft_gate_passed": mlff_data.get("dft_gate_passed", os.environ.get("DFT_GATE_PASSED") == "true"),
+              "gate_overridden": gate_overridden,
+              "basis_downgrade": basis_downgrade,
+              "downgrade_reason": downgrade_reason,
+              "publication_eligible": publication_eligible,
               "standard_state": results_data.get("standard_state", "PENDING"),
               "standard_state_shift_1atm_to_1M_kcal_mol": results_data.get("standard_state_shift_1atm_to_1M_kcal_mol", "PENDING"),
               "downstream_tier4b_method": "ORCA 7.0.0 DLPNO-CCSD(T1) TightPNO/2026 aug-cc-pVTZ + CPS(6/7) + SMD (Ruling 3b, GEK nugget >= 0.15 kcal/mol)",
               "stationary_points": rxn_export_states,
           }
           (rxn_export_dir / "rxn_manifest.json").write_text(
-              json.dumps(rxn_export_manifest, indent=2) + "\n", encoding="utf-8"
+              json.dumps(rxn_export_manifest, indent=2) + "\n", encoding="utf-8", newline="\n"
           )
 
           ensemble_rel = None
@@ -744,6 +762,10 @@ jobs:
               "temp_k": float(os.environ["TEMP_K"]),
               "stage": run_stage,
               "dft_gate_passed": mlff_data.get("dft_gate_passed", os.environ.get("DFT_GATE_PASSED") == "true"),
+              "gate_overridden": gate_overridden,
+              "basis_downgrade": basis_downgrade,
+              "downgrade_reason": downgrade_reason,
+              "publication_eligible": publication_eligible,
               "pathway_mode": pathway_mode,
               "input_mode": input_mode,
               "primary_ts_state": ts_state,
@@ -792,7 +814,7 @@ jobs:
           name: CoChem-rxn-profile-handoff-v2-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/handoff/
           if-no-files-found: error
-          retention-days: 30
+          retention-days: 90
       - name: Summarize reaction profile handoff and G3 gate status
         if: always()
         env:

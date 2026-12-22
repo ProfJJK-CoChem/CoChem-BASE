@@ -4,7 +4,9 @@
 Emits schema-validated `PurityCard1_GCMS_ATR.json` and `PurityCard2_Isotopologue_Assay.json`
 for Cumberland University CHEM 312 / 312L (partnering with Tennessee Tech University CP-FTMW
 & backup Split GC-MS collaborator). Enforces Team-2 HPLC-MeOH solvent lock, Team-3 volatility
-checks, < 50 ppm H2O molecular-sieve dry lock, and +1 Da (DCOOR) / +4 Da (d4-EC) m/z verification.
+checks, < 50 ppm H2O molecular-sieve dry lock, +1 Da (DCOOR) / +4 Da (d4-EC) m/z verification,
+and `--card-variant d2o_control` (plus auto-allowance when TargetCard deuterium_count == 0 for
+Teams 04/05).
 """
 
 from __future__ import annotations
@@ -46,6 +48,7 @@ def build_purity_card(
     isotopologue_mz: float | None = None,
     expected_delta_da: int | None = None,
     target_card_path: Path | None = None,
+    card_variant: str | None = None,
 ) -> dict[str, object]:
     if not (math.isfinite(product_mass_g) and math.isfinite(total_input_mass_g)):
         raise ValueError("product_mass_g and total_input_mass_g must be finite.")
@@ -56,16 +59,11 @@ def build_purity_card(
     if not math.isfinite(water_ppm) or water_ppm < 0.0:
         raise ValueError(f"water_ppm must be finite and >= 0, got {water_ppm!r}.")
 
-    if card_kind == "purity_card_2" and (isotopologue_mz is None or expected_delta_da is None):
-        raise ValueError(
-            "PURITY_CARD_2_MISSING_ISOTOPOLOGUE_ARGS: --card-kind purity_card_2 requires BOTH "
-            "--isotopologue-mz and --expected-delta-da."
-        )
-
     team_upper = team_id.upper()
     target_card_locks: list[str] = []
     target_card_sha256: str | None = None
     card_expected_delta_da: int | None = None
+    card_deuterium_count: int | None = None
     dynamic_hplc_meoh_lock = False
 
     if target_card_path is not None:
@@ -85,8 +83,44 @@ def build_purity_card(
             if "hplc" in locks_joined and "methanol" in locks_joined and ("solvent lock" in locks_joined or "co-elute" in locks_joined):
                 dynamic_hplc_meoh_lock = True
         iso_guard = tc_data.get("isotopologue_guardrails")
-        if isinstance(iso_guard, dict) and iso_guard.get("expected_parent_mass_shift_da") is not None:
-            card_expected_delta_da = int(iso_guard["expected_parent_mass_shift_da"])
+        if isinstance(iso_guard, dict):
+            if iso_guard.get("expected_parent_mass_shift_da") is not None:
+                card_expected_delta_da = int(iso_guard["expected_parent_mass_shift_da"])
+            if iso_guard.get("deuterium_count") is not None:
+                card_deuterium_count = int(iso_guard["deuterium_count"])
+
+    # POD4-03: Resolve standard vs d2o_control variant (auto-allowed when TargetCard deuterium_count == 0)
+    raw_variant = str(card_variant).strip().lower() if card_variant is not None else None
+    if raw_variant not in (None, "standard", "d2o_control"):
+        raise ValueError(f"Unsupported --card-variant {card_variant!r}; expected 'standard' or 'd2o_control'.")
+
+    if raw_variant == "d2o_control":
+        if card_deuterium_count is not None and card_deuterium_count > 0:
+            raise ValueError(
+                f"D2O_CONTROL_NOT_ALLOWED_FOR_DEUTERATED_TARGET: {team_upper} TargetCard specifies "
+                f"deuterium_count={card_deuterium_count} (> 0); supply real --isotopologue-mz and --expected-delta-da."
+            )
+        effective_variant = "d2o_control"
+    elif raw_variant is None and card_kind == "purity_card_2" and card_deuterium_count == 0:
+        effective_variant = "d2o_control"
+    else:
+        effective_variant = "standard"
+
+    if card_kind == "purity_card_2":
+        if effective_variant == "d2o_control":
+            if expected_delta_da is None:
+                expected_delta_da = 0
+            elif int(expected_delta_da) != 0:
+                raise ValueError(
+                    f"D2O_CONTROL_DELTA_DA_MISMATCH: --card-variant d2o_control requires expected_delta_da=0, got {expected_delta_da}."
+                )
+        else:
+            if isotopologue_mz is None or expected_delta_da is None:
+                raise ValueError(
+                    "PURITY_CARD_2_MISSING_ISOTOPOLOGUE_ARGS: --card-kind purity_card_2 requires BOTH "
+                    "--isotopologue-mz and --expected-delta-da (or --card-variant d2o_control for Teams 04/05 "
+                    "with TargetCard deuterium_count == 0)."
+                )
 
     if dynamic_hplc_meoh_lock or (target_card_path is None and team_upper == "TEAM_02"):
         _check_hplc_methanol_solvent_lock(team_upper, solvent_lock)
@@ -101,9 +135,16 @@ def build_purity_card(
     waste_mass_g = max(0.0, total_input_mass_g - product_mass_g)
     e_factor = round(waste_mass_g / product_mass_g, 4)
 
-    iso_verified = None
-    observed_delta = None
-    if isotopologue_mz is not None and expected_delta_da is not None:
+    iso_verified: bool | None = None
+    observed_delta: float | None = None
+    if effective_variant == "d2o_control" and card_kind == "purity_card_2":
+        if isotopologue_mz is not None:
+            observed_delta = round(isotopologue_mz - parent_mz, 3)
+            iso_verified = abs(observed_delta - 0.0) <= 0.25
+        else:
+            observed_delta = None
+            iso_verified = True
+    elif isotopologue_mz is not None and expected_delta_da is not None:
         observed_delta = round(isotopologue_mz - parent_mz, 3)
         iso_verified = abs(observed_delta - float(expected_delta_da)) <= 0.25
 
@@ -114,6 +155,7 @@ def build_purity_card(
         "course_id": "CHEM312",
         "team_id": team_upper,
         "card_kind": card_kind,
+        "card_variant": effective_variant,
         "created_at_utc": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "green_metrics": {
             "product_mass_g": round(product_mass_g, 4),
@@ -128,15 +170,23 @@ def build_purity_card(
             "sieve_polished_water_ppm": round(water_ppm, 2),
             "passes_ftmw_50ppm_dry_gate": bool(water_ppm < 50.0),
             "parent_ion_mz": round(parent_mz, 3),
+            "expected_delta_da": int(expected_delta_da) if expected_delta_da is not None else None,
             "isotopologue_ion_mz": round(isotopologue_mz, 3) if isotopologue_mz is not None else None,
             "observed_delta_mz": observed_delta,
             "isotopologue_shift_verified": iso_verified,
+            "d2o_control_mode": bool(effective_variant == "d2o_control"),
         },
     }
+    if effective_variant == "d2o_control":
+        payload["d2o_control_note"] = (
+            "Parent cyclic carbonate has deuterium_count=0 (no exchangeable H); Purity Card 2 verifies "
+            "D2O exchange control (expected_delta_da=0, residual O-D / carbonyl shift, and natural-abundance 13C M+1/M)."
+        )
     if target_card_path is not None:
         payload["target_card_sha256"] = target_card_sha256
         payload["target_card_locks"] = target_card_locks
         payload["target_card_expected_delta_da"] = card_expected_delta_da
+        payload["target_card_deuterium_count"] = card_deuterium_count
     canonical = json.dumps(payload, sort_keys=True).encode("utf-8")
     payload["card_sha256"] = hashlib.sha256(canonical).hexdigest()
     return payload
@@ -146,6 +196,17 @@ def main() -> int:
     ap = argparse.ArgumentParser(description="Build Pillar-7 Green E-factor & GC-MS Purity Card JSON.")
     ap.add_argument("--team-id", required=True)
     ap.add_argument("--card-kind", choices=["purity_card_1", "purity_card_2"], default="purity_card_1")
+    ap.add_argument(
+        "--card-variant",
+        choices=["standard", "d2o_control"],
+        default=None,
+        help="Optional card variant ('d2o_control' for Teams 04/05 with deuterium_count=0; auto-detected from --target-card).",
+    )
+    ap.add_argument(
+        "--d2o-control",
+        action="store_true",
+        help="Alias for --card-variant d2o_control (Teams 04/05 cyclic carbonate D2O exchange control).",
+    )
     ap.add_argument("--target-card", type=Path, default=None, help="Optional TargetCard JSON path for dynamic team locks & mass shifts.")
     ap.add_argument("--product-mass-g", type=float, required=True)
     ap.add_argument("--total-input-mass-g", type=float, required=True)
@@ -159,8 +220,7 @@ def main() -> int:
     ap.add_argument("--output-json", type=Path, required=True)
     args = ap.parse_args()
 
-    if args.card_kind == "purity_card_2" and (args.isotopologue_mz is None or args.expected_delta_da is None):
-        ap.error("--card-kind purity_card_2 requires BOTH --isotopologue-mz and --expected-delta-da.")
+    variant = "d2o_control" if args.d2o_control else args.card_variant
 
     try:
         card = build_purity_card(
@@ -176,8 +236,9 @@ def main() -> int:
             isotopologue_mz=args.isotopologue_mz,
             expected_delta_da=args.expected_delta_da,
             target_card_path=args.target_card,
+            card_variant=variant,
         )
-    except ValueError as exc:
+    except (ValueError, FileNotFoundError) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 2
 

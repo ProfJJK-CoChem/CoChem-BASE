@@ -67,12 +67,22 @@ on:
         default: '0.0'
         type: string
       delta_j_khz:
-        description: Quartic distortion delta_J (A-red) or d_1 (S-red) in kHz
+        description: Watson A-reduction quartic dJ (delta_J, kHz; A-reduction only)
         required: false
         default: '0.0'
         type: string
       delta_k_khz:
-        description: Quartic distortion delta_K (A-red) or d_2 (S-red) in kHz
+        description: Watson A-reduction quartic dK (delta_K, kHz; A-reduction only)
+        required: false
+        default: '0.0'
+        type: string
+      d1_khz:
+        description: Watson S-reduction quartic d_1 (kHz; S-reduction only, never aliased to A-red)
+        required: false
+        default: '0.0'
+        type: string
+      d2_khz:
+        description: Watson S-reduction quartic d_2 (kHz; S-reduction only, never aliased to A-red)
         required: false
         default: '0.0'
         type: string
@@ -147,6 +157,8 @@ jobs:
       DK_KHZ: ${{ inputs.dk_khz }}
       DELTA_J_KHZ: ${{ inputs.delta_j_khz }}
       DELTA_K_KHZ: ${{ inputs.delta_k_khz }}
+      D1_KHZ: ${{ inputs.d1_khz }}
+      D2_KHZ: ${{ inputs.d2_khz }}
       MU_A: ${{ inputs.mu_a }}
       MU_B: ${{ inputs.mu_b }}
       MU_C: ${{ inputs.mu_c }}
@@ -178,7 +190,8 @@ jobs:
             echo "| \`pyscf_json\` | \`${PYSCF_JSON:-none}\` |"
             echo "| \`reduction\` / \`constant_type\` | \`$REDUCTION\` / \`$CONSTANT_TYPE\` |"
             echo "| \`A / B / C (MHz)\` | \`$A_MHZ\` / \`$B_MHZ\` / \`$C_MHZ\` |"
-            echo "| \`Delta_J / Delta_JK / Delta_K / delta_J / delta_K (kHz)\` | \`$DJ_KHZ\` / \`$DJK_KHZ\` / \`$DK_KHZ\` / \`$DELTA_J_KHZ\` / \`$DELTA_K_KHZ\` |"
+            echo "| \`A-red DJ / DJK / DK / dJ / dK (kHz)\` | \`$DJ_KHZ\` / \`$DJK_KHZ\` / \`$DK_KHZ\` / \`$DELTA_J_KHZ\` / \`$DELTA_K_KHZ\` |"
+            echo "| \`S-red d_1 / d_2 (kHz)\` | \`$D1_KHZ\` / \`$D2_KHZ\` |"
             echo "| \`mu_a / mu_b / mu_c (D)\` | \`$MU_A\` / \`$MU_B\` / \`$MU_C\` |"
             echo "| \`t_rot_k\` / \`band (GHz)\` | \`$T_ROT_K\` / \`$FREQ_MIN_GHZ-$FREQ_MAX_GHZ\` |"
             echo "| \`course_id\` / \`target_continuation\` | \`$COURSE_ID\` / \`$TARGET_CONTINUATION\` |"
@@ -274,11 +287,12 @@ jobs:
 
           # Verify PySCF optimization header provenance via spcat_runner helper (UX-71)
           if hasattr(spcat_runner, "verify_geom_opt_provenance"):
-              geom_opt_provenance = bool(spcat_runner.verify_geom_opt_provenance(source))
+              prov_info = spcat_runner.verify_geom_opt_provenance(source)
+              geom_opt_provenance = bool(prov_info["geom_opt_provenance"]) if isinstance(prov_info, dict) else bool(prov_info)
           else:
               geom_opt_provenance = False
 
-          # Resolve rotational constants & dipoles via JSON auto-import or manual inputs
+          # Resolve rotational constants & dipoles via JSON auto-import or manual inputs (POD5-13: zero A<->S aliasing!)
           if gvpt2_json_raw or pyscf_json_raw:
               params = spcat_runner.load_spcat_params_from_json(
                   gvpt2_json=Path(gvpt2_json_raw) if gvpt2_json_raw else None,
@@ -291,16 +305,10 @@ jobs:
               dj_khz = float(params.get("dj_khz") if params.get("dj_khz") is not None else os.environ["DJ_KHZ"])
               djk_khz = float(params.get("djk_khz") if params.get("djk_khz") is not None else os.environ["DJK_KHZ"])
               dk_khz = float(params.get("dk_khz") if params.get("dk_khz") is not None else os.environ["DK_KHZ"])
-              delta_j_khz = float(
-                  params.get("delta_j_khz")
-                  if params.get("delta_j_khz") is not None
-                  else (params.get("d1_khz") if params.get("d1_khz") is not None else os.environ["DELTA_J_KHZ"])
-              )
-              delta_k_khz = float(
-                  params.get("delta_k_khz")
-                  if params.get("delta_k_khz") is not None
-                  else (params.get("d2_khz") if params.get("d2_khz") is not None else os.environ["DELTA_K_KHZ"])
-              )
+              delta_j_khz = float(params.get("delta_j_khz") if params.get("delta_j_khz") is not None else os.environ["DELTA_J_KHZ"])
+              delta_k_khz = float(params.get("delta_k_khz") if params.get("delta_k_khz") is not None else os.environ["DELTA_K_KHZ"])
+              d1_khz = float(params.get("d1_khz") if params.get("d1_khz") is not None else os.environ.get("D1_KHZ", "0.0"))
+              d2_khz = float(params.get("d2_khz") if params.get("d2_khz") is not None else os.environ.get("D2_KHZ", "0.0"))
               mu_a = float(params.get("mu_a") if params.get("mu_a") is not None else os.environ["MU_A"])
               mu_b = float(params.get("mu_b") if params.get("mu_b") is not None else os.environ["MU_B"])
               mu_c = float(params.get("mu_c") if params.get("mu_c") is not None else os.environ["MU_C"])
@@ -313,6 +321,8 @@ jobs:
               dk_khz = float(os.environ["DK_KHZ"])
               delta_j_khz = float(os.environ["DELTA_J_KHZ"])
               delta_k_khz = float(os.environ["DELTA_K_KHZ"])
+              d1_khz = float(os.environ.get("D1_KHZ", "0.0"))
+              d2_khz = float(os.environ.get("D2_KHZ", "0.0"))
               mu_a = float(os.environ["MU_A"])
               mu_b = float(os.environ["MU_B"])
               mu_c = float(os.environ["MU_C"])
@@ -348,11 +358,13 @@ jobs:
               "reduction": reduction,
           }
           if reduction == "S":
-              cfg_kwargs["d1_khz"] = delta_j_khz
-              cfg_kwargs["d2_khz"] = delta_k_khz
+              cfg_kwargs["d1_khz"] = d1_khz
+              cfg_kwargs["d2_khz"] = d2_khz
+              quartic_summary_dict = {"D_J": dj_khz, "D_JK": djk_khz, "D_K": dk_khz, "d_1": d1_khz, "d_2": d2_khz}
           else:
               cfg_kwargs["delta_j_khz"] = delta_j_khz
               cfg_kwargs["delta_k_khz"] = delta_k_khz
+              quartic_summary_dict = {"DJ": dj_khz, "DJK": djk_khz, "DK": dk_khz, "dJ": delta_j_khz, "dK": delta_k_khz}
           cfg = spcat_runner.SPCATDeckConfig(**cfg_kwargs)
           spcat_runner.write_pickett_decks(cfg, bundle, stem=stem, freq_max_ghz=f_max_ghz)
 
@@ -413,7 +425,7 @@ jobs:
               "primary_geometry_file": primary_geom_name,
               "band_ghz": [f_min_ghz, f_max_ghz],
               "rotational_constants_mhz": [a_mhz, b_mhz, c_mhz],
-              "quartic_distortion_khz": [dj_khz, djk_khz, dk_khz, delta_j_khz, delta_k_khz],
+              "quartic_distortion_khz": quartic_summary_dict,
               "ray_kappa": kappa_ray,
               "dipole_debye": [mu_a, mu_b, mu_c],
               "lines_in_8_18ghz_band": n_lines_in_band,
@@ -502,7 +514,7 @@ jobs:
           name: CoChem-spcat-8-18ghz-handoff-v2-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/handoff/
           if-no-files-found: error
-          retention-days: 30
+          retention-days: 90
       - name: Summarize SPCAT handoff artifact
         if: always()
         env:

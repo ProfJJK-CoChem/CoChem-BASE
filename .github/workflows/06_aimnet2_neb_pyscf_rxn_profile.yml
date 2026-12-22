@@ -178,9 +178,9 @@ jobs:
           "$py" -m pip install 'torch==2.8.0+cpu' --index-url https://download.pytorch.org/whl/cpu
           "$py" -m pip install -c "$RUNNER_TEMP/cpu-constraints.txt" --extra-index-url https://download.pytorch.org/whl/cpu \
             'aimnet>=0.2.0' 'ase>=3.22.0' 'sella>=2.3.0'
-          # COORDINATOR_DUAL_SHA_PIN: update CoChem-KINETIC SHA below (+ scripts/module-distribution.json) after w2-kinetic merges
+          # Pinned to merged ProfJJK-CoChem/CoChem-KINETIC main SHA (v1.3 + Phase-C V-A6 PASS)
           "$py" -m pip install -c "$RUNNER_TEMP/cpu-constraints.txt" --extra-index-url https://download.pytorch.org/whl/cpu \
-            'git+https://github.com/ProfJJK-CoChem/CoChem-KINETIC.git@5aee52b4580d7a796645e51cc6c55fe3130eb205'
+            'git+https://github.com/ProfJJK-CoChem/CoChem-KINETIC.git@3e79f4dab80a3b9b9f1e430d794860f0647dd374'
           "$py" -c 'import torch; assert torch.version.cuda is None'
           "$py" - <<'PY'
           from cochem_kinetic import rxn_profile
@@ -303,8 +303,8 @@ jobs:
           py="$RUNNER_TEMP/kinetic_dft/bin/python"
           "$py" -m pip install --upgrade pip
           "$py" -m pip install 'pyscf==2.14.0' 'pyscf-dispersion>=1.0.0' 'numpy>=1.26' 'scipy>=1.11' 'ase>=3.22.0'
-          # COORDINATOR_DUAL_SHA_PIN: update CoChem-KINETIC SHA below (+ scripts/module-distribution.json) after w2-kinetic merges
-          "$py" -m pip install --no-deps 'git+https://github.com/ProfJJK-CoChem/CoChem-KINETIC.git@5aee52b4580d7a796645e51cc6c55fe3130eb205'
+          # Pinned to merged ProfJJK-CoChem/CoChem-KINETIC main SHA (v1.3 + Phase-C V-A6 PASS)
+          "$py" -m pip install --no-deps 'git+https://github.com/ProfJJK-CoChem/CoChem-KINETIC.git@3e79f4dab80a3b9b9f1e430d794860f0647dd374'
       - name: Run PySCF DF-wB97M-V/PCM single-point shard for ${{ matrix.state_name }}
         run: |
           "$RUNNER_TEMP/kinetic_dft/bin/cochem-kinetic" rxn-profile \
@@ -377,8 +377,8 @@ jobs:
           py="$RUNNER_TEMP/kinetic_merge/bin/python"
           "$py" -m pip install --upgrade pip
           "$py" -m pip install 'numpy>=1.26' 'scipy>=1.11' 'ase>=3.22.0'
-          # COORDINATOR_DUAL_SHA_PIN: update CoChem-KINETIC SHA below (+ scripts/module-distribution.json) after w2-kinetic merges
-          "$py" -m pip install --no-deps 'git+https://github.com/ProfJJK-CoChem/CoChem-KINETIC.git@5aee52b4580d7a796645e51cc6c55fe3130eb205'
+          # Pinned to merged ProfJJK-CoChem/CoChem-KINETIC main SHA (v1.3 + Phase-C V-A6 PASS)
+          "$py" -m pip install --no-deps 'git+https://github.com/ProfJJK-CoChem/CoChem-KINETIC.git@3e79f4dab80a3b9b9f1e430d794860f0647dd374'
           extra_flags=""
           if [ "$ALLOW_UNCONVERGED_DFT" = "true" ]; then
             extra_flags="--allow-unconverged-dft"
@@ -797,7 +797,7 @@ jobs:
               "input_mode": input_mode,
               "primary_ts_state": ts_state,
               "dft_basis": os.environ["DFT_BASIS"],
-              "kinetic_revision": "5aee52b4580d7a796645e51cc6c55fe3130eb205",
+              "kinetic_revision": "3e79f4dab80a3b9b9f1e430d794860f0647dd374",
               "home_institution": "Cumberland University",
               "rxn_export_schema": "cochem.rxn-export/1",
               **traj_meta,

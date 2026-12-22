@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       xyz:
-        description: Equilibrium/optimized XYZ filename from examples/student_inputs/
+        description: Equilibrium/optimized XYZ filename in examples/student_inputs/
         required: true
         default: ethanol.xyz
         type: string
@@ -20,84 +20,100 @@ on:
         default: '1'
         type: choice
         options: ['1', '2', '3']
-      a_mhz:
-        description: Ground-state rotational constant A (MHz)
+      gvpt2_json:
+        description: Optional path to gvpt2_shard_manifest.json for auto-import
+        required: false
+        default: ''
+        type: string
+      pyscf_json:
+        description: Optional path to PySCF conformer/summary JSON for dipole auto-import
+        required: false
+        default: ''
+        type: string
+      reduction:
+        description: Watson centrifugal distortion reduction (A or S, default A)
         required: true
+        default: A
+        type: choice
+        options: [A, S]
+      a_mhz:
+        description: Ground-state rotational constant A (MHz; ignored if gvpt2_json set)
+        required: false
         default: '34891.800'
         type: string
       b_mhz:
-        description: Ground-state rotational constant B (MHz)
-        required: true
+        description: Ground-state rotational constant B (MHz; ignored if gvpt2_json set)
+        required: false
         default: '9350.700'
         type: string
       c_mhz:
-        description: Ground-state rotational constant C (MHz)
-        required: true
+        description: Ground-state rotational constant C (MHz; ignored if gvpt2_json set)
+        required: false
         default: '8135.200'
         type: string
       dj_khz:
-        description: Watson A-reduction quartic distortion Delta_J (kHz)
+        description: Quartic distortion Delta_J (A-red) or D_J (S-red) in kHz
         required: false
         default: '0.0'
         type: string
       djk_khz:
-        description: Watson A-reduction quartic distortion Delta_JK (kHz)
+        description: Quartic distortion Delta_JK (A-red) or D_JK (S-red) in kHz
         required: false
         default: '0.0'
         type: string
       dk_khz:
-        description: Watson A-reduction quartic distortion Delta_K (kHz)
+        description: Quartic distortion Delta_K (A-red) or D_K (S-red) in kHz
         required: false
         default: '0.0'
         type: string
-      d1_khz:
-        description: Watson A-reduction quartic distortion delta_J (kHz)
+      delta_j_khz:
+        description: Quartic distortion delta_J (A-red) or d_1 (S-red) in kHz
         required: false
         default: '0.0'
         type: string
-      d2_khz:
-        description: Watson A-reduction quartic distortion delta_K (kHz)
+      delta_k_khz:
+        description: Quartic distortion delta_K (A-red) or d_2 (S-red) in kHz
         required: false
         default: '0.0'
         type: string
       mu_a:
         description: Principal-axis dipole component mu_a (Debye)
-        required: true
+        required: false
         default: '0.046'
         type: string
       mu_b:
         description: Principal-axis dipole component mu_b (Debye)
-        required: true
+        required: false
         default: '1.438'
         type: string
       mu_c:
         description: Principal-axis dipole component mu_c (Debye)
-        required: true
+        required: false
         default: '0.000'
         type: string
       t_rot_k:
-        description: Supersonic jet rotational temperature T_rot in Kelvin
+        description: Supersonic jet rotational temperature T_rot (K)
         required: true
         default: '2.0'
         type: string
       freq_min_ghz:
-        description: Lower CP-FTMW prediction band edge in GHz
+        description: Lower CP-FTMW prediction band edge (GHz)
         required: true
         default: '8.0'
         type: string
       freq_max_ghz:
-        description: Upper CP-FTMW prediction band edge in GHz
+        description: Upper CP-FTMW prediction band edge (GHz)
         required: true
         default: '18.0'
         type: string
       constant_type:
-        description: Rotational constant provenance (B0 ground state recommended; Be requires vibrational delta)
+        description: Rotational constant provenance (B0 recommended; Be requires delta)
         required: true
         default: B0
         type: choice
         options: [B0, Be]
       course_id:
-        description: Course identifier (Cumberland University — Tennessee Tech University CP-FTMW Collaborator)
+        description: Course ID (Cumberland University / Tennessee Tech University)
         required: true
         default: CHEM312
         type: choice
@@ -107,7 +123,7 @@ on:
         required: true
         default: workstation
         type: choice
-        options: [workstation, colab_gpu, gcp_spot]
+        options: [workstation, colab_gpu]
 
 permissions:
   contents: read
@@ -120,14 +136,17 @@ jobs:
       XYZ: ${{ inputs.xyz }}
       CHARGE: ${{ inputs.charge }}
       MULTIPLICITY: ${{ inputs.multiplicity }}
+      GVPT2_JSON: ${{ inputs.gvpt2_json }}
+      PYSCF_JSON: ${{ inputs.pyscf_json }}
+      REDUCTION: ${{ inputs.reduction }}
       A_MHZ: ${{ inputs.a_mhz }}
       B_MHZ: ${{ inputs.b_mhz }}
       C_MHZ: ${{ inputs.c_mhz }}
       DJ_KHZ: ${{ inputs.dj_khz }}
       DJK_KHZ: ${{ inputs.djk_khz }}
       DK_KHZ: ${{ inputs.dk_khz }}
-      D1_KHZ: ${{ inputs.d1_khz }}
-      D2_KHZ: ${{ inputs.d2_khz }}
+      DELTA_J_KHZ: ${{ inputs.delta_j_khz }}
+      DELTA_K_KHZ: ${{ inputs.delta_k_khz }}
       MU_A: ${{ inputs.mu_a }}
       MU_B: ${{ inputs.mu_b }}
       MU_C: ${{ inputs.mu_c }}
@@ -145,6 +164,53 @@ jobs:
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
         with:
           python-version: '3.12'
+      - name: Echo workflow inputs to step summary
+        if: always()
+        run: |
+          {
+            echo "### CHEM 312 M4 SPCAT 8-18 GHz — Workflow Inputs (Cumberland University / TTU CP-FTMW Collaborator)"
+            echo ""
+            echo "| Input | Value |"
+            echo "| :--- | :--- |"
+            echo "| \`xyz\` | \`$XYZ\` |"
+            echo "| \`charge\` / \`multiplicity\` | \`$CHARGE\` / \`$MULTIPLICITY\` |"
+            echo "| \`gvpt2_json\` | \`${GVPT2_JSON:-none}\` |"
+            echo "| \`pyscf_json\` | \`${PYSCF_JSON:-none}\` |"
+            echo "| \`reduction\` / \`constant_type\` | \`$REDUCTION\` / \`$CONSTANT_TYPE\` |"
+            echo "| \`A / B / C (MHz)\` | \`$A_MHZ\` / \`$B_MHZ\` / \`$C_MHZ\` |"
+            echo "| \`Delta_J / Delta_JK / Delta_K / delta_J / delta_K (kHz)\` | \`$DJ_KHZ\` / \`$DJK_KHZ\` / \`$DK_KHZ\` / \`$DELTA_J_KHZ\` / \`$DELTA_K_KHZ\` |"
+            echo "| \`mu_a / mu_b / mu_c (D)\` | \`$MU_A\` / \`$MU_B\` / \`$MU_C\` |"
+            echo "| \`t_rot_k\` / \`band (GHz)\` | \`$T_ROT_K\` / \`$FREQ_MIN_GHZ-$FREQ_MAX_GHZ\` |"
+            echo "| \`course_id\` / \`target_continuation\` | \`$COURSE_ID\` / \`$TARGET_CONTINUATION\` |"
+            echo ""
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Preflight validate XYZ input and optional JSON auto-import paths
+        run: |
+          python - <<'PY'
+          import difflib, os, sys
+          from pathlib import Path
+
+          sys.path.insert(0, "student")
+          import conformers, handoff
+
+          raw_xyz = os.environ["XYZ"].strip()
+          examples_dir = Path("examples/student_inputs")
+          candidates = sorted(p.name for p in examples_dir.glob("*.xyz")) if examples_dir.is_dir() else []
+          try:
+              src = conformers.input_file(raw_xyz)
+          except Exception as exc:
+              suggestions = difflib.get_close_matches(Path(raw_xyz).name, candidates, n=5, cutoff=0.3)
+              hint = f" Did you mean: {', '.join(suggestions)}?" if suggestions else ""
+              avail = f" Available files in examples/student_inputs/: {', '.join(candidates)}" if candidates else ""
+              raise FileNotFoundError(f"XYZ input {raw_xyz!r} not found.{hint}{avail}") from exc
+
+          handoff.read_input(src, charge=int(os.environ["CHARGE"]), multiplicity=int(os.environ["MULTIPLICITY"]))
+          for env_k in ("GVPT2_JSON", "PYSCF_JSON"):
+              val = os.environ.get(env_k, "").strip()
+              if val and not Path(val).is_file():
+                  raise FileNotFoundError(f"Optional {env_k} path not found: {val!r}")
+          print(f"Preflight OK: {src.name} (reduction={os.environ['REDUCTION']})")
+          PY
       - name: Install Python dependencies for SPCAT runner and FactLedger
         run: |
           python -m venv "$RUNNER_TEMP/spcat_env"
@@ -182,7 +248,7 @@ jobs:
             echo "SPCAT_BIN=$RUNNER_TEMP/calpgm/spcat" >> "$GITHUB_ENV"
             echo "SPCAT_BIN_SHA256=$(sha256sum "$RUNNER_TEMP/calpgm/spcat" | awk '{print $1}')" >> "$GITHUB_ENV"
           fi
-      - name: Generate Watson A-reduction 8-18 GHz Pickett decks, FactLedger, and sealed handoff
+      - name: Generate Watson 8-18 GHz Pickett decks, FactLedger, and sealed handoff
         run: |
           "$RUNNER_TEMP/spcat_env/bin/python" - <<'PY'
           import json, os, shutil, subprocess, sys
@@ -196,31 +262,68 @@ jobs:
           mult = int(os.environ["MULTIPLICITY"])
           source = conformers.input_file(os.environ["XYZ"])
           handoff.read_input(source, charge=charge, multiplicity=mult)
-          # Workflow 07 accepts an XYZ coordinate file without a paired optimization receipt;
-          # never certify an unverified input geometry as "optimized.xyz".
-          geom_opt_provenance = False
 
-          a_mhz = float(os.environ["A_MHZ"])
-          b_mhz = float(os.environ["B_MHZ"])
-          c_mhz = float(os.environ["C_MHZ"])
-          dj_khz = float(os.environ["DJ_KHZ"])
-          djk_khz = float(os.environ["DJK_KHZ"])
-          dk_khz = float(os.environ["DK_KHZ"])
-          d1_khz = float(os.environ["D1_KHZ"])
-          d2_khz = float(os.environ["D2_KHZ"])
-          mu_a = float(os.environ["MU_A"])
-          mu_b = float(os.environ["MU_B"])
-          mu_c = float(os.environ["MU_C"])
+          gvpt2_json_raw = os.environ.get("GVPT2_JSON", "").strip()
+          pyscf_json_raw = os.environ.get("PYSCF_JSON", "").strip()
+          reduction = os.environ.get("REDUCTION", "A").strip().upper()
           t_rot_k = float(os.environ["T_ROT_K"])
           f_min_ghz = float(os.environ["FREQ_MIN_GHZ"])
           f_max_ghz = float(os.environ["FREQ_MAX_GHZ"])
           const_type = os.environ["CONSTANT_TYPE"]
           course_id = os.environ["COURSE_ID"]
 
+          # Verify PySCF optimization header provenance via spcat_runner helper (UX-71)
+          if hasattr(spcat_runner, "verify_geom_opt_provenance"):
+              geom_opt_provenance = bool(spcat_runner.verify_geom_opt_provenance(source))
+          else:
+              geom_opt_provenance = False
+
+          # Resolve rotational constants & dipoles via JSON auto-import or manual inputs
+          if gvpt2_json_raw or pyscf_json_raw:
+              params = spcat_runner.load_spcat_params_from_json(
+                  gvpt2_json=Path(gvpt2_json_raw) if gvpt2_json_raw else None,
+                  pyscf_json=Path(pyscf_json_raw) if pyscf_json_raw else None,
+                  reduction=reduction,
+              )
+              a_mhz = float(params.get("a_mhz") if params.get("a_mhz") is not None else os.environ["A_MHZ"])
+              b_mhz = float(params.get("b_mhz") if params.get("b_mhz") is not None else os.environ["B_MHZ"])
+              c_mhz = float(params.get("c_mhz") if params.get("c_mhz") is not None else os.environ["C_MHZ"])
+              dj_khz = float(params.get("dj_khz") if params.get("dj_khz") is not None else os.environ["DJ_KHZ"])
+              djk_khz = float(params.get("djk_khz") if params.get("djk_khz") is not None else os.environ["DJK_KHZ"])
+              dk_khz = float(params.get("dk_khz") if params.get("dk_khz") is not None else os.environ["DK_KHZ"])
+              delta_j_khz = float(
+                  params.get("delta_j_khz")
+                  if params.get("delta_j_khz") is not None
+                  else (params.get("d1_khz") if params.get("d1_khz") is not None else os.environ["DELTA_J_KHZ"])
+              )
+              delta_k_khz = float(
+                  params.get("delta_k_khz")
+                  if params.get("delta_k_khz") is not None
+                  else (params.get("d2_khz") if params.get("d2_khz") is not None else os.environ["DELTA_K_KHZ"])
+              )
+              mu_a = float(params.get("mu_a") if params.get("mu_a") is not None else os.environ["MU_A"])
+              mu_b = float(params.get("mu_b") if params.get("mu_b") is not None else os.environ["MU_B"])
+              mu_c = float(params.get("mu_c") if params.get("mu_c") is not None else os.environ["MU_C"])
+          else:
+              a_mhz = float(os.environ["A_MHZ"])
+              b_mhz = float(os.environ["B_MHZ"])
+              c_mhz = float(os.environ["C_MHZ"])
+              dj_khz = float(os.environ["DJ_KHZ"])
+              djk_khz = float(os.environ["DJK_KHZ"])
+              dk_khz = float(os.environ["DK_KHZ"])
+              delta_j_khz = float(os.environ["DELTA_J_KHZ"])
+              delta_k_khz = float(os.environ["DELTA_K_KHZ"])
+              mu_a = float(os.environ["MU_A"])
+              mu_b = float(os.environ["MU_B"])
+              mu_c = float(os.environ["MU_C"])
+
+          # Ethanol-default mismatch guard (UX-72): fail closed if non-ethanol XYZ still carries ethanol default A=34891.800
+          spcat_runner.check_ethanol_default_mismatch(source, a_mhz, b_mhz, c_mhz)
+
           bundle = Path(os.environ["RUNNER_TEMP"]) / "bundle"
           bundle.mkdir(parents=True, exist_ok=True)
           shutil.copyfile(source, bundle / "input.xyz")
-          primary_geom_name = "reference_geometry.xyz"
+          primary_geom_name = "optimized.xyz" if geom_opt_provenance else "reference_geometry.xyz"
           shutil.copyfile(source, bundle / primary_geom_name)
 
           q_rot = spcat_runner.compute_asymmetric_top_partition_function(a_mhz, b_mhz, c_mhz, t_rot_k)
@@ -230,29 +333,28 @@ jobs:
           int_path = bundle / f"{stem}.int"
           cat_path = bundle / f"{stem}.cat"
 
-          var_lines = [
-              f"Tennessee Tech University {course_id} M4 Watson A-reduction ({const_type})",
-              "   8  100    0    0     0.0000E+00     1.0000E+05     1.0000E+00 1.0000000000",
-              "a    1  1   0   30   0   1   1   1   0   0   0",
-              f"       10000  {a_mhz:16.6f} 1.000000E-04",
-              f"       20000  {b_mhz:16.6f} 1.000000E-04",
-              f"       30000  {c_mhz:16.6f} 1.000000E-04",
-              f"         200  {-dj_khz / 1000.0:16.9f} 1.000000E-08",
-              f"        1100  {-djk_khz / 1000.0:16.9f} 1.000000E-08",
-              f"        2000  {-dk_khz / 1000.0:16.9f} 1.000000E-08",
-              f"       40100  {-d1_khz / 1000.0:16.9f} 1.000000E-08",
-              f"       41000  {-d2_khz / 1000.0:16.9f} 1.000000E-08",
-          ]
-          var_path.write_text("\n".join(var_lines) + "\n", encoding="utf-8")
-
-          int_lines = [
-              f"Tennessee Tech University {course_id} M4 CP-FTMW 8-18 GHz T_rot={t_rot_k:.2f} K Q_rot={q_rot:.4f}",
-              f"   0   91 {q_rot:10.4f}   0   30  -10.0  -10.0  {f_max_ghz:.3f}  {t_rot_k:.3f}",
-              f"   1   {mu_a:.4f}",
-              f"   2   {mu_b:.4f}",
-              f"   3   {mu_c:.4f}",
-          ]
-          int_path.write_text("\n".join(int_lines) + "\n", encoding="utf-8")
+          cfg_kwargs = {
+              "a_mhz": a_mhz,
+              "b_mhz": b_mhz,
+              "c_mhz": c_mhz,
+              "dj_khz": dj_khz,
+              "djk_khz": djk_khz,
+              "dk_khz": dk_khz,
+              "mu_a": mu_a,
+              "mu_b": mu_b,
+              "mu_c": mu_c,
+              "temperature_k": t_rot_k,
+              "constant_type": const_type,
+              "reduction": reduction,
+          }
+          if reduction == "S":
+              cfg_kwargs["d1_khz"] = delta_j_khz
+              cfg_kwargs["d2_khz"] = delta_k_khz
+          else:
+              cfg_kwargs["delta_j_khz"] = delta_j_khz
+              cfg_kwargs["delta_k_khz"] = delta_k_khz
+          cfg = spcat_runner.SPCATDeckConfig(**cfg_kwargs)
+          spcat_runner.write_pickett_decks(cfg, bundle, stem=stem, freq_max_ghz=f_max_ghz)
 
           spcat_bin = os.environ.get("SPCAT_BIN") or shutil.which("spcat")
           engine_used = "PENDING"
@@ -272,24 +374,7 @@ jobs:
                               continue
           else:
               try:
-                  from spcat_runner import SPCATDeckConfig, SPCATRunner
-
-                  cfg = SPCATDeckConfig(
-                      a_mhz=a_mhz,
-                      b_mhz=b_mhz,
-                      c_mhz=c_mhz,
-                      dj_khz=dj_khz,
-                      djk_khz=djk_khz,
-                      dk_khz=dk_khz,
-                      d1_khz=d1_khz,
-                      d2_khz=d2_khz,
-                      mu_a=mu_a,
-                      mu_b=mu_b,
-                      mu_c=mu_c,
-                      temperature_k=t_rot_k,
-                      constant_type=const_type,
-                  )
-                  runner = SPCATRunner()
+                  runner = spcat_runner.SPCATRunner()
                   pq_path = runner.generate_parquet_catalog(
                       cfg,
                       bundle / f"{stem}.parquet",
@@ -315,30 +400,34 @@ jobs:
           kappa_ray = (2.0 * b_mhz - a_mhz - c_mhz) / (a_mhz - c_mhz) if abs(a_mhz - c_mhz) > 1e-12 else 0.0
           dossier_summary = {
               "schema": "cochem.spcat-8-18ghz-summary/1",
+              "institution_header": "Cumberland University (TTU CP-FTMW Collaborator)",
+              "home_institution": "Cumberland University",
               "collaborator_institution": "Tennessee Tech University",
               "course_id": course_id,
               "engine": engine_used,
               "constant_type": const_type,
-              "watson_reduction": "A-reduction",
+              "watson_reduction": f"{reduction}-reduction",
               "t_rot_k": t_rot_k,
               "partition_function_q_rot": q_rot,
               "geometry_optimization_verified": geom_opt_provenance,
               "primary_geometry_file": primary_geom_name,
               "band_ghz": [f_min_ghz, f_max_ghz],
               "rotational_constants_mhz": [a_mhz, b_mhz, c_mhz],
-              "quartic_distortion_khz": [dj_khz, djk_khz, dk_khz, d1_khz, d2_khz],
+              "quartic_distortion_khz": [dj_khz, djk_khz, dk_khz, delta_j_khz, delta_k_khz],
               "ray_kappa": kappa_ray,
               "dipole_debye": [mu_a, mu_b, mu_c],
               "lines_in_8_18ghz_band": n_lines_in_band,
+              "auto_imported_gvpt2_json": gvpt2_json_raw or None,
+              "auto_imported_pyscf_json": pyscf_json_raw or None,
           }
           (bundle / "spcat_8_18ghz_summary.json").write_text(json.dumps(dossier_summary, indent=2) + "\n", encoding="utf-8")
 
           dossier_md = [
               f"# {course_id} M4 CP-FTMW 8-18 GHz Rotational Prediction Dossier",
               "",
-              "- **Institution:** Tennessee Tech University",
+              "- **Institution:** Cumberland University (TTU CP-FTMW Collaborator)",
               f"- **Engine:** `{engine_used}`",
-              f"- **Hamiltonian:** Watson A-reduction (`{const_type}`)",
+              f"- **Hamiltonian:** Watson {reduction}-reduction (`{const_type}`)",
               f"- **Rotational Temperature:** `T_rot = {t_rot_k:.2f} K` (`Q_rot = {q_rot:.4f}`)",
               f"- **Input Geometry Optimized Header Verified:** `{geom_opt_provenance}` (`{primary_geom_name}`)",
               f"- **Frequency Window:** `{f_min_ghz:.1f} - {f_max_ghz:.1f} GHz`",
@@ -371,7 +460,7 @@ jobs:
               "charge": charge,
               "multiplicity": mult,
               "length_unit": "angstrom",
-              "method": f"SPCAT Watson A-reduction ({const_type})",
+              "method": f"SPCAT Watson {reduction}-reduction ({const_type})",
               "basis": "rotational_pickett",
               "solvation": "gas",
               "solvent_name": None,
@@ -391,7 +480,10 @@ jobs:
               "run_id": os.environ["GITHUB_RUN_ID"],
               "attempt": os.environ["GITHUB_RUN_ATTEMPT"],
               "metadata": {
+                  "home_institution": "Cumberland University",
+                  "institution_header": "Cumberland University (TTU CP-FTMW Collaborator)",
                   "dossier_kind": "spcat_8_18ghz_prediction",
+                  "watson_reduction": reduction,
                   "t_rot_k": t_rot_k,
                   "partition_function_q_rot": q_rot,
                   "geometry_optimization_verified": geom_opt_provenance,
@@ -405,8 +497,20 @@ jobs:
           handoff.verify(zip_path, sidecar_path=sha_path, destination=Path(os.environ["RUNNER_TEMP"]) / "received")
           PY
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        id: bundle
         with:
           name: CoChem-spcat-8-18ghz-handoff-v2-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/handoff/
           if-no-files-found: error
           retention-days: 30
+      - name: Summarize SPCAT handoff artifact
+        if: always()
+        env:
+          ARTIFACT_URL: ${{ steps.bundle.outputs.artifact-url }}
+        run: |
+          {
+            echo "### CoChem Pipeline 6.0.0 — SPCAT 8-18 GHz Handoff (Cumberland University / TTU CP-FTMW Collaborator)"
+            if [ -n "$ARTIFACT_URL" ]; then
+              echo "[Download the verified SPCAT handoff artifact]($ARTIFACT_URL)"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"

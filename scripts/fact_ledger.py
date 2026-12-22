@@ -24,6 +24,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import re
 import zipfile
 from datetime import datetime, timezone
@@ -365,11 +366,54 @@ def _classify_handoff_zip(path: Path) -> tuple[str, str]:
     return "L1", "M1_conformers"
 
 
+def _classify_json_by_schema(path: Path) -> tuple[str, str] | None:
+    """Classify a JSON artifact by its explicit `"schema"` / `"workflow_type"` field (`UX-80`)."""
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError, UnicodeDecodeError):
+        return None
+    if not isinstance(raw, Mapping):
+        return None
+
+    schema = str(raw.get("schema") or "").strip().lower()
+    wf_type = str(raw.get("workflow_type") or "").strip().lower()
+    metadata = raw.get("metadata") if isinstance(raw.get("metadata"), Mapping) else {}
+    dossier_kind = str(metadata.get("dossier_kind") or "").strip().lower()
+
+    if wf_type == "conformer" or schema.startswith(("cochem.conformer-ranking/", "cochem.crest-multiseed-summary/", "cochem.harmonic-ir/")):
+        return "L1", "M1_conformers"
+    if wf_type == "nci_dimer" or schema.startswith(("cochem.nci-bsse-plan/", "cochem.nci-bsse-shard/")):
+        return "L1", "M3_nci_bsse"
+    if wf_type == "vpt2_anharmonic" or schema.startswith(("cochem.gvpt2-shard-plan/", "cochem.gvpt2-shard-result/")):
+        return "L1", "M3_gvpt2"
+    if schema.startswith("cochem.gvpt2-shard-manifest/"):
+        return "L2", "M3_gvpt2"
+    if wf_type == "rxn_profile" or schema.startswith("cochem.rxn-export/"):
+        return "L1", "M4_rxn_profile"
+    if schema.startswith(("cochem.spcat-catalog/", "cochem.kraitchman-rs/")):
+        return "L2", "M4_spcat_8_18ghz"
+    if schema.startswith(("cochem.vdw-titration-diff/", "cochem.fermi-deperturbation/")):
+        return "L2", "M3_nci_gvpt2_fermi"
+    if schema.startswith(("cochem.kk-atr-correction/", "cochem.purity-efactor-card/")):
+        return "L2", "M2_kk_atr"
+    if wf_type == "geom_comparison":
+        if "spcat" in dossier_kind or "rotational_constants_mhz" in metadata:
+            return "L1", "M4_spcat_8_18ghz"
+        return "L1", "M2_geom_comparison"
+    if schema.startswith("cochem.student-handoff/"):
+        return "L1", "M1_conformers"
+    return None
+
+
 def classify_artifact_tier(path: Path) -> tuple[str, str]:
-    """Classify an upstream artifact into (level, milestone_key)."""
+    """Classify an upstream artifact into (level, milestone_key), preferring JSON schema/workflow_type."""
     name = path.name.lower()
     if name.endswith(".zip") and path.is_file():
         return _classify_handoff_zip(path)
+    if name.endswith(".json") and path.is_file():
+        schema_hit = _classify_json_by_schema(path)
+        if schema_hit is not None:
+            return schema_hit
     if name in ("handoff.json", "input.xyz", "refined.xyz", "crest_conformers.xyz", "ranking.json"):
         return "L1", "M1_conformers"
     if name.endswith((".cat", ".var", ".int", ".parquet")) or "spcat" in name:
@@ -477,7 +521,16 @@ def build_fact_ledger(
 ) -> dict[str, Any]:
     """Build a cryptographically hashed L1-L3 FactLedger from real files on disk."""
     resolved_project_label = project_label if project_label else f"{course_id}_Dossier"
-    root = base_dir.resolve() if base_dir is not None else None
+    if base_dir is not None:
+        root: Path | None = base_dir.resolve()
+    elif artifact_paths:
+        parents = [str(Path(p).resolve().parent) for p in artifact_paths]
+        try:
+            root = Path(os.path.commonpath(parents)).resolve()
+        except ValueError:
+            root = Path(artifact_paths[0]).resolve().parent
+    else:
+        root = None
     l1_entries: list[dict[str, Any]] = []
     l2_entries: list[dict[str, Any]] = []
     artifacts_by_id: dict[str, dict[str, Any]] = {}
@@ -666,9 +719,12 @@ def verify_fact_ledger(
             f"FactLedger seal tampered: recorded {recorded_seal}, recomputed {recomputed_seal}."
         )
 
-    root = base_dir.resolve() if base_dir is not None else (
-        Path(payload["base_dir"]).resolve() if payload.get("base_dir") else resolved_ledger.parent
-    )
+    if base_dir is not None:
+        root = base_dir.resolve()
+    elif payload.get("base_dir") and Path(str(payload["base_dir"])).is_dir():
+        root = Path(str(payload["base_dir"])).resolve()
+    else:
+        root = resolved_ledger.parent
     levels = payload["levels"]
     verified_by_id: dict[str, str] = {}
 
@@ -835,10 +891,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     if args.output_json is not None:
         args.output_json.parent.mkdir(parents=True, exist_ok=True)
-        args.output_json.write_text(json.dumps(ledger, indent=2) + "\n", encoding="utf-8")
+        args.output_json.write_text(json.dumps(ledger, indent=2) + "\n", encoding="utf-8", newline="\n")
     if args.output_md is not None:
         args.output_md.parent.mkdir(parents=True, exist_ok=True)
-        args.output_md.write_text(render_fact_ledger_markdown(ledger), encoding="utf-8")
+        args.output_md.write_text(render_fact_ledger_markdown(ledger), encoding="utf-8", newline="\n")
     print(json.dumps(ledger, indent=2))
     return 0
 

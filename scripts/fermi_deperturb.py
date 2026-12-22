@@ -211,10 +211,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     if args.output_json is not None:
         args.output_json.parent.mkdir(parents=True, exist_ok=True)
-        args.output_json.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
+        args.output_json.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8", newline="\n")
     if args.output_md is not None:
         args.output_md.parent.mkdir(parents=True, exist_ok=True)
-        args.output_md.write_text(render_markdown(result), encoding="utf-8")
+        args.output_md.write_text(render_markdown(result), encoding="utf-8", newline="\n")
     print(json.dumps(result, indent=2))
     return 0
 

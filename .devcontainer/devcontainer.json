@@ -34,7 +34,7 @@
   "portsAttributes": {
     "8866": {
       "label": "CoChem Voil\u00e0 dashboard",
-      "onAutoForward": "openBrowser",
+      "onAutoForward": "openBrowserOnce",
       "protocol": "http"
     }
   },

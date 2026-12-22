@@ -135,9 +135,11 @@
     ],
     "compute_trigger_weeks": {
       "W03": "M1 Monomer CREST/PySCF -> Tier-R1 S02-S06 Monomer Benchmark",
-      "W07": "M2 Isotopologue + 6-Shard GVPT2 -> Tier-R1 S04/S05 VPT2 + EFG",
-      "W10": "M3 1:1 VdW Dimer + Track-B NAS rxn_export_v1 -> 3D F12 PES + 2D DLPNO-CCSD(T1) CPS(6/7) PES",
-      "W13": "M4 SPCAT 8-18 GHz TTU Beamtime Dossier & Zenodo SI Candidate"
+      "W07": "M2 Isotopologue + 12-Shard GVPT2 -> Tier-R1 S04/S05 VPT2 + EFG",
+      "W10": "M3 Track-B NAS rxn_export_v1 -> 2D DLPNO-CCSD(T1) CPS(6/7) PES",
+      "W11": "M3 1:1 VdW Dimer Counterpoise BSSE (H2O & D2O) + ATR Titration Diff -> 3D F12 PES",
+      "W13": "M4 SPCAT 8-18 GHz TTU Beamtime Prediction Dossier",
+      "W14": "M4 Verified FactLedger & Zenodo/Zotero FAIR SI Archive Candidate"
     }
   }
 }

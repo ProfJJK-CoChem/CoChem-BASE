@@ -13,9 +13,23 @@ import argparse
 from datetime import datetime, timezone
 import hashlib
 import json
+import math
 from pathlib import Path
+import sys
 
 SCHEMA = "cochem.purity-efactor-card/1"
+
+
+def _check_hplc_methanol_solvent_lock(team_label: str, solvent_lock: str) -> None:
+    solv_norm = solvent_lock.strip().lower()
+    if "etac" in solv_norm or "ethyl_acetate" in solv_norm or "ethyl acetate" in solv_norm:
+        raise ValueError(
+            f"{team_label}_SOLVENT_LOCK_VIOLATION: Ethyl acetate co-elutes; use HPLC-grade Methanol."
+        )
+    if not ("hplc" in solv_norm and ("meoh" in solv_norm or "methanol" in solv_norm)):
+        raise ValueError(
+            f"{team_label}_SOLVENT_LOCK_VIOLATION: {team_label} requires HPLC-grade Methanol (e.g. 'HPLC_MeOH'), got {solvent_lock!r}."
+        )
 
 
 def build_purity_card(
@@ -31,17 +45,59 @@ def build_purity_card(
     parent_mz: float,
     isotopologue_mz: float | None = None,
     expected_delta_da: int | None = None,
+    target_card_path: Path | None = None,
 ) -> dict[str, object]:
+    if not (math.isfinite(product_mass_g) and math.isfinite(total_input_mass_g)):
+        raise ValueError("product_mass_g and total_input_mass_g must be finite.")
     if product_mass_g <= 0 or total_input_mass_g < product_mass_g:
         raise ValueError("Require 0 < product_mass_g <= total_input_mass_g for Green E-factor calculation.")
-    solv_norm = solvent_lock.strip().lower()
-    if team_id.upper() == "TEAM_02":
-        if "etac" in solv_norm or "ethyl_acetate" in solv_norm or "ethyl acetate" in solv_norm:
-            raise ValueError("TEAM_02_SOLVENT_LOCK_VIOLATION: Ethyl acetate co-elutes at 2.85 min; use HPLC-grade Methanol.")
-        if not ("hplc" in solv_norm and ("meoh" in solv_norm or "methanol" in solv_norm)):
+    if not math.isfinite(gcms_purity_pct) or not (0.0 <= gcms_purity_pct <= 100.0):
+        raise ValueError(f"gcms_purity_pct must be within [0, 100], got {gcms_purity_pct!r}.")
+    if not math.isfinite(water_ppm) or water_ppm < 0.0:
+        raise ValueError(f"water_ppm must be finite and >= 0, got {water_ppm!r}.")
+
+    if card_kind == "purity_card_2" and (isotopologue_mz is None or expected_delta_da is None):
+        raise ValueError(
+            "PURITY_CARD_2_MISSING_ISOTOPOLOGUE_ARGS: --card-kind purity_card_2 requires BOTH "
+            "--isotopologue-mz and --expected-delta-da."
+        )
+
+    team_upper = team_id.upper()
+    target_card_locks: list[str] = []
+    target_card_sha256: str | None = None
+    card_expected_delta_da: int | None = None
+    dynamic_hplc_meoh_lock = False
+
+    if target_card_path is not None:
+        tc_path = Path(target_card_path).resolve()
+        if not tc_path.is_file():
+            raise FileNotFoundError(f"TargetCard file not found: {tc_path}")
+        raw_tc = tc_path.read_bytes()
+        target_card_sha256 = hashlib.sha256(raw_tc).hexdigest()
+        tc_data = json.loads(raw_tc.decode("utf-8"))
+        tc_team = str(tc_data.get("team_id") or "").strip().upper()
+        if tc_team and tc_team != team_upper:
+            raise ValueError(f"TARGET_CARD_TEAM_MISMATCH: TargetCard team_id {tc_team!r} != {team_upper!r}.")
+        locks_raw = tc_data.get("bench_safety_and_gcms_locks")
+        if isinstance(locks_raw, list):
+            target_card_locks = [str(item) for item in locks_raw]
+            locks_joined = " ".join(target_card_locks).lower()
+            if "hplc" in locks_joined and "methanol" in locks_joined and ("solvent lock" in locks_joined or "co-elute" in locks_joined):
+                dynamic_hplc_meoh_lock = True
+        iso_guard = tc_data.get("isotopologue_guardrails")
+        if isinstance(iso_guard, dict) and iso_guard.get("expected_parent_mass_shift_da") is not None:
+            card_expected_delta_da = int(iso_guard["expected_parent_mass_shift_da"])
+
+    if dynamic_hplc_meoh_lock or (target_card_path is None and team_upper == "TEAM_02"):
+        _check_hplc_methanol_solvent_lock(team_upper, solvent_lock)
+
+    if card_kind == "purity_card_2" and card_expected_delta_da is not None and expected_delta_da is not None:
+        if int(expected_delta_da) != int(card_expected_delta_da):
             raise ValueError(
-                f"TEAM_02_SOLVENT_LOCK_VIOLATION: TEAM_02 requires HPLC-grade Methanol (e.g. 'HPLC_MeOH'), got {solvent_lock!r}."
+                f"EXPECTED_DELTA_DA_TARGET_CARD_MISMATCH: TargetCard for {team_upper} expects "
+                f"+{card_expected_delta_da} Da, got --expected-delta-da {expected_delta_da}."
             )
+
     waste_mass_g = max(0.0, total_input_mass_g - product_mass_g)
     e_factor = round(waste_mass_g / product_mass_g, 4)
 
@@ -56,7 +112,7 @@ def build_purity_card(
         "home_institution": "Cumberland University",
         "collaborator_institution": "Tennessee Tech University",
         "course_id": "CHEM312",
-        "team_id": team_id.upper(),
+        "team_id": team_upper,
         "card_kind": card_kind,
         "created_at_utc": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "green_metrics": {
@@ -77,6 +133,10 @@ def build_purity_card(
             "isotopologue_shift_verified": iso_verified,
         },
     }
+    if target_card_path is not None:
+        payload["target_card_sha256"] = target_card_sha256
+        payload["target_card_locks"] = target_card_locks
+        payload["target_card_expected_delta_da"] = card_expected_delta_da
     canonical = json.dumps(payload, sort_keys=True).encode("utf-8")
     payload["card_sha256"] = hashlib.sha256(canonical).hexdigest()
     return payload
@@ -86,6 +146,7 @@ def main() -> int:
     ap = argparse.ArgumentParser(description="Build Pillar-7 Green E-factor & GC-MS Purity Card JSON.")
     ap.add_argument("--team-id", required=True)
     ap.add_argument("--card-kind", choices=["purity_card_1", "purity_card_2"], default="purity_card_1")
+    ap.add_argument("--target-card", type=Path, default=None, help="Optional TargetCard JSON path for dynamic team locks & mass shifts.")
     ap.add_argument("--product-mass-g", type=float, required=True)
     ap.add_argument("--total-input-mass-g", type=float, required=True)
     ap.add_argument("--gcms-purity-pct", type=float, required=True)
@@ -98,21 +159,30 @@ def main() -> int:
     ap.add_argument("--output-json", type=Path, required=True)
     args = ap.parse_args()
 
-    card = build_purity_card(
-        team_id=args.team_id,
-        card_kind=args.card_kind,
-        product_mass_g=args.product_mass_g,
-        total_input_mass_g=args.total_input_mass_g,
-        gcms_purity_pct=args.gcms_purity_pct,
-        gcms_site=args.gcms_site,
-        solvent_lock=args.solvent_lock,
-        water_ppm=args.water_ppm,
-        parent_mz=args.parent_mz,
-        isotopologue_mz=args.isotopologue_mz,
-        expected_delta_da=args.expected_delta_da,
-    )
+    if args.card_kind == "purity_card_2" and (args.isotopologue_mz is None or args.expected_delta_da is None):
+        ap.error("--card-kind purity_card_2 requires BOTH --isotopologue-mz and --expected-delta-da.")
+
+    try:
+        card = build_purity_card(
+            team_id=args.team_id,
+            card_kind=args.card_kind,
+            product_mass_g=args.product_mass_g,
+            total_input_mass_g=args.total_input_mass_g,
+            gcms_purity_pct=args.gcms_purity_pct,
+            gcms_site=args.gcms_site,
+            solvent_lock=args.solvent_lock,
+            water_ppm=args.water_ppm,
+            parent_mz=args.parent_mz,
+            isotopologue_mz=args.isotopologue_mz,
+            expected_delta_da=args.expected_delta_da,
+            target_card_path=args.target_card,
+        )
+    except ValueError as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 2
+
     args.output_json.parent.mkdir(parents=True, exist_ok=True)
-    args.output_json.write_text(json.dumps(card, indent=2) + "\n", encoding="utf-8")
+    args.output_json.write_text(json.dumps(card, indent=2) + "\n", encoding="utf-8", newline="\n")
     print(json.dumps({"written": str(args.output_json), "e_factor": card["green_metrics"]["e_factor"]}, indent=2))
     return 0
 

@@ -29,10 +29,11 @@ from typing import Any, Mapping, Sequence
 
 import numpy as np
 
-DEFAULT_N_SHARDS = 6
+DEFAULT_N_SHARDS = 12
 DEFAULT_GVPT2_STEP_Q = 0.04
 MIN_GVPT2_STEP_Q = 0.025
 MAX_GVPT2_STEP_Q = 0.05
+LAM_CUTOFF_CM1 = 120.0
 DEFAULT_GVPT2_METHOD = "r2SCAN-D4"
 ANHARMONIC_SCOPE = (
     "fermi_type_I_II_polyad_GVPT2_frequencies_harmonic_IR_intensities_no_darling_dennison"
@@ -207,7 +208,8 @@ def build_gvpt2_plan(
     normal_modes_json: Path | None = None,
     write_xyz_files: bool = True,
 ) -> dict[str, Any]:
-    """Generate equilibrium displacement plan partitioned across K=6 shards."""
+    """Generate equilibrium displacement plan partitioned across K parallel shards (default 12)."""
+    validate_gvpt2_step_q(step_size)
     resolved_xyz = xyz_path.resolve()
     symbols, coords, comment = parse_xyz_single(resolved_xyz)
     n_atoms = len(symbols)
@@ -222,7 +224,6 @@ def build_gvpt2_plan(
     disp_vectors: list[np.ndarray] = []
 
     if normal_modes_json is not None:
-        validate_gvpt2_step_q(step_size)
         nm_path = normal_modes_json.resolve()
         nm_data = json.loads(nm_path.read_text(encoding="utf-8"))
         harmonic_cm1 = [float(w) for w in nm_data["harmonic_cm1"]]
@@ -277,6 +278,7 @@ def build_gvpt2_plan(
                         f"GVPT2 shard={sid} mode={m_idx} sign={sign:+d} step={step_size}",
                     ),
                     encoding="utf-8",
+                    newline="\n",
                 )
                 item["xyz_relpath"] = f"displaced_xyz/{xyz_name}"
                 item["xyz_sha256"] = sha256_file(xyz_out)
@@ -307,7 +309,7 @@ def build_gvpt2_plan(
         "shards": shards_payload,
     }
     plan_path = out_dir / "gvpt2_plan.json"
-    plan_path.write_text(json.dumps(plan, indent=2) + "\n", encoding="utf-8")
+    plan_path.write_text(json.dumps(plan, indent=2) + "\n", encoding="utf-8", newline="\n")
     return plan
 
 
@@ -839,6 +841,54 @@ def compute_rovibrational_constants(
     delta_b_vib_mhz = delta_b_vib_cm1 * CM1_TO_MHZ
     B_0_mhz = B_e_mhz + delta_b_vib_mhz
 
+    # REJ-PREEMPT-03 / UX-77: Large-Amplitude Motion (LAM, omega < 120 cm^-1) sensitivity check
+    lam_indices = [k for k in range(n_modes) if float(omega[k]) < LAM_CUTOFF_CM1]
+    keep_modes = [k for k in range(n_modes) if float(omega[k]) >= LAM_CUTOFF_CM1]
+    lam_modes_below_120cm1 = [
+        {
+            "mode_index": int(k),
+            "omega_cm1": float(omega[k]),
+            "alpha_A_mhz": float(alpha_mhz[k, 0]),
+            "alpha_B_mhz": float(alpha_mhz[k, 1]),
+            "alpha_C_mhz": float(alpha_mhz[k, 2]),
+        }
+        for k in lam_indices
+    ]
+    delta_b_vib_excl_lam_cm1 = np.zeros(3, dtype=np.float64)
+    if not lam_indices:
+        delta_b_vib_excl_lam_cm1[:] = delta_b_vib_cm1
+    else:
+        for beta in range(3):
+            b_sq = float(B_e_cm1[beta] ** 2)
+            inert_excl = sum(
+                (-2.0 * b_sq / float(omega[k])) * sum(0.75 * (float(a_ten[k, beta, g]) ** 2) / float(I_pa[g]) for g in range(3))
+                for k in keep_modes
+            )
+            cor_excl = 0.0
+            for idx_k, k in enumerate(keep_modes):
+                wk = float(omega[k])
+                for l_idx in keep_modes[idx_k + 1 :]:
+                    wl = float(omega[l_idx])
+                    z_sq = float(zeta[beta, k, l_idx] ** 2)
+                    cor_excl += (-2.0 * b_sq) * z_sq * (-((wk - wl) ** 2) / (wk * wl * (wk + wl)))
+            anh_excl = sum(
+                -b_sq * inv_sqrt_2b * float(a_ten[l_idx, beta, beta]) * float(phi3_cm1[k, k, l_idx]) / (float(omega[l_idx]) ** 1.5)
+                for k in keep_modes
+                for l_idx in keep_modes
+            )
+            delta_b_vib_excl_lam_cm1[beta] = -0.5 * (inert_excl + cor_excl + anh_excl)
+    B_0_excl_lam_mhz = B_e_mhz + (delta_b_vib_excl_lam_cm1 * CM1_TO_MHZ)
+    B_0_excluding_lam_dict = {
+        "A": float(B_0_excl_lam_mhz[0]),
+        "B": float(B_0_excl_lam_mhz[1]),
+        "C": float(B_0_excl_lam_mhz[2]),
+    }
+    lam_shift_dict = {
+        "Delta_A_lam_mhz": float(B_0_mhz[0] - B_0_excl_lam_mhz[0]),
+        "Delta_B_lam_mhz": float(B_0_mhz[1] - B_0_excl_lam_mhz[1]),
+        "Delta_C_lam_mhz": float(B_0_mhz[2] - B_0_excl_lam_mhz[2]),
+    }
+
     # Quartic centrifugal distortion tensor tau_{a,b,g,d} in cm^-1 -> kHz
     # tau_{abgd} = -4 * B_unit^3 / (I_a I_b I_g I_d) * sum_k a_k^(ab) a_k^(gd) / omega_k^2
     prefac = -4.0 * (B_UNIT_CM1_AMU_A2 ** 3)
@@ -890,6 +940,10 @@ def compute_rovibrational_constants(
             "Delta_C_vib": float(delta_b_vib_mhz[2]),
         },
         "B_0_mhz": {"A": float(B_0_mhz[0]), "B": float(B_0_mhz[1]), "C": float(B_0_mhz[2])},
+        "lam_cutoff_cm1": float(LAM_CUTOFF_CM1),
+        "lam_modes_below_120cm1": lam_modes_below_120cm1,
+        "B_0_excluding_lam_mhz": B_0_excluding_lam_dict,
+        "delta_B_0_lam_shift_mhz": lam_shift_dict,
         "alpha_mhz": [
             {"mode_index": k, "omega_cm1": float(omega[k]), "alpha_A": float(alpha_mhz[k, 0]), "alpha_B": float(alpha_mhz[k, 1]), "alpha_C": float(alpha_mhz[k, 2])}
             for k in range(n_modes)
@@ -1101,7 +1155,7 @@ def aggregate_shards(
                     if eq_p.is_file():
                         _, eq_coords, _ = parse_xyz_single(eq_p)
                 if eq_coords is not None:
-                    gvpt2_res["rotational_spectroscopy"] = compute_rovibrational_constants(
+                    rovib_doc = compute_rovibrational_constants(
                         symbols=plan["symbols"],
                         eq_coords_ang=np.asarray(eq_coords, dtype=np.float64),
                         harmonic_cm1=harmonic_cm1,
@@ -1109,6 +1163,18 @@ def aggregate_shards(
                         phi3_cm1=phi3_tensor,
                         masses_amu=plan.get("masses_amu"),
                     )
+                    gvpt2_res["rotational_spectroscopy"] = rovib_doc
+                    gvpt2_res["lam_modes_below_120cm1"] = rovib_doc.get("lam_modes_below_120cm1", [])
+                    gvpt2_res["B_0_excluding_lam_mhz"] = rovib_doc.get("B_0_excluding_lam_mhz")
+            if "lam_modes_below_120cm1" not in gvpt2_res:
+                gvpt2_res["lam_modes_below_120cm1"] = [
+                    {"mode_index": int(k), "omega_cm1": float(w)}
+                    for k, w in enumerate(harmonic_cm1)
+                    if float(w) < LAM_CUTOFF_CM1
+                ]
+                gvpt2_res["B_0_excluding_lam_mhz"] = None
+            manifest["lam_modes_below_120cm1"] = gvpt2_res["lam_modes_below_120cm1"]
+            manifest["B_0_excluding_lam_mhz"] = gvpt2_res["B_0_excluding_lam_mhz"]
             gvpt2_res["status"] = "COMPLETE"
             manifest["status"] = "COMPLETE"
             manifest["gvpt2_results"] = gvpt2_res
@@ -1131,7 +1197,7 @@ def aggregate_shards(
             }
 
     manifest_path = out_dir / "gvpt2_shard_manifest.json"
-    manifest_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+    manifest_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8", newline="\n")
     return manifest
 
 
@@ -1241,26 +1307,26 @@ def run_pyscf_shard(
         "displacements": displacements_out,
     }
     shard_out_path = out_dir / f"shard_{int(shard_id)}.json"
-    shard_out_path.write_text(json.dumps(shard_doc, indent=2) + "\n", encoding="utf-8")
+    shard_out_path.write_text(json.dumps(shard_doc, indent=2) + "\n", encoding="utf-8", newline="\n")
     return shard_out_path
 
 
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
-        description="Deterministic 6-shard Barone GVPT2 Hessian planner, shard runner, and aggregator (CHEM 312 M3)."
+        description="Deterministic N-shard (default 12) Barone GVPT2 Hessian planner, shard runner, and aggregator (CHEM 312 M3)."
     )
     sub = p.add_subparsers(dest="command", required=True)
 
-    p_plan = sub.add_parser("plan", help="Generate deterministic K=6 displaced-geometry shard plan.")
+    p_plan = sub.add_parser("plan", help="Generate deterministic N-shard displaced-geometry shard plan.")
     p_plan.add_argument("--xyz", required=True, type=Path, help="Optimized equilibrium XYZ file.")
     p_plan.add_argument("--output-dir", required=True, type=Path, help="Directory for gvpt2_plan.json and displaced XYZs.")
-    p_plan.add_argument("--n-shards", type=int, default=DEFAULT_N_SHARDS, help="Number of parallel shards (default: 6).")
+    p_plan.add_argument("--n-shards", type=int, default=DEFAULT_N_SHARDS, help=f"Number of parallel shards (default: {DEFAULT_N_SHARDS}).")
     p_plan.add_argument("--step-size", type=float, default=DEFAULT_GVPT2_STEP_Q, help="Displacement step size dq in [0.025, 0.05] (default: 0.04).")
     p_plan.add_argument("--normal-modes-json", type=Path, default=None, help="Optional harmonic normal-modes JSON.")
 
-    p_run = sub.add_parser("run-shard", help="Execute PySCF Hessians for one shard_id in 0..5.")
+    p_run = sub.add_parser("run-shard", help="Execute PySCF Hessians for one shard_id in 0..N-1.")
     p_run.add_argument("--plan", required=True, type=Path, help="Path to gvpt2_plan.json.")
-    p_run.add_argument("--shard-id", required=True, type=int, help="Shard index (0..5).")
+    p_run.add_argument("--shard-id", required=True, type=int, help="Shard index (0..N-1).")
     p_run.add_argument("--output-dir", required=True, type=Path, help="Directory to write shard_<id>.json.")
     p_run.add_argument("--method", default=DEFAULT_GVPT2_METHOD)
     p_run.add_argument("--basis", default="def2-SVP")
@@ -1270,9 +1336,9 @@ def build_parser() -> argparse.ArgumentParser:
     p_run.add_argument("--solvent-name", default=None)
     p_run.add_argument("--threads", type=int, default=None, help="PySCF/OpenMP threads (defaults to OMP_NUM_THREADS or 4).")
 
-    p_agg = sub.add_parser("aggregate", help="Aggregate all 6 shards into gvpt2_shard_manifest.json.")
+    p_agg = sub.add_parser("aggregate", help="Aggregate all shards into gvpt2_shard_manifest.json.")
     p_agg.add_argument("--plan", required=True, type=Path, help="Path to gvpt2_plan.json.")
-    p_agg.add_argument("--shards-dir", required=True, type=Path, help="Directory containing shard_0.json..shard_5.json.")
+    p_agg.add_argument("--shards-dir", required=True, type=Path, help="Directory containing shard_0.json..shard_<N-1>.json.")
     p_agg.add_argument("--output-dir", required=True, type=Path, help="Directory for gvpt2_shard_manifest.json.")
     p_agg.add_argument("--fermi-delta-cm1", type=float, default=200.0)
     p_agg.add_argument("--fermi-martin-cm1", type=float, default=1.0)

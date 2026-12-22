@@ -12,7 +12,7 @@ single-substitution equations (Kraitchman 1953, Am. J. Phys. 21, 17-24;
 Gordy & Cook, Microwave Molecular Spectra, Ch. 13):
 
   - Moment of inertia conversion (CODATA 2018):
-      K = h / (8 * pi^2 * u * 1e-14) = 505379.04596 MHz * u * A^2
+      K = h / (8 * pi^2 * u * 1e-14) = 505379.009141 MHz * u * A^2
       I_alpha = K / B_alpha   (alpha in {a, b, c})
   - Planar second moments:
       P_a = 0.5 * (-I_a + I_b + I_c)
@@ -785,10 +785,10 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     if args.output_json is not None:
         args.output_json.parent.mkdir(parents=True, exist_ok=True)
-        args.output_json.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
+        args.output_json.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8", newline="\n")
     if args.output_md is not None:
         args.output_md.parent.mkdir(parents=True, exist_ok=True)
-        args.output_md.write_text(render_markdown(result), encoding="utf-8")
+        args.output_md.write_text(render_markdown(result), encoding="utf-8", newline="\n")
 
     print(json.dumps(result, indent=2))
     return 0

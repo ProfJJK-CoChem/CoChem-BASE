@@ -339,14 +339,14 @@ def test_gvpt2_6shard_partitioning_anharmonic_recovery_and_pending_guard(tmp_pat
         xyz_path=ethanol_xyz,
         output_dir=tmp_path / "plan_a",
         n_shards=6,
-        step_size=0.01,
+        step_size=0.04,
         write_xyz_files=True,
     )
     plan_b = gvpt2_shard_runner.build_gvpt2_plan(
         xyz_path=ethanol_xyz,
         output_dir=tmp_path / "plan_b",
         n_shards=6,
-        step_size=0.01,
+        step_size=0.04,
         write_xyz_files=False,
     )
     assert plan_a["n_shards"] == 6

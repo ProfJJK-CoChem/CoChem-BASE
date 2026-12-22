@@ -68,6 +68,9 @@ cochem_*_silo/
 *.cif
 !tests/**/*.xyz
 !examples/student_inputs/**/*.xyz
+!results/**/*.xyz
+!**/si_release_candidate*/**
+!**/m4_si_results/*.xyz
 *.egg-info/
 build/
 dist/

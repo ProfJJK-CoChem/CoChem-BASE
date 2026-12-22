@@ -25,6 +25,29 @@ import fact_ledger  # noqa: E402
 EMAIL_RE = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
 CU_ANUM_RE = re.compile(r"\bA\d{8}\b")
 FORBIDDEN_SUFFIXES = (".gbw", ".exe", ".dll", ".so", ".chk", ".tmp")
+REPO_ROOT = SCRIPTS_DIR.parent
+
+
+def resolve_matrix_version() -> str:
+    """Resolve the active CoChem research matrix version dynamically instead of hardcoding (`UX-40`)."""
+    candidates = [
+        REPO_ROOT / "targets" / "team_card.yaml",
+        REPO_ROOT / "pyproject.toml",
+        REPO_ROOT / "Method_Matrix.md",
+    ]
+    ver_re = re.compile(r"cochem-cure-research-matrix/(\d+\.\d+\.\d+)")
+    for cand in candidates:
+        if cand.is_file():
+            txt = cand.read_text(encoding="utf-8", errors="ignore")
+            m = ver_re.search(txt)
+            if m:
+                return f"cochem-cure-research-matrix/{m.group(1)}"
+    pyproject = REPO_ROOT / "pyproject.toml"
+    if pyproject.is_file():
+        m_pkg = re.search(r'^version\s*=\s*"([^"]+)"', pyproject.read_text(encoding="utf-8", errors="ignore"), re.M)
+        if m_pkg:
+            return f"cochem-cure-research-matrix/{m_pkg.group(1)}"
+    return "cochem-cure-research-matrix/1.3.0"
 
 
 def stage_release_candidate(team_id: str, results_dir: Path, fact_ledger_path: Path, out_dir: Path) -> dict[str, object]:
@@ -32,7 +55,9 @@ def stage_release_candidate(team_id: str, results_dir: Path, fact_ledger_path: P
         raise FileNotFoundError(f"Missing verified FactLedger JSON: {fact_ledger_path}")
     # Fail-closed cryptographic verification of FactLedger seal and all hashed on-disk artifacts
     verified_receipt = fact_ledger.verify_fact_ledger(fact_ledger_path)
-    verified_ledger_sha = str(verified_receipt["ledger_content_sha256"])
+    verified_ledger_content_sha = str(verified_receipt["ledger_content_sha256"])
+    fact_ledger_file_sha = hashlib.sha256(fact_ledger_path.read_bytes()).hexdigest()
+    matrix_version = resolve_matrix_version()
 
     out_dir.mkdir(parents=True, exist_ok=True)
     checksums: dict[str, str] = {}
@@ -54,18 +79,19 @@ def stage_release_candidate(team_id: str, results_dir: Path, fact_ledger_path: P
         checksums[rel] = hashlib.sha256(raw).hexdigest()
 
     sha_lines = [f"{digest}  {rel}" for rel, digest in sorted(checksums.items())]
-    (out_dir / "SHA256SUMS.txt").write_text("\n".join(sha_lines) + "\n", encoding="utf-8")
+    (out_dir / "SHA256SUMS.txt").write_text("\n".join(sha_lines) + "\n", encoding="utf-8", newline="\n")
 
     readme = (
         f"# CoChem FAIR Supporting Information Release Candidate — `{team_id.upper()}`\n\n"
         f"- **Home Institution:** Cumberland University (Dr. Joshua J. Klaassen)\n"
         f"- **CP-FTMW Collaborator:** Tennessee Tech University (Dr. Ranil M. Gurusinghe)\n"
-        f"- **Course / Matrix Alignment:** `CHEM312` · `cochem-cure-research-matrix/1.2.0` (`CELL-11`)\n"
-        f"- **FactLedger Content SHA-256 (Verified):** `{verified_ledger_sha}`\n"
+        f"- **Course / Matrix Alignment:** `CHEM312` · `{matrix_version}` (`CELL-11`)\n"
+        f"- **FactLedger Canonical Content SHA-256 (Verified):** `{verified_ledger_content_sha}`\n"
+        f"- **FactLedger On-Disk File SHA-256 (Matches SHA256SUMS.txt):** `{fact_ledger_file_sha}`\n"
         f"- **Audited Artifact Count:** `{len(checksums)}` zero-PII open-data files (`CC-BY-4.0` data / `Apache-2.0` scripts)\n"
         f"- **Downstream Pipeline Target:** Zenodo DataCite DOI (`10.5281/zenodo.*`) -> CoChem Zotero Group Library (`dataset` item + BetterBibTeX key)\n"
     )
-    (out_dir / "README_DATA_DICTIONARY.md").write_text(readme, encoding="utf-8")
+    (out_dir / "README_DATA_DICTIONARY.md").write_text(readme, encoding="utf-8", newline="\n")
 
     datacite = {
         "schema": "cochem.zenodo-zotero-candidate/1",
@@ -73,14 +99,17 @@ def stage_release_candidate(team_id: str, results_dir: Path, fact_ledger_path: P
         "created_at_utc": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "upload_type": "dataset",
         "license": "CC-BY-4.0",
+        "matrix_version": matrix_version,
         "home_institution": "Cumberland University",
         "collaborator_institution": "Tennessee Tech University",
         "fact_ledger_verified": True,
-        "fact_ledger_sha256": verified_ledger_sha,
+        "fact_ledger_sha256": verified_ledger_content_sha,
+        "fact_ledger_canonical_content_sha256": verified_ledger_content_sha,
+        "fact_ledger_file_sha256": fact_ledger_file_sha,
         "artifact_count": len(checksums),
         "betterbibtex_citekey_stub": f"klaassen2027_chem312_{team_id.lower()}_zenodo",
     }
-    (out_dir / "datacite_candidate.json").write_text(json.dumps(datacite, indent=2) + "\n", encoding="utf-8")
+    (out_dir / "datacite_candidate.json").write_text(json.dumps(datacite, indent=2) + "\n", encoding="utf-8", newline="\n")
     return datacite
 
 

@@ -121,6 +121,45 @@ def scrub_commit_registry_for_public_si(
     return public_doc
 
 
+def scrub_handoff_doc_for_public_si(handoff_doc: Mapping[str, Any]) -> dict[str, Any]:
+    """Scrub personal GitHub fork handles from staged handoff.json / handoff_manifest.json copies (POD2-09)."""
+    cleaned = json.loads(json.dumps(dict(handoff_doc)))
+    for top_k in ("repository", "default_repository", "repo", "repo_url"):
+        if top_k in cleaned and isinstance(cleaned[top_k], str):
+            val = cleaned[top_k].strip()
+            if not val.lower().startswith(("profjjk-cochem/", "https://github.com/profjjk-cochem/")):
+                cleaned[top_k] = "<SCRUBBED_PERSONAL_FORK>"
+    meta = cleaned.get("metadata")
+    if isinstance(meta, dict):
+        if isinstance(meta.get("team_forks"), Mapping):
+            meta["seats"] = sorted({_normalize_seat_label(str(k)) for k in meta["team_forks"].keys()})
+        meta.pop("team_forks", None)
+        meta.pop("pillar_owner_repositories", None)
+        records = meta.get("pillar_owner_records")
+        if isinstance(records, dict):
+            scrubbed_records: dict[str, dict[str, str]] = {}
+            for p_name, rec in sorted(records.items()):
+                if isinstance(rec, Mapping):
+                    sha_raw = str(rec.get("commit") or rec.get("sha") or "").strip().lower()
+                    if "@" in sha_raw:
+                        sha_raw = sha_raw.rsplit("@", 1)[1].strip().lower()
+                    entry: dict[str, str] = {}
+                    if sha_raw:
+                        entry["commit"] = sha_raw
+                    if rec.get("seat"):
+                        entry["seat"] = _normalize_seat_label(str(rec["seat"]))
+                    scrubbed_records[str(p_name)] = entry
+            meta["pillar_owner_records"] = scrubbed_records
+        commits = meta.get("pillar_owner_commits")
+        if isinstance(commits, dict):
+            for p_name, c_val in list(commits.items()):
+                if isinstance(c_val, str) and "@" in c_val:
+                    commits[p_name] = c_val.rsplit("@", 1)[1].strip().lower()
+        meta["personal_fork_handles_scrubbed"] = True
+    cleaned["personal_fork_handles_scrubbed"] = True
+    return cleaned
+
+
 def stage_release_candidate(
     team_id: str,
     results_dir: Path,
@@ -140,6 +179,7 @@ def stage_release_candidate(
     out_dir.mkdir(parents=True, exist_ok=True)
     checksums: dict[str, str] = {}
     discovered_registry: Path | None = commit_registry_path if (commit_registry_path and commit_registry_path.is_file()) else None
+    scrubbed_handoff_files: list[str] = []
 
     for fpath in sorted(results_dir.rglob("*")):
         if not fpath.is_file():
@@ -159,8 +199,21 @@ def stage_release_candidate(
             if EMAIL_RE.search(txt) or CU_ANUM_RE.search(txt):
                 raise ValueError(f"FERPA_SCRUB_BLOCKED: Student PII detected inside {fpath}")
         except UnicodeDecodeError:
-            pass
+            txt = None
         rel = fpath.relative_to(results_dir).as_posix()
+        # POD2-09: Scrub personal fork handles from any staged handoff.json / handoff_manifest.json copies
+        if fpath.name in ("handoff.json", "handoff_manifest.json") and txt is not None:
+            parsed_h = json.loads(txt)
+            if isinstance(parsed_h, Mapping):
+                scrubbed_h = scrub_handoff_doc_for_public_si(parsed_h)
+                pub_rel = f"{Path(rel).with_suffix('').as_posix()}_public.json"
+                pub_path = out_dir / pub_rel
+                pub_path.parent.mkdir(parents=True, exist_ok=True)
+                pub_bytes = (json.dumps(scrubbed_h, indent=2) + "\n").encode("utf-8")
+                pub_path.write_bytes(pub_bytes)
+                checksums[pub_rel] = hashlib.sha256(pub_bytes).hexdigest()
+                scrubbed_handoff_files.append(pub_rel)
+                continue
         checksums[rel] = hashlib.sha256(raw).hexdigest()
 
     # POD2-09: Emit scrubbed COMMIT_SHAS_REGISTRY_PUBLIC.json (TEAM_0X + SEAT_Y + 40-hex SHAs ONLY)
@@ -222,6 +275,8 @@ def stage_release_candidate(
         datacite["commit_registry_public_file"] = "COMMIT_SHAS_REGISTRY_PUBLIC.json"
         datacite["commit_registry_public_sha256"] = public_reg_sha
         datacite["seats"] = public_reg_seats
+    if scrubbed_handoff_files:
+        datacite["scrubbed_handoff_files"] = sorted(scrubbed_handoff_files)
     (out_dir / "datacite_candidate.json").write_text(json.dumps(datacite, indent=2) + "\n", encoding="utf-8", newline="\n")
     return datacite
 

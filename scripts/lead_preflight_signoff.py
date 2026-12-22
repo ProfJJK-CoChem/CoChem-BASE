@@ -361,6 +361,15 @@ def validate_four_fork_g1_rules(
                 f"(expected >= {min_required} across declared team_forks unless --seat-l-exemption is authorized)."
             )
 
+    seat_l_fork = declared_lower.get("L") or declared_lower.get("SEAT_L")
+    if not seat_l_exemption and seat_l_fork is not None:
+        if seat_l_fork not in set(pillar_repo_lows.values()):
+            raise ValueError(
+                f"MISSING_SEAT_L_FORK_COMMIT: When 4-fork team_forks is active and seat_l_signoff=True, "
+                f"at least one pillar commit must originate from Seat L's declared personal fork ({seat_l_fork!r}) "
+                "unless --seat-l-exemption is authorized."
+            )
+
 
 def validate_absent_seat_parity_paths(
     stage: Path,

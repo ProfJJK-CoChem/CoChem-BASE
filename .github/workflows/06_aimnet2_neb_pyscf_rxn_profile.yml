@@ -614,11 +614,38 @@ jobs:
                       rxn_export_states[st] = st_entry
 
           requested_dft_basis = os.environ["DFT_BASIS"].strip()
-          basis_downgrade = requested_dft_basis.lower() in {"def2-svp", "def2-tzvp", "def2-tzvpd"}
-          downgrade_reason = (
-              f"dft_basis={requested_dft_basis} (< default def2-TZVPP/def2-TZVPPD; teaching-tier downgrade)"
-              if basis_downgrade
-              else None
+          resolved_state_basis = next(
+              (
+                  str(st.get("dft", {}).get("basis") or "").strip()
+                  for st in (results_data.get("states") or {}).values()
+                  if isinstance(st, dict) and isinstance(st.get("dft"), dict) and st["dft"].get("basis")
+              ),
+              None,
+          )
+          effective_dft_basis = (
+              str(results_data.get("dft_basis") or results_data.get("basis") or resolved_state_basis or requested_dft_basis).strip()
+          )
+          eff_low = effective_dft_basis.lower().replace("_", "-")
+          req_low = requested_dft_basis.lower().replace("_", "-")
+          is_diffuse_eff = (
+              eff_low.endswith("d")
+              or eff_low.startswith(("aug-", "ma-", "jun-", "jul-", "may-"))
+              or "+" in eff_low
+          )
+          anion_lacks_diffuse = (charge < 0) and (not is_diffuse_eff)
+          small_basis = req_low in {"def2-svp", "def2-tzvp", "def2-tzvpd"} or eff_low in {"def2-svp", "def2-tzvp", "def2-tzvpd"}
+          basis_downgrade = bool(results_data.get("basis_downgrade", False)) or small_basis or anion_lacks_diffuse
+          downgrade_reasons: list[str] = []
+          if small_basis:
+              downgrade_reasons.append(
+                  f"dft_basis={effective_dft_basis} (< default def2-TZVPP/def2-TZVPPD; teaching-tier downgrade)"
+              )
+          if anion_lacks_diffuse:
+              downgrade_reasons.append(
+                  f"anion (charge={charge}) resolved non-diffuse basis={effective_dft_basis} (requires diffuse functions e.g. def2-TZVPPD)"
+              )
+          downgrade_reason = "; ".join(downgrade_reasons) if downgrade_reasons else (
+              str(results_data.get("downgrade_reason")) if results_data.get("downgrade_reason") else None
           )
           gate_overridden = (
               os.environ.get("ALLOW_UNCONVERGED_DFT", "false").strip().lower() == "true"

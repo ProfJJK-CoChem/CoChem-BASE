@@ -137,16 +137,21 @@ def build_purity_card(
 
     iso_verified: bool | None = None
     observed_delta: float | None = None
+    iso_verification_state = "NOT_MEASURED"
     if effective_variant == "d2o_control" and card_kind == "purity_card_2":
         if isotopologue_mz is not None:
             observed_delta = round(isotopologue_mz - parent_mz, 3)
             iso_verified = abs(observed_delta - 0.0) <= 0.25
+            iso_verification_state = "MEASURED_D2O_CONTROL_PASS" if iso_verified else "MEASURED_D2O_CONTROL_FAIL"
         else:
+            # Zero fabrication (OWN-118): never claim verified=True when no m/z measurement was supplied
             observed_delta = None
-            iso_verified = True
+            iso_verified = None
+            iso_verification_state = "NOT_APPLICABLE_D2O_CONTROL"
     elif isotopologue_mz is not None and expected_delta_da is not None:
         observed_delta = round(isotopologue_mz - parent_mz, 3)
         iso_verified = abs(observed_delta - float(expected_delta_da)) <= 0.25
+        iso_verification_state = "MEASURED_SHIFT_PASS" if iso_verified else "MEASURED_SHIFT_FAIL"
 
     payload: dict[str, object] = {
         "schema": SCHEMA,
@@ -174,13 +179,16 @@ def build_purity_card(
             "isotopologue_ion_mz": round(isotopologue_mz, 3) if isotopologue_mz is not None else None,
             "observed_delta_mz": observed_delta,
             "isotopologue_shift_verified": iso_verified,
+            "isotopologue_verification_state": iso_verification_state,
             "d2o_control_mode": bool(effective_variant == "d2o_control"),
         },
     }
     if effective_variant == "d2o_control":
         payload["d2o_control_note"] = (
-            "Parent cyclic carbonate has deuterium_count=0 (no exchangeable H); Purity Card 2 verifies "
-            "D2O exchange control (expected_delta_da=0, residual O-D / carbonyl shift, and natural-abundance 13C M+1/M)."
+            "Parent cyclic carbonate has deuterium_count=0 (no exchangeable H); Purity Card 2 operates in "
+            "d2o_control mode (expected_delta_da=0). When --isotopologue-mz is omitted, isotopologue_shift_verified "
+            "remains null (NOT_APPLICABLE_D2O_CONTROL); optional bench checks record residual O-D / carbonyl shift "
+            "and natural-abundance 13C M+1/M."
         )
     if target_card_path is not None:
         payload["target_card_sha256"] = target_card_sha256

@@ -19,6 +19,11 @@ on:
         default: auto
         type: choice
         options: [auto, H2O, CO2, D2O]
+      masses_json:
+        description: Optional path to per-atom isotope masses JSON (mandatory when partner_id=D2O or deuterated monomer)
+        required: false
+        default: ''
+        type: string
       charge:
         description: Total dimer charge (-2, -1, 0, 1, 2)
         required: true
@@ -111,6 +116,7 @@ jobs:
       XYZ: ${{ inputs.xyz }}
       MONOMER_A_ATOMS: ${{ inputs.monomer_a_atoms }}
       PARTNER_ID: ${{ inputs.partner_id }}
+      MASSES_JSON: ${{ inputs.masses_json }}
       CHARGE: ${{ inputs.charge }}
       MULTIPLICITY: ${{ inputs.multiplicity }}
       MONOMER_A_CHARGE: ${{ inputs.monomer_a_charge }}
@@ -145,6 +151,7 @@ jobs:
             echo "| :--- | :--- |"
             echo "| \`xyz\` | \`$XYZ\` |"
             echo "| \`monomer_a_atoms\` / \`partner_id\` | \`$MONOMER_A_ATOMS\` / \`$PARTNER_ID\` |"
+            echo "| \`masses_json\` | \`${MASSES_JSON:-none}\` |"
             echo "| \`charge\` / \`multiplicity\` | \`$CHARGE\` / \`$MULTIPLICITY\` |"
             echo "| \`monomer_a (Q/M)\` / \`monomer_b (Q/M)\` | \`$MONOMER_A_CHARGE/$MONOMER_A_MULTIPLICITY\` / \`$MONOMER_B_CHARGE/$MONOMER_B_MULTIPLICITY\` |"
             echo "| \`opt_method\` / \`opt_basis\` | \`$OPT_METHOD\` / \`$OPT_BASIS\` |"
@@ -221,6 +228,10 @@ jobs:
       - name: Run CREST --nci conformer planning and emit parallel matrix
         id: plan
         run: |
+          extra_mass_flags=()
+          if [ -n "${MASSES_JSON:-}" ]; then
+            extra_mass_flags=(--masses-json "$MASSES_JSON")
+          fi
           python scripts/nci_bsse_ops.py --plan-crest \
             --xyz "$XYZ" \
             --monomer-a-atoms "$MONOMER_A_ATOMS" \
@@ -235,7 +246,8 @@ jobs:
             --work-dir "$RUNNER_TEMP/nci_work" \
             --output-dir "$RUNNER_TEMP/nci_plan" \
             --cores 2 \
-            --github-output "$GITHUB_OUTPUT"
+            --github-output "$GITHUB_OUTPUT" \
+            "${extra_mass_flags[@]}"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: nci-plan-${{ github.run_id }}-${{ github.run_attempt }}

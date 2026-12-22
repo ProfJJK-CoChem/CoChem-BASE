@@ -226,6 +226,20 @@ def test_pod6_signoff_empty_team_forks_omission_4fork_g1_pii_ai_log_parity_and_s
             team_forks=forks_str,
             out_dir=tmp_path / "out_dup_fork",
         )
+    # Reject missing Seat L fork commit when 4-fork team_forks is active without exemption
+    with pytest.raises(ValueError, match="MISSING_SEAT_L_FORK_COMMIT"):
+        lead_preflight_signoff.signoff_weekly_bundle(
+            team_id="TEAM_01",
+            week_id="W03",
+            target_card_path=t1_card,
+            bundle_zip_path=z_fork,
+            pillar_commits={
+                "PILLAR-5-COMPUTATIONAL": f"alice/CoChem-BASE@{'a' * 40}",
+                "PILLAR-8-PROVENANCE-ARCHIVAL": f"bob/CoChem-BASE@{'b' * 40}",
+            },
+            team_forks=forks_str,
+            out_dir=tmp_path / "out_missing_seat_l",
+        )
     # Reject undeclared bundle repository
     z_bad_bundle_repo = _make_monomer_bundle(
         tmp_path,
@@ -316,7 +330,26 @@ def test_pod4_03_purity_card2_d2o_control_for_teams_04_05_and_strict_for_deutera
     assert d4["card_variant"] == "d2o_control"
     assert d4["analytical_purity"]["expected_delta_da"] == 0
     assert d4["analytical_purity"]["isotopologue_ion_mz"] is None
+    assert d4["analytical_purity"]["isotopologue_shift_verified"] is None
+    assert d4["analytical_purity"]["isotopologue_verification_state"] == "NOT_APPLICABLE_D2O_CONTROL"
     assert d4["analytical_purity"]["d2o_control_mode"] is True
+
+    # When measured --isotopologue-mz matching expected_delta_da=0 IS provided, verification becomes True
+    d4_meas = purity_efactor_card.build_purity_card(
+        team_id="TEAM_04",
+        card_kind="purity_card_2",
+        product_mass_g=0.40,
+        total_input_mass_g=1.20,
+        gcms_purity_pct=99.1,
+        gcms_site="CU",
+        solvent_lock="HPLC_MeOH",
+        water_ppm=22.0,
+        parent_mz=88.02,
+        isotopologue_mz=88.02,
+        target_card_path=REPO_ROOT / "targets" / "TEAM_04_TargetCard.json",
+    )
+    assert d4_meas["analytical_purity"]["isotopologue_shift_verified"] is True
+    assert d4_meas["analytical_purity"]["isotopologue_verification_state"] == "MEASURED_D2O_CONTROL_PASS"
 
     # Explicit --card-variant d2o_control works for TEAM_05 even without --target-card
     out5 = tmp_path / "t5_pc2.json"
@@ -397,6 +430,35 @@ def test_pod1_08_pod5_05_pod5_17_kraitchman_multisub_near_axis_zpve_and_planar_g
     )
     assert diag["kraitchman_single_sub_valid"] is False
     assert "r0/rm" in str(diag["multi_substitution_recommendation"])
+
+    # 3b. Single-atom 16O -> 18O substitution (dm = 2.004245 u) MUST PASS with kraitchman_single_sub_valid == True!
+    m_o16 = np.array([12.0, 15.99491461957, 15.99491461957, 1.007825, 18.998403], dtype=np.float64)
+    c_o16 = np.array(
+        [[0.0, 0.0, 0.0], [1.4, 0.1, -0.4], [-1.3, -0.2, 0.5], [0.05, 1.25, 0.95], [0.2, -1.1, 1.85]],
+        dtype=np.float64,
+    )
+    com_o0 = np.sum(m_o16[:, None] * c_o16, axis=0) / np.sum(m_o16)
+    rc_o0 = c_o16 - com_o0
+    in_o0 = sum(m * (float(np.dot(r, r)) * np.eye(3) - np.outer(r, r)) for m, r in zip(m_o16, rc_o0))
+    ev_o0, _ = np.linalg.eigh(in_o0)
+    abc_o0 = tuple(float(kraitchman_rs.ROT_CONST_CONVERSION_MHZ_AMU_A2 / v) for v in ev_o0)
+    dm_o18 = 17.99915961286 - 15.99491461957  # +2.004245 u
+    m_o18 = m_o16.copy()
+    m_o18[1] += dm_o18
+    com_o1 = np.sum(m_o18[:, None] * c_o16, axis=0) / np.sum(m_o18)
+    rc_o1 = c_o16 - com_o1
+    in_o1 = sum(m * (float(np.dot(r, r)) * np.eye(3) - np.outer(r, r)) for m, r in zip(m_o18, rc_o1))
+    ev_o1, _ = np.linalg.eigh(in_o1)
+    abc_o1 = tuple(float(kraitchman_rs.ROT_CONST_CONVERSION_MHZ_AMU_A2 / v) for v in ev_o1)
+    res_o18 = kraitchman_rs.compute_kraitchman_rs(
+        parent_abc_mhz=abc_o0,
+        iso_abc_mhz=abc_o1,
+        delta_mass_amu=dm_o18,
+        parent_mass_amu=float(np.sum(m_o16)),
+        label="EC_18O_carbonyl",
+    )
+    assert res_o18["kraitchman_single_sub_valid"] is True
+    assert res_o18["any_imaginary_coordinate"] is False
 
     # 4. Non-planar parent (|Delta_parent| >= 0.5 u*A^2) requesting planar falls back to 3D nonplanar + near-axis & H/D caveat
     masses = np.array([12.0, 15.994915, 15.994915, 1.007825, 18.998403], dtype=np.float64)
@@ -617,6 +679,8 @@ def test_pod5_07_pod5_12_pod5_14_nci_bsse_nozzle_temp_d2o_masses_and_downgrade(t
     cands = {c["conformer_index"]: c for c in bsse_out["dimer_conformer_refinement"]["candidates"]}
     assert "boltzmann_weight_2K" not in cands[1]
     assert cands[2]["relaxes_in_ar"] is True
+    assert cands[2]["energy_gap_below_400cm1_ar_relaxation_candidate"] is True
+    assert cands[2]["ar_relaxation_caveat"] == "barrier_height_not_computed_energy_gap_proxy"
 
 
 def test_pod5_13_pod1_20_spcat_pickett_sign_codes_no_alias_and_default_2k(tmp_path: Path) -> None:
@@ -744,19 +808,41 @@ def test_pod2_09_stage_si_scrubs_personal_fork_handles(tmp_path: Path) -> None:
         },
     }
     (res_dir / "COMMIT_SHAS_REGISTRY.json").write_text(json.dumps(raw_reg, indent=2) + "\n", encoding="utf-8", newline="\n")
+    (res_dir / "handoff.json").write_text(
+        json.dumps(
+            {
+                "schema": "cochem.student-handoff/2",
+                "repository": "alice_personal/CoChem-BASE",
+                "metadata": {
+                    "team_id": "TEAM_03",
+                    "team_forks": raw_reg["team_forks"],
+                    "pillar_owner_repositories": {"PILLAR-5-COMPUTATIONAL": "alice_personal/CoChem-BASE"},
+                    "pillar_owner_records": raw_reg["pillars"],
+                },
+            },
+            indent=2,
+        )
+        + "\n",
+        encoding="utf-8",
+        newline="\n",
+    )
 
     si_out = res_dir / "si_release_candidate"
     dc = stage_si_archive_candidate.stage_release_candidate("TEAM_03", res_dir, fl_path, si_out)
     assert dc["personal_fork_handles_scrubbed"] is True
     pub_reg_path = si_out / "COMMIT_SHAS_REGISTRY_PUBLIC.json"
+    pub_handoff_path = si_out / "handoff_public.json"
     assert pub_reg_path.is_file()
+    assert pub_handoff_path.is_file()
     pub_reg_text = pub_reg_path.read_text(encoding="utf-8")
+    pub_handoff_text = pub_handoff_path.read_text(encoding="utf-8")
     readme_text = (si_out / "README_DATA_DICTIONARY.md").read_text(encoding="utf-8")
     dc_text = (si_out / "datacite_candidate.json").read_text(encoding="utf-8")
     sums_text = (si_out / "SHA256SUMS.txt").read_text(encoding="utf-8")
 
     for leaked in ("alice_personal", "bob_handle", "lead_student", "carol_dev"):
         assert leaked not in pub_reg_text
+        assert leaked not in pub_handoff_text
         assert leaked not in readme_text
         assert leaked not in dc_text
         assert leaked not in sums_text
@@ -767,6 +853,8 @@ def test_pod2_09_stage_si_scrubs_personal_fork_handles(tmp_path: Path) -> None:
     assert pub_reg["pillars"]["PILLAR-5-COMPUTATIONAL"] == {"commit": "a" * 40, "seat": "SEAT_A"}
     assert "COMMIT_SHAS_REGISTRY_PUBLIC.json" in sums_text
     assert "COMMIT_SHAS_REGISTRY.json" not in sums_text
+    assert "handoff_public.json" in sums_text
+    assert "  handoff.json" not in sums_text
 
 
 def test_pod5_target_cards_and_workflows_phase_c_invariants() -> None:
@@ -827,11 +915,17 @@ def test_pod5_target_cards_and_workflows_phase_c_invariants() -> None:
                     assert (step.get("with") or {}).get("retention-days") == 90, f"{wfn} upload missing retention-days: 90"
         assert upload_count >= 1
 
+    wf04_doc = yaml.safe_load((REPO_ROOT / ".github" / "workflows" / "04_crest_nci_dimer_bsse.yml").read_text(encoding="utf-8"))
+    wf04_in = wf04_doc.get("on", wf04_doc.get(True))["workflow_dispatch"]["inputs"]
+    assert "masses_json" in wf04_in
+    wf04_txt = (REPO_ROOT / ".github" / "workflows" / "04_crest_nci_dimer_bsse.yml").read_text(encoding="utf-8")
+    assert "--masses-json" in wf04_txt
+
     wf05 = (REPO_ROOT / ".github" / "workflows" / "05_gvpt2_6shard_anharmonic.yml").read_text(encoding="utf-8")
     assert "basis_downgrade" in wf05 and "downgrade_reason" in wf05
     wf06 = (REPO_ROOT / ".github" / "workflows" / "06_aimnet2_neb_pyscf_rxn_profile.yml").read_text(encoding="utf-8")
     assert wf06.count("# COORDINATOR_DUAL_SHA_PIN") == 3
-    assert "gate_overridden" in wf06 and "basis_downgrade" in wf06 and "downgrade_reason" in wf06
+    assert "gate_overridden" in wf06 and "basis_downgrade" in wf06 and "downgrade_reason" in wf06 and "anion_lacks_diffuse" in wf06
     wf07_doc = yaml.safe_load((REPO_ROOT / ".github" / "workflows" / "07_spcat_8_18ghz_prediction.yml").read_text(encoding="utf-8"))
     wf07_in = wf07_doc.get("on", wf07_doc.get(True))["workflow_dispatch"]["inputs"]
     for k in ("dj_khz", "djk_khz", "dk_khz", "delta_j_khz", "delta_k_khz", "d1_khz", "d2_khz"):

@@ -726,7 +726,8 @@ def aggregate_nci_shards(
         "delta_e_bind_cp_298K": avg_bind_nozzle if abs(t_nozzle - 298.15) < 0.5 else None,
         "rotational_temp_note": (
             "Conformer populations are Boltzmann-weighted at nozzle/reservoir temperature T_nozzle "
-            "(conformers separated by barriers < 400 cm^-1 / 1.144 kcal/mol relax in Ar expansion); "
+            "(conformers with energy gap < 400 cm^-1 / 1.144 kcal/mol are flagged as Ar-relaxation candidates "
+            "using an energy-gap proxy — true Ar relaxation depends on interconversion barrier height); "
             "2.0 K is reserved strictly for SPCAT rotational partition function Q_rot."
         ),
     }
@@ -736,12 +737,15 @@ def aggregate_nci_shards(
         e_r = float(r["delta_g_298_hartree"] if r.get("delta_g_298_hartree") is not None else r["dft_energy_hartree"])
         rel_kcal = max(0.0, (e_r - winner_e_ref) * HARTREE_TO_KCAL_MOL)
         w_nozzle = float(r.get(nozzle_weight_key, 0.0))
+        gap_below_400 = bool(rel_kcal > 0.0 and rel_kcal < AR_RELAXATION_BARRIER_KCAL_MOL)
         row_d: dict[str, Any] = {
             "conformer_index": int(r["conformer_index"]),
             "energy_hartree": float(r["dft_energy_hartree"]),
             "g_298_hartree": r.get("delta_g_298_hartree"),
             "rel_energy_kcal_mol": round(rel_kcal, 4),
-            "relaxes_in_ar": bool(rel_kcal > 0.0 and rel_kcal < AR_RELAXATION_BARRIER_KCAL_MOL),
+            "relaxes_in_ar": gap_below_400,
+            "energy_gap_below_400cm1_ar_relaxation_candidate": gap_below_400,
+            "ar_relaxation_caveat": "barrier_height_not_computed_energy_gap_proxy",
             "n_imaginary_modes": r.get("n_imaginary_modes"),
             "degeneracy_g": int(r.get("degeneracy_g", 1)),
             "nozzle_temp_k": t_nozzle,

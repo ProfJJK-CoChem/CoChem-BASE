@@ -67,7 +67,10 @@ ROT_CONST_CONVERSION_MHZ_AMU_A2 = PLANCK_H_J_S / (8.0 * (math.pi ** 2) * ATOMIC_
 COSTAIN_CONSTANT_A2 = 0.0015
 SYMMETRIC_TOP_REL_TOL = 1.0e-4
 ZERO_NOISE_TOL_A2 = 1.0e-12
-SINGLE_SUB_MAX_DELTA_M_AMU = 1.1
+# Single-atom isotopic mass-shift ceiling (u): accommodates H->D (~1.006 u), 12C->13C (~1.003 u),
+# 14N->15N (~0.997 u), 16O->18O (~2.004 u), 32S->34S (~1.996 u), and 35Cl->37Cl (~1.997 u),
+# while rejecting multi-atom substitutions such as d4-EC (4.025 u).
+SINGLE_SUB_MAX_DELTA_M_AMU = 2.15
 NEAR_AXIS_WARNING_THRESHOLD_A = 0.15
 PLANAR_INERTIAL_DEFECT_TOL_AMU_A2 = 0.5
 HD_DELTA_M_AMU = 1.00627674587
@@ -353,14 +356,16 @@ def compute_kraitchman_rs(
     if n_sub < 1:
         raise ValueError(f"n_substituted must be >= 1, got {n_substituted}.")
 
-    # POD1-08 / POD5-05: Fail closed on multi-atom substitution (delta_m > 1.1 u or n_substituted > 1, e.g. d4-EC 4.025 u)
+    # POD1-08 / POD5-05: Fail closed on multi-atom substitution (|delta_m| > 2.15 u or n_substituted > 1, e.g. d4-EC 4.025 u)
+    # Single-atom substitutions up to ~2 u (H->D 1.006 u, 13C 1.003 u, 15N 0.997 u, 18O 2.004 u, 34S 1.996 u, 37Cl 1.997 u) pass.
     is_multi_sub = (abs(dm) > SINGLE_SUB_MAX_DELTA_M_AMU) or (n_sub > 1)
     multi_sub_recommendation: str | None = None
     if is_multi_sub:
         multi_sub_recommendation = (
             "Kraitchman single-substitution equations are invalid for multi-atom substitutions "
-            "(|delta_m| > 1.1 u or n_substituted > 1, e.g., d4-EC 4.025 u). Use an r0/rm least-squares "
-            "structure fit for multi-substituted species or singly substituted DCOOR / natural-abundance 13C / 18O isotopologues."
+            f"(|delta_m| > {SINGLE_SUB_MAX_DELTA_M_AMU:.2f} u or n_substituted > 1, e.g., d4-EC 4.025 u). "
+            "Use an r0/rm least-squares structure fit for multi-substituted species or singly substituted "
+            "DCOOR / natural-abundance 13C / 18O isotopologues."
         )
         if not allow_multi_sub_diagnostic:
             raise ValueError(
@@ -770,7 +775,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--parent-mass-amu", type=float, default=None, help="Parent molecular mass M in amu.")
     p.add_argument("--delta-mass-amu", type=float, default=None, help="Isotopic mass shift Delta_m = m_iso - m_parent in amu (e.g., 1.006277 for H->D).")
     p.add_argument("--n-substituted", type=int, default=1, help="Number of simultaneously substituted atoms (Kraitchman requires 1; >1 fails closed unless --allow-multi-sub-diagnostic).")
-    p.add_argument("--allow-multi-sub-diagnostic", action="store_true", help="Permit diagnostic evaluation when |delta_m| > 1.1 u or n_substituted > 1 (stamps kraitchman_single_sub_valid=false).")
+    p.add_argument("--allow-multi-sub-diagnostic", action="store_true", help="Permit diagnostic evaluation when |delta_m| > 2.15 u or n_substituted > 1 (stamps kraitchman_single_sub_valid=false).")
     p.add_argument("--reduced-mass-amu", type=float, default=None, help="Optional explicit Kraitchman reduced mass mu in amu.")
     p.add_argument(
         "--mode",

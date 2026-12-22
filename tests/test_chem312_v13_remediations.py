@@ -518,7 +518,7 @@ def test_lead_preflight_signoff_h2o_co2_4fork_and_ai_log_guard(tmp_path: Path) -
             bundle_zip_path=z_in,
             pillar_commits={
                 "PILLAR-5-COMPUTATIONAL": f"alice/CoChem-BASE@{'a' * 40}",
-                "PILLAR-8-PROVENANCE-ARCHIVAL": f"bob/CoChem-BASE@{'b' * 40}",
+                "PILLAR-8-PROVENANCE-ARCHIVAL": f"lead/CoChem-BASE@{'b' * 40}",
             },
             team_forks="L=lead/CoChem-BASE,A=alice/CoChem-BASE,B=bob/CoChem-BASE,C=carol/CoChem-BASE",
             out_dir=tmp_path / f"out_{partner}",
@@ -535,7 +535,7 @@ def test_lead_preflight_signoff_h2o_co2_4fork_and_ai_log_guard(tmp_path: Path) -
             assert hj["metadata"]["team_forks"]["A"] == "alice/CoChem-BASE"
             assert hj["metadata"]["pillar_owner_repositories"]["PILLAR-5-COMPUTATIONAL"] == "alice/CoChem-BASE"
             assert reg["fork_protocol"] == "4_fork_2a"
-            assert reg["pillars"]["PILLAR-8-PROVENANCE-ARCHIVAL"]["repository"] == "bob/CoChem-BASE"
+            assert reg["pillars"]["PILLAR-8-PROVENANCE-ARCHIVAL"]["repository"] == "lead/CoChem-BASE"
             assert b"\r\n" not in zf.read("COMMIT_SHAS_REGISTRY.json")
 
     # Ambiguous TEAM_04 H2O/D2O (both C3H6O4) fails closed without --partner-id, passes with --partner-id D2O

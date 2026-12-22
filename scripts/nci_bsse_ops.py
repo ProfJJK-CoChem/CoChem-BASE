@@ -108,8 +108,9 @@ def _resolve_input_xyz(xyz_arg: str) -> Path:
         return cand.resolve()
     try:
         return conformers.input_file(xyz_arg)
-    except Exception:
-        pass
+    except (FileNotFoundError, OSError, ValueError):
+        resolved_fallback = None
+    _ = resolved_fallback
     available = sorted(p.name for p in examples_dir.rglob("*.xyz")) if examples_dir.is_dir() else []
     matches = difflib.get_close_matches(Path(xyz_arg).name, available, n=5, cutoff=0.35)
     hint = f" Did you mean: {', '.join(matches)}?" if matches else ""

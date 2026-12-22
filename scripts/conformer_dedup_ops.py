@@ -721,8 +721,8 @@ def compute_ir_intensities_km_mol(
                     "frequencies_cm1": freqs_cm1,
                     "ir_intensity_method": "pyscf_analytic_dipder",
                 }
-    except Exception:
-        pass
+    except (AttributeError, NotImplementedError, RuntimeError, TypeError, ValueError):
+        dip_deb_ang = None
 
     # 2. Central finite-difference dipole derivative along mass-weighted normal modes (exact, universal)
     eq_coords_ang = np.asarray(mol.atom_coords(unit="Angstrom"), dtype=np.float64)

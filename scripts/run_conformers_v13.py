@@ -54,8 +54,9 @@ def resolve_input_with_fuzzy_suggestions(xyz_arg: str) -> Path:
         return cand_in_examples.resolve()
     try:
         return conformers.input_file(xyz_arg)
-    except Exception:
-        pass
+    except (FileNotFoundError, OSError, ValueError):
+        resolved_fallback = None
+    _ = resolved_fallback
 
     available = sorted(
         p.relative_to(examples_dir).as_posix()

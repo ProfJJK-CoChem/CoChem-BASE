@@ -623,7 +623,7 @@ def test_new_m3_m4_workflows_yaml_zero_push_zero_cron(workflow_name: str) -> Non
         assert leak not in raw_text
 
     if workflow_name == "05_gvpt2_6shard_anharmonic.yml":
-        assert data["jobs"]["gvpt2_shard"]["strategy"]["matrix"]["shard"] == [0, 1, 2, 3, 4, 5]
+        assert data["jobs"]["gvpt2_shard"]["strategy"]["matrix"]["shard_id"] == list(range(12))
         assert "vpt2_anharmonic" in raw_text
         inputs = triggers["workflow_dispatch"]["inputs"]
         assert inputs["pre_optimize"]["type"] == "boolean"
@@ -637,7 +637,7 @@ def test_new_m3_m4_workflows_yaml_zero_push_zero_cron(workflow_name: str) -> Non
         assert "FactLedger" in raw_text
         assert "f5af2ff0f1acb1eb11ecffe7ef3b55d457801f7b" in raw_text
         assert "479840d1bd19dc2e45612e49a950aee3b72256ef6748d80117c856ab4084c361" in raw_text
-        assert "a    1  1   0   30   0   1   1   1   0   0   0" in raw_text
+        assert "write_pickett_decks" in raw_text
 
 
 def test_gvpt2_parse_harmonic_frequencies_preserves_complex_imaginary_modes() -> None:

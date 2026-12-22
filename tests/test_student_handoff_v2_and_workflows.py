@@ -13,7 +13,17 @@ import pytest
 import yaml
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-RUNNER_SRC = REPO_ROOT.parent / "cochem_workstation_job_runner" / "src"
+RUNNER_SRC = next(
+    (
+        cand
+        for cand in (
+            REPO_ROOT.parent / "cochem_workstation_job_runner" / "src",
+            Path(r"D:\__CoChem\GitHub-Repo\cochem_workstation_job_runner\src"),
+        )
+        if cand.is_dir()
+    ),
+    REPO_ROOT.parent / "cochem_workstation_job_runner" / "src",
+)
 PILOT_V1_ETHANOL_ZIP = Path(
     r"C:\Users\ansac\Documents\Codex\2026-11-20\in\outputs\CoChem-ethanol-44929944530-1.zip"
 )
@@ -470,7 +480,7 @@ def test_p8_student_qualification_fixes_devcontainer_workflows_and_examples() ->
     assert "6eade693af" not in wf06_raw
     assert wf06_inputs["input_dir"]["default"] == "examples/student_inputs/chem312_team4_rxn"
     assert wf06_inputs["dft_basis"]["default"] == "def2-TZVPP"
-    assert wf06_inputs["stage"]["default"] == "all"
+    assert wf06_inputs["stage"]["default"] == "mlff"
     assert wf06_inputs["target_continuation"]["default"] == "workstation"
     team4_dir = REPO_ROOT / "examples" / "student_inputs" / "chem312_team4_rxn"
     for fname in ("R.xyz", "Int_tet.xyz", "P.xyz", "TS1.xyz", "TS2.xyz", "reactant.xyz", "product.xyz"):
@@ -508,9 +518,10 @@ def test_qa_r2_rxn_profile_2endpoint_workstation_default_seal_and_vdw_guide(tmp_
     assert "5aee52b4580d7a796645e51cc6c55fe3130eb205" in wf06_raw
     assert 'for required in ("R.xyz", "Int_tet.xyz", "P.xyz")' not in wf06_raw
 
-    steps = {step.get("name"): step.get("run", "") for step in wf06["jobs"]["rxn_profile"]["steps"]}
-    stage_script = _extract_heredoc_py(steps["Stage normalized reaction-profile inputs"])
-    seal_script = _extract_heredoc_py(steps["Seal and verify cochem.student-handoff/2 reaction profile bundle"])
+    stage_steps = {step.get("name"): step.get("run", "") for step in wf06["jobs"]["mlff_saddle_gate"]["steps"]}
+    seal_steps = {step.get("name"): step.get("run", "") for step in wf06["jobs"]["aggregate_and_seal"]["steps"]}
+    stage_script = _extract_heredoc_py(stage_steps["Stage normalized reaction-profile inputs"])
+    seal_script = _extract_heredoc_py(seal_steps["Seal and verify cochem.student-handoff/2 reaction profile bundle"])
 
     # Real 5-atom anionic CHF2O- (HCOF + F-, Q=-1, M=1, 34e even) 2-endpoint folder (NO Int_tet.xyz)
     chf2o_r = (
@@ -683,7 +694,7 @@ def test_qa_r3_rxn_profile_auto_input_name_derivation_and_override(tmp_path: Pat
     assert wf06_inputs["input_name"]["required"] is False
     assert wf06_inputs["target_continuation"]["default"] == "workstation"
 
-    steps = {step.get("name"): step.get("run", "") for step in wf06["jobs"]["rxn_profile"]["steps"]}
+    steps = {step.get("name"): step.get("run", "") for step in wf06["jobs"]["aggregate_and_seal"]["steps"]}
     seal_script = _extract_heredoc_py(steps["Seal and verify cochem.student-handoff/2 reaction profile bundle"])
 
     chf2o_r = (

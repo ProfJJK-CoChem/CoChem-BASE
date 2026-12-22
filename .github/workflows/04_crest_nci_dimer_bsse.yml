@@ -1,18 +1,24 @@
-name: CHEM 312 Week 10/11 NCI Dimer & Counterpoise BSSE (CREST --nci + PySCF)
+name: CHEM 312 Week 10/11 NCI Dimer & Counterpoise BSSE (CREST --nci + Parallel PySCF)
 
 on:
   workflow_dispatch:
     inputs:
       xyz:
-        description: Dimer starting XYZ filename from examples/student_inputs/
+        description: Dimer starting XYZ filename in examples/student_inputs/
         required: true
         default: water_dimer.xyz
         type: string
       monomer_a_atoms:
-        description: Number of leading atoms belonging to monomer A (remainder forms monomer B)
+        description: Leading atom count for monomer A (remainder forms monomer B)
         required: true
         default: '3'
         type: string
+      partner_id:
+        description: Complexation partner tag (auto-detects H2O, CO2, D2O from monomer B)
+        required: false
+        default: auto
+        type: choice
+        options: [auto, H2O, CO2, D2O]
       charge:
         description: Total dimer charge (-2, -1, 0, 1, 2)
         required: true
@@ -32,7 +38,7 @@ on:
         type: choice
         options: ['-2', '-1', '0', '1', '2']
       monomer_a_multiplicity:
-        description: Spin multiplicity of monomer A (1, 2, 3; real spin=mult-1 propagated to CP legs)
+        description: Spin multiplicity of monomer A (1, 2, 3)
         required: true
         default: '1'
         type: choice
@@ -44,42 +50,42 @@ on:
         type: choice
         options: ['-2', '-1', '0', '1', '2']
       monomer_b_multiplicity:
-        description: Spin multiplicity of monomer B (1, 2, 3; real spin=mult-1 propagated to CP legs)
+        description: Spin multiplicity of monomer B (1, 2, 3)
         required: true
         default: '1'
         type: choice
         options: ['1', '2', '3']
       method:
-        description: CPU PySCF DFT method for 5-leg counterpoise BSSE + monomer deformation (Method Matrix v4 default wB97M-V)
+        description: PySCF DFT method for 5-leg counterpoise BSSE (default wB97M-V)
         required: true
         default: wB97M-V
         type: choice
         options: [wB97M-V, wB97X-V, r2SCAN-D4, B3LYP-D3BJ]
       opt_method:
-        description: CPU PySCF DFT dimer & monomer optimization method before counterpoise BSSE (Method Matrix v4)
+        description: PySCF DFT method for dimer/monomer optimization & Hessian
         required: false
         default: r2SCAN-D4
         type: choice
         options: [r2SCAN-D4, B3LYP-D3BJ, none]
-      basis:
-        description: CPU PySCF basis set (default def2-TZVPD with diffuse functions for NCI/BSSE)
+      opt_basis:
+        description: PySCF basis set for dimer optimization & analytical Hessian
+        required: true
+        default: def2-TZVP
+        type: choice
+        options: [def2-TZVP, def2-TZVPD, def2-SVP, def2-TZVPP]
+      bsse_basis:
+        description: PySCF diffuse basis set for 5-leg counterpoise BSSE SP
         required: true
         default: def2-TZVPD
         type: choice
         options: [def2-TZVPD, def2-TZVPPD, ma-def2-TZVP, def2-TZVP, def2-TZVPP, def2-SVP]
       max_refine_conformers:
-        description: Top K CREST --nci dimer conformers to refine with PySCF + verify N_imag == 0 (default 3)
+        description: Top K CREST --nci conformers to refine in parallel (default 3)
         required: false
         default: '3'
         type: string
-      solvation:
-        description: Implicit solvation model (strictly gas-only for ghost-atom Boys-Bernardi CP BSSE)
-        required: true
-        default: gas
-        type: choice
-        options: [gas]
       course_id:
-        description: Course identifier (Cumberland University — Tennessee Tech University CP-FTMW Collaborator)
+        description: Course ID (Cumberland University / Tennessee Tech University)
         required: true
         default: CHEM312
         type: choice
@@ -89,18 +95,22 @@ on:
         required: true
         default: workstation
         type: choice
-        options: [workstation, colab_gpu, gcp_spot]
+        options: [workstation, colab_gpu]
 
 permissions:
   contents: read
 
 jobs:
-  nci_dimer_bsse:
+  plan_crest_nci:
     runs-on: ubuntu-24.04
-    timeout-minutes: 180
+    timeout-minutes: 45
+    outputs:
+      conformer_indices: ${{ steps.plan.outputs.conformer_indices }}
+      partner_id: ${{ steps.plan.outputs.partner_id }}
     env:
       XYZ: ${{ inputs.xyz }}
       MONOMER_A_ATOMS: ${{ inputs.monomer_a_atoms }}
+      PARTNER_ID: ${{ inputs.partner_id }}
       CHARGE: ${{ inputs.charge }}
       MULTIPLICITY: ${{ inputs.multiplicity }}
       MONOMER_A_CHARGE: ${{ inputs.monomer_a_charge }}
@@ -109,9 +119,9 @@ jobs:
       MONOMER_B_MULTIPLICITY: ${{ inputs.monomer_b_multiplicity }}
       METHOD: ${{ inputs.method }}
       OPT_METHOD: ${{ inputs.opt_method }}
-      BASIS: ${{ inputs.basis }}
+      OPT_BASIS: ${{ inputs.opt_basis }}
+      BSSE_BASIS: ${{ inputs.bsse_basis }}
       MAX_REFINE_CONFORMERS: ${{ inputs.max_refine_conformers }}
-      SOLVATION: ${{ inputs.solvation }}
       COURSE_ID: ${{ inputs.course_id }}
       TARGET_CONTINUATION: ${{ inputs.target_continuation }}
       OMP_NUM_THREADS: '4'
@@ -125,199 +135,241 @@ jobs:
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
         with:
           python-version: '3.12'
+      - name: Echo workflow inputs to step summary
+        if: always()
+        run: |
+          {
+            echo "### CHEM 312 NCI Dimer & Counterpoise BSSE — Workflow Inputs"
+            echo ""
+            echo "| Input | Value |"
+            echo "| :--- | :--- |"
+            echo "| \`xyz\` | \`$XYZ\` |"
+            echo "| \`monomer_a_atoms\` / \`partner_id\` | \`$MONOMER_A_ATOMS\` / \`$PARTNER_ID\` |"
+            echo "| \`charge\` / \`multiplicity\` | \`$CHARGE\` / \`$MULTIPLICITY\` |"
+            echo "| \`monomer_a (Q/M)\` / \`monomer_b (Q/M)\` | \`$MONOMER_A_CHARGE/$MONOMER_A_MULTIPLICITY\` / \`$MONOMER_B_CHARGE/$MONOMER_B_MULTIPLICITY\` |"
+            echo "| \`opt_method\` / \`opt_basis\` | \`$OPT_METHOD\` / \`$OPT_BASIS\` |"
+            echo "| \`method\` / \`bsse_basis\` | \`$METHOD\` / \`$BSSE_BASIS\` |"
+            echo "| \`max_refine_conformers\` | \`$MAX_REFINE_CONFORMERS\` |"
+            echo "| \`course_id\` / \`target_continuation\` | \`$COURSE_ID\` / \`$TARGET_CONTINUATION\` |"
+            echo ""
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Preflight validate dimer XYZ and monomer_a_atoms before engine install
+        run: |
+          python - <<'PY'
+          import difflib, os, sys
+          from pathlib import Path
+
+          sys.path.insert(0, "student")
+          import conformers, handoff
+
+          raw_xyz = os.environ["XYZ"].strip()
+          examples_dir = Path("examples/student_inputs")
+          candidates = sorted(p.name for p in examples_dir.glob("*.xyz")) if examples_dir.is_dir() else []
+          try:
+              source = conformers.input_file(raw_xyz)
+          except Exception as exc:
+              suggestions = difflib.get_close_matches(Path(raw_xyz).name, candidates, n=5, cutoff=0.3)
+              hint = f" Did you mean: {', '.join(suggestions)}?" if suggestions else ""
+              avail = f" Available files in examples/student_inputs/: {', '.join(candidates)}" if candidates else ""
+              raise FileNotFoundError(f"Dimer XYZ {raw_xyz!r} not found.{hint}{avail}") from exc
+
+          charge = int(os.environ["CHARGE"])
+          mult = int(os.environ["MULTIPLICITY"])
+          na = int(os.environ["MONOMER_A_ATOMS"])
+          qa = int(os.environ["MONOMER_A_CHARGE"])
+          qb = int(os.environ["MONOMER_B_CHARGE"])
+          max_k = max(1, int(os.environ.get("MAX_REFINE_CONFORMERS", "3")))
+
+          original = handoff.read_input(source, charge=charge, multiplicity=mult)
+          if not (1 <= na < len(original["symbols"])):
+              raise ValueError(f"monomer_a_atoms ({na}) must be between 1 and {len(original['symbols']) - 1}")
+          if qa + qb != charge:
+              raise ValueError(f"monomer_a_charge ({qa}) + monomer_b_charge ({qb}) must equal total dimer charge ({charge})")
+          conformers.normalize_method_and_basis(os.environ["METHOD"], os.environ["BSSE_BASIS"])
+          if os.environ.get("OPT_METHOD", "r2SCAN-D4").strip().lower() != "none":
+              conformers.normalize_method_and_basis(os.environ["OPT_METHOD"], os.environ["OPT_BASIS"])
+          print(
+              f"Preflight OK: {source.name} ({original['formula']}, A={na} atoms, B={len(original['symbols']) - na} atoms) -> "
+              f"K={max_k} parallel conformers | opt={os.environ['OPT_METHOD']}/{os.environ['OPT_BASIS']} | "
+              f"bsse={os.environ['METHOD']}/{os.environ['BSSE_BASIS']} (gas-only CP)"
+          )
+          PY
+      - name: Install numpy/scipy and verify gas BSSE gate + fragment spin parity
+        run: |
+          python -m pip install 'numpy>=1.26' 'scipy>=1.11'
+          python - <<'PY'
+          import os, sys
+          sys.path.insert(0, "student")
+          sys.path.insert(0, "scripts")
+          import conformers, handoff, vdw_titration_diff
+
+          vdw_titration_diff.validate_bsse_solvation_gate("gas")
+          source = conformers.input_file(os.environ["XYZ"].strip())
+          na = int(os.environ["MONOMER_A_ATOMS"])
+          original = handoff.read_input(source, charge=int(os.environ["CHARGE"]), multiplicity=int(os.environ["MULTIPLICITY"]))
+          vdw_titration_diff.validate_dimer_fragment_states(
+              original["symbols"][:na], int(os.environ["MONOMER_A_CHARGE"]), int(os.environ["MONOMER_A_MULTIPLICITY"]),
+              original["symbols"][na:], int(os.environ["MONOMER_B_CHARGE"]), int(os.environ["MONOMER_B_MULTIPLICITY"]),
+              int(os.environ["CHARGE"]), int(os.environ["MULTIPLICITY"]),
+          )
+          print("Gas BSSE gate & dimer fragment spin parity verified.")
+          PY
       - name: Install pinned native CREST 3.0.2 and xTB
         run: |
           python scripts/install_free_engines.py --engines crest xtb --root "$RUNNER_TEMP/free" --output "$RUNNER_TEMP/free/engines.json"
           echo "COCHEM_FREE_ROOT=$RUNNER_TEMP/free" >> "$GITHUB_ENV"
+      - name: Run CREST --nci conformer planning and emit parallel matrix
+        id: plan
+        run: |
+          python scripts/nci_bsse_ops.py --plan-crest \
+            --xyz "$XYZ" \
+            --monomer-a-atoms "$MONOMER_A_ATOMS" \
+            --partner-id "$PARTNER_ID" \
+            --charge "$CHARGE" \
+            --multiplicity "$MULTIPLICITY" \
+            --monomer-a-charge "$MONOMER_A_CHARGE" \
+            --monomer-a-multiplicity "$MONOMER_A_MULTIPLICITY" \
+            --monomer-b-charge "$MONOMER_B_CHARGE" \
+            --monomer-b-multiplicity "$MONOMER_B_MULTIPLICITY" \
+            --max-refine-conformers "$MAX_REFINE_CONFORMERS" \
+            --work-dir "$RUNNER_TEMP/nci_work" \
+            --output-dir "$RUNNER_TEMP/nci_plan" \
+            --cores 2 \
+            --github-output "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: nci-plan-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/nci_plan/
+          if-no-files-found: error
+          retention-days: 7
+
+  refine_and_bsse:
+    needs: plan_crest_nci
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        conformer_index: ${{ fromJson(needs.plan_crest_nci.outputs.conformer_indices) }}
+    env:
+      CONFORMER_INDEX: ${{ matrix.conformer_index }}
+      OPT_METHOD: ${{ inputs.opt_method }}
+      OPT_BASIS: ${{ inputs.opt_basis }}
+      METHOD: ${{ inputs.method }}
+      BSSE_BASIS: ${{ inputs.bsse_basis }}
+      OMP_NUM_THREADS: '4'
+      OPENBLAS_NUM_THREADS: '4'
+      MKL_NUM_THREADS: '4'
+      PYTHONUNBUFFERED: '1'
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v4
+        with:
+          name: nci-plan-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/nci_plan
       - name: Install CPU PySCF with D3/D4 dispersion and geomeTRIC
         run: |
           python -m venv "$RUNNER_TEMP/nci"
           py="$RUNNER_TEMP/nci/bin/python"
           "$py" -m pip install --upgrade pip
           "$py" -m pip install 'pyscf==2.14.0' 'pyscf-dispersion>=1.0.0' 'geometric==1.1.1' 'numpy>=1.26' 'scipy>=1.11'
-      - name: Run CREST --nci ellipsoidal sampling, top-K minimum verification, and PySCF Boys-Bernardi counterpoise BSSE
+      - name: Refine conformer ${{ matrix.conformer_index }} and compute 5-leg Boys-Bernardi CP BSSE
         run: |
-          "$RUNNER_TEMP/nci/bin/python" - <<'PY'
-          import json, os, shutil, sys
-          from pathlib import Path
-          from pyscf import lib
+          "$RUNNER_TEMP/nci/bin/python" scripts/nci_bsse_ops.py \
+            --refine-shard "$CONFORMER_INDEX" \
+            --plan "$RUNNER_TEMP/nci_plan/nci_plan.json" \
+            --output-dir "$RUNNER_TEMP/nci_shard_${CONFORMER_INDEX}" \
+            --opt-method "$OPT_METHOD" \
+            --opt-basis "$OPT_BASIS" \
+            --bsse-method "$METHOD" \
+            --bsse-basis "$BSSE_BASIS" \
+            --grid-level 4 \
+            --nlcgrid-level 2 \
+            --cores "$OMP_NUM_THREADS"
+      - name: Upload conformer shard output and partial diagnostics
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: nci-shard-${{ matrix.conformer_index }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/nci_shard_${{ matrix.conformer_index }}/
+          if-no-files-found: ignore
+          retention-days: 7
 
-          sys.path.insert(0, "student")
-          sys.path.insert(0, "scripts")
-          import conformers, handoff, vdw_titration_diff
-          from verify_free_engines import execute
-
-          solv = vdw_titration_diff.validate_bsse_solvation_gate(os.environ["SOLVATION"])
-          charge = int(os.environ["CHARGE"])
-          mult = int(os.environ["MULTIPLICITY"])
-          na = int(os.environ["MONOMER_A_ATOMS"])
-          qa = int(os.environ["MONOMER_A_CHARGE"])
-          ma = int(os.environ["MONOMER_A_MULTIPLICITY"])
-          qb = int(os.environ["MONOMER_B_CHARGE"])
-          mb = int(os.environ["MONOMER_B_MULTIPLICITY"])
-          max_k = max(1, int(os.environ.get("MAX_REFINE_CONFORMERS", "3")))
-
-          source = conformers.input_file(os.environ["XYZ"])
-          original = handoff.read_input(source, charge=charge, multiplicity=mult)
-          if not (1 <= na < len(original["symbols"])):
-              raise ValueError(f"monomer_a_atoms ({na}) must be between 1 and {len(original['symbols']) - 1}")
-
-          # Fail-closed validation of dimer and monomer charge/spin/electron parity before running CREST
-          vdw_titration_diff.validate_dimer_fragment_states(
-              original["symbols"][:na], qa, ma,
-              original["symbols"][na:], qb, mb,
-              charge, mult,
-          )
-
-          work = Path(os.environ["RUNNER_TEMP"]) / "nci_work"
-          native = work / "native"
-          bundle = work / "bundle"
-          native.mkdir(parents=True, exist_ok=True)
-          bundle.mkdir(parents=True, exist_ok=True)
-          shutil.copyfile(source, native / "input.xyz")
-          shutil.copyfile(source, bundle / "input.xyz")
-
-          engine_root = Path(os.environ["COCHEM_FREE_ROOT"])
-          shutil.copyfile(engine_root / "engines.json", bundle / "engines.json")
-          env = dict(os.environ, XTBPATH=str(engine_root / "xtb/xtb-dist/share/xtb"))
-          env["PATH"] = str(engine_root / "xtb/xtb-dist/bin") + os.pathsep + env["PATH"]
-          xtb = str(engine_root / "xtb/xtb-dist/bin/xtb")
-          crest = str(engine_root / "crest/crest/crest")
-
-          argv = conformers.build_crest_argv(crest, xtb, charge=charge, multiplicity=mult, cores=2, nci=True, quick=True)
-          log = execute(argv, native, "crest.log", env, timeout=900)
-          if "CREST terminated normally" not in log or xtb not in log:
-              raise RuntimeError("CREST --nci did not terminate normally with external xTB")
-          for fname in ("crest.log", "crest_conformers.xyz"):
-              shutil.copyfile(native / fname, bundle / fname)
-
-          ens = handoff.frames((bundle / "crest_conformers.xyz").read_text(encoding="utf-8"), energy=True, charge=charge, multiplicity=mult)
-
-          method_spec, basis_label = conformers.normalize_method_and_basis(os.environ["METHOD"], os.environ["BASIS"])
-          opt_method_raw = os.environ.get("OPT_METHOD", "r2SCAN-D4").strip()
-          n_threads = max(1, int(os.environ.get("OMP_NUM_THREADS", "4")))
-          lib.num_threads(n_threads)
-
-          pyscf_log_path = bundle / "pyscf.log"
-          dimer_opt_used = None
-          e_dimer_opt = None
-          hessian_calculated = False
-          winner_n_imag = None
-          dimer_refinement_meta = None
-
-          if opt_method_raw.lower() != "none":
-              opt_spec, _ = conformers.normalize_method_and_basis(opt_method_raw, basis_label)
-              dimer_sel = vdw_titration_diff.refine_and_select_dimer_conformer(
-                  ens,
-                  charge=charge,
-                  multiplicity=mult,
-                  opt_method=opt_spec["label"],
-                  basis=basis_label,
-                  max_refine=max_k,
-                  grid_level=4,
-                  nlcgrid_level=2,
-                  cores=n_threads,
-                  work_dir=work / "dimer_conformers",
-                  require_true_minimum=True,
-              )
-              best_frame = dimer_sel["winner_frame"]
-              best_sum = dimer_sel["winner_summary"]
-              e_dimer_opt = float(best_sum["energy_hartree"])
-              dimer_opt_used = f"{opt_spec['label']}/{basis_label}"
-              hessian_calculated = True
-              winner_n_imag = int(best_sum["n_imaginary_modes"])
-              dimer_refinement_meta = {
-                  "max_refine_conformers": max_k,
-                  "refined_count": dimer_sel["refined_count"],
-                  "winner_index": dimer_sel["winner_index"],
-                  "candidates": dimer_sel["candidates"],
-              }
-              winner_dir = Path(dimer_sel["winner_dir"])
-              shutil.copyfile(winner_dir / "refined.xyz", bundle / "refined.xyz")
-              if (winner_dir / "pyscf.log").is_file():
-                  shutil.copyfile(winner_dir / "pyscf.log", pyscf_log_path)
-              atoms_all = list(zip(best_frame["symbols"], best_frame["coords"]))
-          else:
-              best = ens[0]
-              (bundle / "refined.xyz").write_text(best["text"], encoding="utf-8")
-              atoms_all = list(zip(best["symbols"], best["coords"]))
-
-          atoms_a = atoms_all[:na]
-          atoms_b = atoms_all[na:]
-
-          bsse_report = vdw_titration_diff.run_pyscf_counterpoise_bsse(
-              atoms_a,
-              atoms_b,
-              charge_a=qa,
-              mult_a=ma,
-              charge_b=qb,
-              mult_b=mb,
-              total_charge=charge,
-              total_mult=mult,
-              method=method_spec["label"],
-              basis=basis_label,
-              opt_method=opt_method_raw if opt_method_raw.lower() != "none" else None,
-              solvation=solv,
-              grid_level=4,
-              nlcgrid_level=2,
-              optimize_monomers=(opt_method_raw.lower() != "none"),
-              cores=n_threads,
-              work_dir=work / "bsse_legs",
-              pyscf_log_path=pyscf_log_path,
-          )
-          bsse_report["dimer_opt_method"] = dimer_opt_used
-          bsse_report["e_dimer_opt_hartree"] = e_dimer_opt
-          bsse_report["hessian_calculated"] = hessian_calculated
-          bsse_report["n_imaginary_modes"] = winner_n_imag
-          if dimer_refinement_meta is not None:
-              bsse_report["dimer_conformer_refinement"] = dimer_refinement_meta
-          conformers.save_json(bundle / "bsse_counterpoise.json", bsse_report)
-
-          manifest = {
-              "workflow_type": "nci_dimer",
-              "input_name": Path(os.environ["XYZ"]).name,
-              "charge": charge,
-              "multiplicity": mult,
-              "length_unit": "angstrom",
-              "method": f"CREST-NCI + {method_spec['label']}",
-              "basis": basis_label,
-              "solvation": solv,
-              "solvent_name": None,
-              "hessian_calculated": hessian_calculated,
-              "n_imaginary_modes": winner_n_imag,
-              "course_id": os.environ["COURSE_ID"],
-              "collaborator_institution": "Tennessee Tech University",
-              "target_continuation": os.environ["TARGET_CONTINUATION"],
-              "starting_xyz": "input.xyz",
-              "primary_xyz": "refined.xyz",
-              "ensemble_xyz": "crest_conformers.xyz",
-              "candidate_count": len(ens),
-              "selected": "refined.xyz",
-              "student_id": f"{os.environ['COURSE_ID'].lower()}_nci_student",
-              "repository": os.environ["GITHUB_REPOSITORY"],
-              "commit": os.environ["GITHUB_SHA"],
-              "run_id": os.environ["GITHUB_RUN_ID"],
-              "attempt": os.environ["GITHUB_RUN_ATTEMPT"],
-              "metadata": {
-                  "energy_hartree": bsse_report["e_dimer_hartree"],
-                  "e_int_counterpoise_kcal_mol": bsse_report["e_int_counterpoise_kcal_mol"],
-                  "delta_e_def_a_kcal_mol": bsse_report["delta_e_def_a_kcal_mol"],
-                  "delta_e_def_b_kcal_mol": bsse_report["delta_e_def_b_kcal_mol"],
-                  "delta_e_def_total_kcal_mol": bsse_report["delta_e_def_total_kcal_mol"],
-                  "delta_e_bind_cp_kcal_mol": bsse_report["delta_e_bind_cp_kcal_mol"],
-                  "bsse_correction_kcal_mol": bsse_report["bsse_correction_kcal_mol"],
-                  "charge_a": qa,
-                  "multiplicity_a": ma,
-                  "charge_b": qb,
-                  "multiplicity_b": mb,
-              },
-          }
-          zip_path, sha_path, _, _ = handoff.seal(bundle, Path(os.environ["RUNNER_TEMP"]) / "handoff", manifest)
-          handoff.verify(zip_path, sidecar_path=sha_path, destination=Path(os.environ["RUNNER_TEMP"]) / "received")
-          PY
+  aggregate_and_seal:
+    needs: [plan_crest_nci, refine_and_bsse]
+    if: always() && needs.plan_crest_nci.result == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      XYZ: ${{ inputs.xyz }}
+      MONOMER_A_ATOMS: ${{ inputs.monomer_a_atoms }}
+      PARTNER_ID: ${{ needs.plan_crest_nci.outputs.partner_id }}
+      OPT_METHOD: ${{ inputs.opt_method }}
+      OPT_BASIS: ${{ inputs.opt_basis }}
+      METHOD: ${{ inputs.method }}
+      BSSE_BASIS: ${{ inputs.bsse_basis }}
+      COURSE_ID: ${{ inputs.course_id }}
+      TARGET_CONTINUATION: ${{ inputs.target_continuation }}
+      PYTHONUNBUFFERED: '1'
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+      - name: Install numpy and scipy for Boltzmann-weighted BSSE aggregation
+        run: python -m pip install 'numpy>=1.26' 'scipy>=1.11'
+      - uses: actions/download-artifact@v4
+        with:
+          name: nci-plan-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/nci_plan
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: nci-shard-*-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/nci_shards
+          merge-multiple: true
+      - name: Aggregate surviving conformers, compute Boltzmann-weighted CP BSSE, and seal v2 handoff
+        run: |
+          python scripts/nci_bsse_ops.py --aggregate-shards \
+            --plan "$RUNNER_TEMP/nci_plan/nci_plan.json" \
+            --shards-dir "$RUNNER_TEMP/nci_shards" \
+            --output-dir "$RUNNER_TEMP/nci_agg" \
+            --handoff-dir "$RUNNER_TEMP/handoff" \
+            --course-id "$COURSE_ID" \
+            --target-continuation "$TARGET_CONTINUATION" \
+            --repository "$GITHUB_REPOSITORY" \
+            --commit "$GITHUB_SHA" \
+            --run-id "$GITHUB_RUN_ID" \
+            --attempt "$GITHUB_RUN_ATTEMPT"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        id: bundle
         with:
           name: CoChem-nci-dimer-bsse-handoff-v2-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/handoff/
           if-no-files-found: error
           retention-days: 30
+      - name: Summarize parallel NCI dimer BSSE handoff
+        if: always()
+        env:
+          ARTIFACT_URL: ${{ steps.bundle.outputs.artifact-url }}
+        run: |
+          {
+            echo "### CoChem Pipeline 6.0.0 — Parallel NCI Dimer BSSE Handoff (Cumberland University / TTU CP-FTMW Collaborator)"
+            echo ""
+            echo "| Field | Value |"
+            echo "| :--- | :--- |"
+            echo "| \`xyz\` / \`partner_id\` | \`$XYZ\` / \`$PARTNER_ID\` |"
+            echo "| \`opt_method\` / \`opt_basis\` | \`$OPT_METHOD\` / \`$OPT_BASIS\` |"
+            echo "| \`bsse_method\` / \`bsse_basis\` | \`$METHOD\` / \`$BSSE_BASIS\` |"
+            echo "| \`course_id\` / \`target_continuation\` | \`$COURSE_ID\` / \`$TARGET_CONTINUATION\` |"
+            echo ""
+            if [ -n "$ARTIFACT_URL" ]; then
+              echo "[Download the verified NCI Dimer BSSE handoff artifact]($ARTIFACT_URL)"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"

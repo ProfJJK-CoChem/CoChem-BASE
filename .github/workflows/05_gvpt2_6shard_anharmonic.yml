@@ -1,10 +1,10 @@
-name: CHEM 312 M3 6-Shard Barone GVPT2 Anharmonic Vibrational Analysis
+name: CHEM 312 M3 12-Shard Barone GVPT2 Anharmonic Vibrational Analysis
 
 on:
   workflow_dispatch:
     inputs:
       xyz:
-        description: Starting or equilibrium XYZ filename from examples/student_inputs/
+        description: Equilibrium XYZ filename in examples/student_inputs/
         required: true
         default: ethanol.xyz
         type: string
@@ -21,40 +21,41 @@ on:
         type: choice
         options: ['1', '2', '3']
       method:
-        description: CPU PySCF DFT method for equilibrium and displaced Hessians (Method Matrix v4; default r2SCAN-D4; VV10 excluded on CPU 6-shard Hessians)
+        description: PySCF DFT method for equilibrium and displaced Hessians
         required: true
         default: r2SCAN-D4
         type: choice
         options: [r2SCAN-D4, B3LYP-D3BJ]
       basis:
-        description: CPU PySCF basis set (STO-3G removed per DEC-02; minimum def2-SVP required for anharmonic GVPT2)
+        description: PySCF basis set (def2-TZVP default for publication GVPT2)
         required: true
-        default: def2-SVP
+        default: def2-TZVP
         type: choice
-        options: [def2-SVP, def2-TZVP, def2-TZVPD, def2-TZVPP, def2-TZVPPD]
+        options: [def2-TZVP, def2-SVP, def2-TZVPD, def2-TZVPP, def2-TZVPPD]
       solvation:
-        description: Implicit solvation model (PCM defaults to C-PCM)
+        description: Implicit solvation model (gas, pcm, ddcosmo)
         required: true
         default: gas
         type: choice
         options: [gas, pcm, ddcosmo]
       solvent_name:
-        description: Solvent name when solvation is pcm or ddcosmo
+        description: Solvent name (ignored when solvation=gas)
         required: false
         default: water
         type: string
       pre_optimize:
-        description: Pre-optimize input geometry tightly with geomeTRIC at grids.level=5 before GVPT2 sharding
+        description: Pre-optimize input geometry tightly before GVPT2 sharding
         required: false
         default: true
         type: boolean
       step_size:
-        description: Finite-difference dimensionless normal-coordinate displacement step size dq (validated in 0.025..0.05; default 0.04)
+        description: Dimensionless normal-mode displacement step size dq
         required: true
         default: '0.04'
-        type: string
+        type: choice
+        options: ['0.04', '0.03', '0.025', '0.05']
       course_id:
-        description: Course identifier (Cumberland University — Tennessee Tech University CP-FTMW Collaborator)
+        description: Course ID (Cumberland University / Tennessee Tech University)
         required: true
         default: CHEM312
         type: choice
@@ -64,7 +65,7 @@ on:
         required: true
         default: workstation
         type: choice
-        options: [workstation, colab_gpu, gcp_spot]
+        options: [workstation, colab_gpu]
 
 permissions:
   contents: read
@@ -83,6 +84,8 @@ jobs:
       SOLVENT_NAME: ${{ inputs.solvent_name }}
       PRE_OPTIMIZE: ${{ inputs.pre_optimize }}
       STEP_SIZE: ${{ inputs.step_size }}
+      COURSE_ID: ${{ inputs.course_id }}
+      TARGET_CONTINUATION: ${{ inputs.target_continuation }}
       OMP_NUM_THREADS: '4'
       OPENBLAS_NUM_THREADS: '4'
       MKL_NUM_THREADS: '4'
@@ -94,13 +97,68 @@ jobs:
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
         with:
           python-version: '3.12'
+      - name: Echo workflow inputs to step summary
+        if: always()
+        run: |
+          {
+            echo "### CHEM 312 12-Shard Barone GVPT2 — Workflow Inputs"
+            echo ""
+            echo "| Input | Value |"
+            echo "| :--- | :--- |"
+            echo "| \`xyz\` | \`$XYZ\` |"
+            echo "| \`charge\` | \`$CHARGE\` |"
+            echo "| \`multiplicity\` | \`$MULTIPLICITY\` |"
+            echo "| \`method\` | \`$METHOD\` |"
+            echo "| \`basis\` | \`$BASIS\` |"
+            echo "| \`solvation\` | \`$SOLVATION\` |"
+            echo "| \`solvent_name\` | \`$SOLVENT_NAME\` |"
+            echo "| \`pre_optimize\` | \`$PRE_OPTIMIZE\` |"
+            echo "| \`step_size\` | \`$STEP_SIZE\` |"
+            echo "| \`course_id\` | \`$COURSE_ID\` |"
+            echo "| \`target_continuation\` | \`$TARGET_CONTINUATION\` |"
+            echo ""
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Preflight validate XYZ geometry, charge/spin parity, and step size before engine install
+        run: |
+          python - <<'PY'
+          import difflib, os, sys
+          from pathlib import Path
+
+          sys.path.insert(0, "student")
+          import conformers, handoff
+
+          raw_xyz = os.environ["XYZ"].strip()
+          examples_dir = Path("examples/student_inputs")
+          candidates = sorted(p.name for p in examples_dir.glob("*.xyz")) if examples_dir.is_dir() else []
+          try:
+              source = conformers.input_file(raw_xyz)
+          except Exception as exc:
+              suggestions = difflib.get_close_matches(Path(raw_xyz).name, candidates, n=5, cutoff=0.3)
+              hint = f" Did you mean: {', '.join(suggestions)}?" if suggestions else ""
+              avail = f" Available files in examples/student_inputs/: {', '.join(candidates)}" if candidates else ""
+              raise FileNotFoundError(f"XYZ input {raw_xyz!r} not found.{hint}{avail}") from exc
+
+          charge = int(os.environ["CHARGE"])
+          mult = int(os.environ["MULTIPLICITY"])
+          dq = float(os.environ["STEP_SIZE"])
+          if not (0.025 <= dq <= 0.05):
+              raise ValueError(f"step_size dq must be within [0.025, 0.05], got {dq!r}")
+          method_spec, basis_label = conformers.normalize_method_and_basis(os.environ["METHOD"], os.environ["BASIS"])
+          if basis_label.upper() == "STO-3G":
+              raise ValueError("STO-3G is forbidden for GVPT2 anharmonic vibrational analysis; use def2-TZVP or def2-SVP.")
+          parsed = handoff.read_input(source, charge=charge, multiplicity=mult)
+          print(
+              f"Preflight OK: {source.name} ({parsed['formula']}, {len(parsed['symbols'])} atoms, "
+              f"Q={charge}, mult={mult}) -> 12-shard GVPT2 {method_spec['label']}/{basis_label} (dq={dq})"
+          )
+          PY
       - name: Install CPU PySCF, geomeTRIC, and dispersion dependencies
         run: |
           python -m venv "$RUNNER_TEMP/gvpt2"
           py="$RUNNER_TEMP/gvpt2/bin/python"
           "$py" -m pip install --upgrade pip
           "$py" -m pip install 'pyscf==2.14.0' 'pyscf-dispersion>=1.0.0' 'geometric==1.1.1' 'numpy>=1.26' 'scipy>=1.11'
-      - name: Pre-optimize equilibrium minimum, verify positive modes, and build K=6 shard plan
+      - name: Pre-optimize equilibrium minimum, verify positive modes, and build K=12 shard plan
         run: |
           "$RUNNER_TEMP/gvpt2/bin/python" - <<'PY'
           import json, os, sys
@@ -127,7 +185,7 @@ jobs:
 
           method_spec, basis_label = conformers.normalize_method_and_basis(os.environ["METHOD"], os.environ["BASIS"])
           if basis_label.upper() == "STO-3G":
-              raise ValueError("STO-3G is forbidden for GVPT2 anharmonic vibrational analysis; use def2-SVP or def2-TZVP.")
+              raise ValueError("STO-3G is forbidden for GVPT2 anharmonic vibrational analysis; use def2-TZVP or def2-SVP.")
           solv = os.environ["SOLVATION"]
           solvent_name = os.environ["SOLVENT_NAME"] if solv != "gas" else None
           lib.num_threads(max(1, int(os.environ.get("OMP_NUM_THREADS", "4"))))
@@ -268,7 +326,7 @@ jobs:
           gvpt2_shard_runner.build_gvpt2_plan(
               xyz_path=eq_xyz,
               output_dir=plan_dir,
-              n_shards=6,
+              n_shards=12,
               step_size=step_size,
               normal_modes_json=nm_json,
               write_xyz_files=True,
@@ -287,10 +345,11 @@ jobs:
     timeout-minutes: 300
     strategy:
       fail-fast: false
+      max-parallel: 12
       matrix:
-        shard: [0, 1, 2, 3, 4, 5]
+        shard_id: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
     env:
-      SHARD_ID: ${{ matrix.shard }}
+      SHARD_ID: ${{ matrix.shard_id }}
       CHARGE: ${{ inputs.charge }}
       MULTIPLICITY: ${{ inputs.multiplicity }}
       METHOD: ${{ inputs.method }}
@@ -312,13 +371,13 @@ jobs:
         with:
           name: gvpt2-plan-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/gvpt2_plan
-      - name: Install CPU PySCF for shard ${{ matrix.shard }}
+      - name: Install CPU PySCF for shard ${{ matrix.shard_id }}
         run: |
           python -m venv "$RUNNER_TEMP/gvpt2"
           py="$RUNNER_TEMP/gvpt2/bin/python"
           "$py" -m pip install --upgrade pip
           "$py" -m pip install 'pyscf==2.14.0' 'pyscf-dispersion>=1.0.0' 'numpy>=1.26' 'scipy>=1.11'
-      - name: Run displaced Hessians for GVPT2 shard ${{ matrix.shard }}
+      - name: Run displaced Hessians for GVPT2 shard ${{ matrix.shard_id }}
         run: |
           "$RUNNER_TEMP/gvpt2/bin/python" scripts/gvpt2_shard_runner.py run-shard \
             --plan "$RUNNER_TEMP/gvpt2_plan/gvpt2_plan.json" \
@@ -333,8 +392,8 @@ jobs:
             --threads "$OMP_NUM_THREADS"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: gvpt2-shard-${{ matrix.shard }}-${{ github.run_id }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/shard_out/shard_${{ matrix.shard }}.json
+          name: gvpt2-shard-${{ matrix.shard_id }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/shard_out/shard_${{ matrix.shard_id }}.json
           if-no-files-found: error
           retention-days: 7
 
@@ -351,6 +410,8 @@ jobs:
       BASIS: ${{ inputs.basis }}
       SOLVATION: ${{ inputs.solvation }}
       SOLVENT_NAME: ${{ inputs.solvent_name }}
+      PRE_OPTIMIZE: ${{ inputs.pre_optimize }}
+      STEP_SIZE: ${{ inputs.step_size }}
       COURSE_ID: ${{ inputs.course_id }}
       TARGET_CONTINUATION: ${{ inputs.target_continuation }}
       PYTHONUNBUFFERED: '1'
@@ -372,7 +433,7 @@ jobs:
           pattern: gvpt2-shard-*-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/shards
           merge-multiple: true
-      - name: Aggregate 6 GVPT2 shards and seal cochem.student-handoff/2 bundle
+      - name: Aggregate 12 GVPT2 shards and seal cochem.student-handoff/2 bundle
         run: |
           python - <<'PY'
           import json, os, shutil, sys
@@ -392,6 +453,34 @@ jobs:
               shards_dir=shards_dir,
               output_dir=bundle,
           )
+          manifest_json_path = bundle / "gvpt2_shard_manifest.json"
+          if manifest_json_path.is_file():
+              manifest_doc = json.loads(manifest_json_path.read_text(encoding="utf-8"))
+              gv_res = manifest_doc.get("gvpt2_results") if isinstance(manifest_doc.get("gvpt2_results"), dict) else {}
+              rot_spec = gv_res.get("rotational_spectroscopy") if isinstance(gv_res.get("rotational_spectroscopy"), dict) else {}
+              lam_modes = (
+                  manifest_doc.get("lam_modes_below_120cm1")
+                  if "lam_modes_below_120cm1" in manifest_doc
+                  else rot_spec.get("lam_modes_below_120cm1")
+              )
+              b0_excl_lam = (
+                  manifest_doc.get("B_0_excluding_lam_mhz")
+                  if "B_0_excluding_lam_mhz" in manifest_doc
+                  else rot_spec.get("B_0_excluding_lam_mhz")
+              )
+              updated = False
+              if "lam_modes_below_120cm1" not in manifest_doc and lam_modes is not None:
+                  manifest_doc["lam_modes_below_120cm1"] = lam_modes
+                  updated = True
+              if "B_0_excluding_lam_mhz" not in manifest_doc and b0_excl_lam is not None:
+                  manifest_doc["B_0_excluding_lam_mhz"] = b0_excl_lam
+                  updated = True
+              if updated:
+                  manifest_json_path.write_text(json.dumps(manifest_doc, indent=2) + "\n", encoding="utf-8")
+          else:
+              lam_modes = None
+              b0_excl_lam = None
+
           shutil.copyfile(plan_dir / "input.xyz", bundle / "input.xyz")
           shutil.copyfile(plan_dir / "input.xyz", bundle / "refined.xyz")
           for fname in ("gvpt2_plan.json", "normal_modes.json"):
@@ -407,7 +496,7 @@ jobs:
               "charge": int(os.environ["CHARGE"]),
               "multiplicity": int(os.environ["MULTIPLICITY"]),
               "length_unit": "angstrom",
-              "method": f"GVPT2-6Shard + {nm.get('method', os.environ['METHOD'])}",
+              "method": f"GVPT2-12Shard + {nm.get('method', os.environ['METHOD'])}",
               "basis": nm.get("basis", os.environ["BASIS"]),
               "solvation": solv,
               "solvent_name": os.environ["SOLVENT_NAME"] if solv != "gas" else None,
@@ -427,21 +516,46 @@ jobs:
               "run_id": os.environ["GITHUB_RUN_ID"],
               "attempt": os.environ["GITHUB_RUN_ATTEMPT"],
               "metadata": {
+                  "home_institution": "Cumberland University",
                   "gvpt2_status": agg["status"],
                   "anharmonic_scope": gvpt2_shard_runner.ANHARMONIC_SCOPE,
                   "mass_convention": "monoisotopic_principal_isotope",
                   "grid_level": 5,
-                  "n_shards": 6,
+                  "n_shards": 12,
                   "completed_shards": agg["completed_shards"],
                   "missing_shards": agg["missing_shards"],
+                  "lam_modes_below_120cm1": lam_modes,
+                  "B_0_excluding_lam_mhz": b0_excl_lam,
               },
           }
           zip_path, sha_path, _, _ = handoff.seal(bundle, Path(os.environ["RUNNER_TEMP"]) / "handoff", manifest)
           handoff.verify(zip_path, sidecar_path=sha_path, destination=Path(os.environ["RUNNER_TEMP"]) / "received")
           PY
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        id: bundle
         with:
-          name: CoChem-gvpt2-6shard-handoff-v2-${{ github.run_id }}-${{ github.run_attempt }}
+          name: CoChem-gvpt2-12shard-handoff-v2-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/handoff/
           if-no-files-found: error
           retention-days: 30
+      - name: Summarize 12-shard GVPT2 handoff and inputs
+        if: always()
+        env:
+          ARTIFACT_URL: ${{ steps.bundle.outputs.artifact-url }}
+        run: |
+          {
+            echo "### CoChem Pipeline 6.0.0 — 12-Shard Barone GVPT2 Handoff (Cumberland University / TTU CP-FTMW Collaborator)"
+            echo ""
+            echo "| Input | Value |"
+            echo "| :--- | :--- |"
+            echo "| \`xyz\` | \`$XYZ\` |"
+            echo "| \`charge\` / \`multiplicity\` | \`$CHARGE\` / \`$MULTIPLICITY\` |"
+            echo "| \`method\` / \`basis\` | \`$METHOD\` / \`$BASIS\` |"
+            echo "| \`solvation\` / \`solvent_name\` | \`$SOLVATION\` / \`$SOLVENT_NAME\` |"
+            echo "| \`pre_optimize\` / \`step_size\` | \`$PRE_OPTIMIZE\` / \`$STEP_SIZE\` |"
+            echo "| \`course_id\` / \`target_continuation\` | \`$COURSE_ID\` / \`$TARGET_CONTINUATION\` |"
+            echo ""
+            if [ -n "$ARTIFACT_URL" ]; then
+              echo "[Download the verified 12-shard GVPT2 handoff artifact]($ARTIFACT_URL)"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"

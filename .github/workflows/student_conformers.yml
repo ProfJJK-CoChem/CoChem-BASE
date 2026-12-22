@@ -1,9 +1,9 @@
 name: Student conformers (Multi-Seed CREST 3.0.2, Stage-B Dedup, CPU PySCF)
 
-# DEC-03 (Wave 1): CPU GitHub Actions runs multi-seed randomized parallel CREST 3.0.2
-# (K=4 default, configurable 1..6 via distinct RDKit ETKDGv3 seeds) -> Stage-B ANDed
-# deduplication (|dE| <= 0.05 kcal/mol, |dB|/B <= 0.1%, RMSD <= 0.125 A) -> honest
-# Chao-Jost / Good-Turing coverage heuristic -> direct r2SCAN-D4 PySCF refinement.
+# Wave 1 CPU GitHub Actions runs multi-seed randomized parallel CREST 3.0.2
+# (K=4 default, 1..6 via distinct RDKit ETKDGv3 seeds) -> Stage-B Hungarian +
+# reflection deduplication -> Chao-Jost / Good-Turing coverage heuristic ->
+# direct r2SCAN-D4 PySCF refinement + post-DFT g=2 chiral dedup + IR intensities.
 # Heavy CPU PyTorch/MACE/AIMNet2 installation is removed from CPU Actions; adaptive
 # 5-MLFF GPU Sobol jiggle-quench runs on professor Colab GPU in Wave 2.
 
@@ -11,7 +11,7 @@ on:
   workflow_dispatch:
     inputs:
       xyz:
-        description: Starting XYZ filename from examples/student_inputs/ (e.g., ethanol.xyz)
+        description: Starting XYZ filename in examples/student_inputs/
         required: true
         default: ethanol.xyz
         type: string
@@ -28,57 +28,57 @@ on:
         type: choice
         options: ['1', '2', '3']
       crest_seeds:
-        description: Parallel randomized CREST 3.0.2 seed count (1..6, default 4)
+        description: Parallel CREST 3.0.2 seed count (1..6, default 4)
         required: true
         default: '4'
         type: choice
         options: ['1', '2', '3', '4', '5', '6']
       method:
-        description: CPU PySCF electronic-structure method (Method Matrix v4 validated; default r2SCAN-D4)
+        description: PySCF DFT/HF method (default r2SCAN-D4)
         required: true
         default: r2SCAN-D4
         type: choice
         options: [r2SCAN-D4, B3LYP-D3BJ, wB97M-V, wB97X-V, RHF, UHF]
       basis:
-        description: CPU PySCF basis set
+        description: PySCF basis set
         required: true
         default: def2-SVP
         type: choice
         options: [def2-SVP, def2-TZVP, def2-TZVPD, def2-TZVPP, def2-TZVPPD]
       solvation:
-        description: Implicit solvation model (PCM defaults to C-PCM matching CoChem-KINETIC)
+        description: Implicit solvation model (gas, pcm, ddcosmo)
         required: true
         default: gas
         type: choice
         options: [gas, pcm, ddcosmo]
       solvent_name:
-        description: Solvent name when solvation is pcm or ddcosmo (e.g., water, acetonitrile)
+        description: Solvent name, e.g. water (ignored when solvation=gas)
         required: false
         default: water
         type: string
       pcm_variant:
-        description: PySCF PCM variant when solvation=pcm (default C-PCM matching CoChem-KINETIC)
+        description: PCM variant (ignored when solvation=gas)
         required: false
         default: C-PCM
         type: choice
         options: [C-PCM, IEF-PCM]
       frequencies:
-        description: Compute harmonic frequencies (grids.level=5, monoisotopic ZPE & qRRHO G(298 K), n_imaginary_modes)
+        description: Compute harmonic frequencies, ZPE, qRRHO G(298 K), and IR intensities
         required: false
-        default: false
+        default: true
         type: boolean
       energy_window_kcal:
-        description: CREST conformer energy window (kcal/mol) for multi-conformer DFT refinement & Boltzmann weighting
+        description: CREST conformer energy window (kcal/mol) for DFT refinement
         required: false
         default: '4.0'
         type: string
       max_refine:
-        description: Maximum Stage-B deduplicated conformers within energy window to refine with PySCF
+        description: Maximum deduplicated conformers to refine with PySCF
         required: false
         default: '5'
         type: string
       course_id:
-        description: Course identifier (Cumberland University — Tennessee Tech University CP-FTMW Collaborator)
+        description: Course ID (Cumberland University / Tennessee Tech University)
         required: true
         default: CHEM312
         type: choice
@@ -88,7 +88,7 @@ on:
         required: true
         default: workstation
         type: choice
-        options: [workstation, colab_gpu, gcp_spot]
+        options: [workstation, colab_gpu]
 
 permissions:
   contents: read
@@ -124,22 +124,60 @@ jobs:
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
         with:
           python-version: '3.12'
-      - name: Validate input geometry, multi-seed bounds, and PySCF method before engine install
+      - name: Echo workflow inputs to step summary
+        if: always()
+        run: |
+          {
+            echo "### Student Conformers — Workflow Inputs"
+            echo ""
+            echo "| Input | Value |"
+            echo "| :--- | :--- |"
+            echo "| \`xyz\` | \`$XYZ\` |"
+            echo "| \`charge\` | \`$CHARGE\` |"
+            echo "| \`multiplicity\` | \`$MULTIPLICITY\` |"
+            echo "| \`crest_seeds\` | \`$CREST_SEEDS\` |"
+            echo "| \`method\` | \`$METHOD\` |"
+            echo "| \`basis\` | \`$BASIS\` |"
+            echo "| \`solvation\` | \`$SOLVATION\` |"
+            echo "| \`solvent_name\` | \`$SOLVENT_NAME\` |"
+            echo "| \`pcm_variant\` | \`$PCM_VARIANT\` |"
+            echo "| \`frequencies\` | \`$RUN_FREQUENCIES\` |"
+            echo "| \`energy_window_kcal\` | \`$ENERGY_WINDOW_KCAL\` |"
+            echo "| \`max_refine\` | \`$MAX_REFINE\` |"
+            echo "| \`course_id\` | \`$COURSE_ID\` |"
+            echo "| \`target_continuation\` | \`$TARGET_CONTINUATION\` |"
+            echo ""
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Preflight validate XYZ filename, multi-seed bounds, and PySCF method before engine install
         run: |
           python - <<'PY'
-          import os, sys
+          import difflib, os, sys
+          from pathlib import Path
+
           sys.path.insert(0, "student")
           import conformers, handoff
+
+          raw_xyz = os.environ["XYZ"].strip()
+          examples_dir = Path("examples/student_inputs")
+          candidates = sorted(p.name for p in examples_dir.glob("*.xyz")) if examples_dir.is_dir() else []
+          try:
+              src = conformers.input_file(raw_xyz)
+          except Exception as exc:
+              suggestions = difflib.get_close_matches(Path(raw_xyz).name, candidates, n=5, cutoff=0.3)
+              hint = f" Did you mean: {', '.join(suggestions)}?" if suggestions else ""
+              avail = f" Available files in examples/student_inputs/: {', '.join(candidates)}" if candidates else ""
+              raise FileNotFoundError(f"XYZ input {raw_xyz!r} not found.{hint}{avail}") from exc
+
           charge = int(os.environ["CHARGE"])
           mult = int(os.environ["MULTIPLICITY"])
           k_seeds = conformers.validate_crest_seeds(int(os.environ["CREST_SEEDS"]))
-          src = conformers.input_file(os.environ["XYZ"])
           frame = handoff.read_input(src, charge=charge, multiplicity=mult)
           conformers.normalize_method_and_basis(os.environ["METHOD"], os.environ["BASIS"])
           pcm_v = conformers.normalize_pcm_variant(os.environ.get("PCM_VARIANT", "C-PCM"))
           print(
               f"Validated {src.name} ({frame['formula']}, Q={charge}, mult={mult}) -> "
-              f"K={k_seeds} CREST seeds + direct {os.environ['METHOD']}/{os.environ['BASIS']} (PCM={pcm_v})"
+              f"K={k_seeds} CREST seeds + direct {os.environ['METHOD']}/{os.environ['BASIS']} "
+              f"(solvation={os.environ['SOLVATION']}, PCM={pcm_v}, frequencies={os.environ['RUN_FREQUENCIES']})"
           )
           PY
       - name: Install pinned native CREST 3.0.2 and xTB
@@ -151,15 +189,15 @@ jobs:
           python -m venv "$RUNNER_TEMP/chem"
           py="$RUNNER_TEMP/chem/bin/python"
           "$py" -m pip install --upgrade pip
-          # DEC-03: No heavy CPU PyTorch/MACE/AIMNet2 on GitHub Actions; adaptive 5-MLFF GPU Sobol jiggle-quench runs on professor Colab GPU in Wave 2.
+          # No heavy CPU PyTorch/MACE/AIMNet2 on GitHub Actions; adaptive 5-MLFF GPU Sobol jiggle-quench runs on professor Colab GPU in Wave 2.
           "$py" -m pip install 'pyscf==2.14.0' 'pyscf-dispersion>=1.0.0' 'geometric==1.1.1' 'rdkit>=2024.3' 'numpy>=1.26' 'scipy>=1.11'
-      - name: Run Multi-Seed CREST 3.0.2, Stage-B Dedup, Chao-Jost Heuristic, CPU PySCF and seal v2 handoff
+      - name: Run Multi-Seed CREST 3.0.2, Hungarian+Reflection Dedup, CPU PySCF, IR Intensities, and seal v2 handoff
         run: |
           freq_flag=""
           if [ "$RUN_FREQUENCIES" = "true" ]; then
             freq_flag="--frequencies"
           fi
-          "$RUNNER_TEMP/chem/bin/python" student/conformers.py \
+          "$RUNNER_TEMP/chem/bin/python" scripts/run_conformers_v13.py \
             "$XYZ" "$RUNNER_TEMP/student-calc" "$RUNNER_TEMP/handoff" \
             --charge "$CHARGE" \
             --multiplicity "$MULTIPLICITY" \
@@ -187,13 +225,20 @@ jobs:
           path: ${{ runner.temp }}/handoff/
           if-no-files-found: error
           retention-days: 30
-      - name: Summarize Pipeline 5.0.0 handoff artifact
+      - name: Summarize Pipeline 6.0.0 handoff artifact
+        if: always()
         env:
           ARTIFACT_URL: ${{ steps.bundle.outputs.artifact-url }}
         run: |
-          echo "### CoChem Pipeline 5.0.0 Student Handoff (v2 — Tennessee Tech University)" >> "$GITHUB_STEP_SUMMARY"
-          echo "[Download the verified handoff artifact]($ARTIFACT_URL) and upload both the inner \`.zip\` and \`.zip.sha256\` to your course handoff folder." >> "$GITHUB_STEP_SUMMARY"
-          cat "$RUNNER_TEMP"/handoff/*.sha256 >> "$GITHUB_STEP_SUMMARY"
+          {
+            echo "### CoChem Pipeline 6.0.0 Student Handoff (v2 — Cumberland University / TTU CP-FTMW Collaborator)"
+            if [ -n "$ARTIFACT_URL" ]; then
+              echo "[Download the verified handoff artifact]($ARTIFACT_URL) and upload both the inner \`.zip\` and \`.zip.sha256\` to your course handoff folder."
+            fi
+            if ls "$RUNNER_TEMP"/handoff/*.sha256 >/dev/null 2>&1; then
+              cat "$RUNNER_TEMP"/handoff/*.sha256
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
       - name: Preserve diagnostics on failure
         if: failure()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02

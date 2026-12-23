@@ -924,7 +924,7 @@ def test_pod5_target_cards_and_workflows_phase_c_invariants() -> None:
     wf05 = (REPO_ROOT / ".github" / "workflows" / "05_gvpt2_6shard_anharmonic.yml").read_text(encoding="utf-8")
     assert "basis_downgrade" in wf05 and "downgrade_reason" in wf05
     wf06 = (REPO_ROOT / ".github" / "workflows" / "06_aimnet2_neb_pyscf_rxn_profile.yml").read_text(encoding="utf-8")
-    assert wf06.count("CoChem-KINETIC.git@3e79f4dab80a3b9b9f1e430d794860f0647dd374") == 3
+    assert wf06.count("CoChem-KINETIC.git@0f100308825b5ae252ba5e0f313e346f3b4136b6") == 3
     assert "gate_overridden" in wf06 and "basis_downgrade" in wf06 and "downgrade_reason" in wf06 and "anion_lacks_diffuse" in wf06
     wf07_doc = yaml.safe_load((REPO_ROOT / ".github" / "workflows" / "07_spcat_8_18ghz_prediction.yml").read_text(encoding="utf-8"))
     wf07_in = wf07_doc.get("on", wf07_doc.get(True))["workflow_dispatch"]["inputs"]

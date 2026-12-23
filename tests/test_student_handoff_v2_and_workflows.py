@@ -13,7 +13,17 @@ import pytest
 import yaml
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-RUNNER_SRC = REPO_ROOT.parent / "cochem_workstation_job_runner" / "src"
+RUNNER_SRC = next(
+    (
+        cand
+        for cand in (
+            REPO_ROOT.parent / "cochem_workstation_job_runner" / "src",
+            Path(r"D:\__CoChem\GitHub-Repo\cochem_workstation_job_runner\src"),
+        )
+        if cand.is_dir()
+    ),
+    REPO_ROOT.parent / "cochem_workstation_job_runner" / "src",
+)
 PILOT_V1_ETHANOL_ZIP = Path(
     r"C:\Users\ansac\Documents\Codex\2026-11-20\in\outputs\CoChem-ethanol-44929944530-1.zip"
 )
@@ -406,7 +416,7 @@ def test_module_distribution_manifest_has_verified_adapters_and_passes_loader() 
         "torq": ("torq_provider", "cochem_torq.ecosystem:module_provider", "f5274044493095486b334b0b9212a47b9a6220c5"),
         "geom": ("geom_provider", "cochem_geom.provider:geom_provider", "51511989945cb62a2b245adc811b13a6073f2f80"),
         "spyfy": ("spyfy_provider", "cochem_spyfy.module_provider:spyfy_provider", "4372dbf448471d8bc7b51feb0bbf7d7a53f400d5"),
-        "kinetic": ("kinetic_provider", "cochem_kinetic.provider:kinetic_provider", "5aee52b4580d7a796645e51cc6c55fe3130eb205"),
+        "kinetic": ("kinetic_provider", "cochem_kinetic.provider:kinetic_provider", "3e79f4dab80a3b9b9f1e430d794860f0647dd374"),
         "scribe": ("scribe_provider", "cochem_scribe.provider:scribe_provider", "8ca3b2b55b284bf9217b7a57eafa300047d9defc"),
     }
     assert "spycfit" not in modules
@@ -466,11 +476,11 @@ def test_p8_student_qualification_fixes_devcontainer_workflows_and_examples() ->
     wf06_raw = (REPO_ROOT / ".github" / "workflows" / "06_aimnet2_neb_pyscf_rxn_profile.yml").read_text(encoding="utf-8")
     wf06 = yaml.safe_load(wf06_raw)
     wf06_inputs = wf06.get("on", wf06.get(True))["workflow_dispatch"]["inputs"]
-    assert "5aee52b4580d7a796645e51cc6c55fe3130eb205" in wf06_raw
+    assert "3e79f4dab80a3b9b9f1e430d794860f0647dd374" in wf06_raw
     assert "6eade693af" not in wf06_raw
     assert wf06_inputs["input_dir"]["default"] == "examples/student_inputs/chem312_team4_rxn"
     assert wf06_inputs["dft_basis"]["default"] == "def2-TZVPP"
-    assert wf06_inputs["stage"]["default"] == "all"
+    assert wf06_inputs["stage"]["default"] == "mlff"
     assert wf06_inputs["target_continuation"]["default"] == "workstation"
     team4_dir = REPO_ROOT / "examples" / "student_inputs" / "chem312_team4_rxn"
     for fname in ("R.xyz", "Int_tet.xyz", "P.xyz", "TS1.xyz", "TS2.xyz", "reactant.xyz", "product.xyz"):
@@ -505,12 +515,13 @@ def test_qa_r2_rxn_profile_2endpoint_workstation_default_seal_and_vdw_guide(tmp_
     wf06 = yaml.safe_load(wf06_raw)
     wf06_inputs = wf06.get("on", wf06.get(True))["workflow_dispatch"]["inputs"]
     assert wf06_inputs["target_continuation"]["default"] == "workstation"
-    assert "5aee52b4580d7a796645e51cc6c55fe3130eb205" in wf06_raw
+    assert "3e79f4dab80a3b9b9f1e430d794860f0647dd374" in wf06_raw
     assert 'for required in ("R.xyz", "Int_tet.xyz", "P.xyz")' not in wf06_raw
 
-    steps = {step.get("name"): step.get("run", "") for step in wf06["jobs"]["rxn_profile"]["steps"]}
-    stage_script = _extract_heredoc_py(steps["Stage normalized reaction-profile inputs"])
-    seal_script = _extract_heredoc_py(steps["Seal and verify cochem.student-handoff/2 reaction profile bundle"])
+    stage_steps = {step.get("name"): step.get("run", "") for step in wf06["jobs"]["mlff_saddle_gate"]["steps"]}
+    seal_steps = {step.get("name"): step.get("run", "") for step in wf06["jobs"]["aggregate_and_seal"]["steps"]}
+    stage_script = _extract_heredoc_py(stage_steps["Stage normalized reaction-profile inputs"])
+    seal_script = _extract_heredoc_py(seal_steps["Seal and verify cochem.student-handoff/2 reaction profile bundle"])
 
     # Real 5-atom anionic CHF2O- (HCOF + F-, Q=-1, M=1, 34e even) 2-endpoint folder (NO Int_tet.xyz)
     chf2o_r = (
@@ -612,7 +623,7 @@ def test_qa_r2_rxn_profile_2endpoint_workstation_default_seal_and_vdw_guide(tmp_
     assert rec_3pt["n_imaginary_modes"] == 1
     assert rec_3pt["candidate_count"] == 3
     assert rec_3pt["metadata"]["pathway_mode"] == "elementary_3pt"
-    assert rec_3pt["metadata"]["kinetic_revision"] == "5aee52b4580d7a796645e51cc6c55fe3130eb205"
+    assert rec_3pt["metadata"]["kinetic_revision"] == "3e79f4dab80a3b9b9f1e430d794860f0647dd374"
     for member in ("ts_polished.xyz", "results.json", "stationary_table.md", "neb_path.xyz", "irc_path.xyz", "manifest_sha256.json"):
         assert member in rec_3pt["files_sha256"]
 
@@ -683,7 +694,7 @@ def test_qa_r3_rxn_profile_auto_input_name_derivation_and_override(tmp_path: Pat
     assert wf06_inputs["input_name"]["required"] is False
     assert wf06_inputs["target_continuation"]["default"] == "workstation"
 
-    steps = {step.get("name"): step.get("run", "") for step in wf06["jobs"]["rxn_profile"]["steps"]}
+    steps = {step.get("name"): step.get("run", "") for step in wf06["jobs"]["aggregate_and_seal"]["steps"]}
     seal_script = _extract_heredoc_py(steps["Seal and verify cochem.student-handoff/2 reaction profile bundle"])
 
     chf2o_r = (

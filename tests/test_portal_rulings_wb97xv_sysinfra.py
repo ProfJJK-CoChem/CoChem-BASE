@@ -125,25 +125,38 @@ def test_workflows_align_with_method_matrix_v4_and_4thread_timeouts() -> None:
     nci_on = nci_wf.get("on") or nci_wf[True]
     assert nci_on["workflow_dispatch"]["inputs"]["method"]["default"] == "wB97M-V"
     assert nci_on["workflow_dispatch"]["inputs"]["opt_method"]["default"] == "r2SCAN-D4"
+    assert nci_on["workflow_dispatch"]["inputs"]["opt_basis"]["default"] == "def2-TZVP"
+    assert nci_on["workflow_dispatch"]["inputs"]["bsse_basis"]["default"] == "def2-TZVPD"
     assert "wB97X-D3" not in nci_on["workflow_dispatch"]["inputs"]["method"]["options"]
-    assert nci_wf["jobs"]["nci_dimer_bsse"]["timeout-minutes"] == 180
+    assert set(nci_wf["jobs"].keys()) == {"plan_crest_nci", "refine_and_bsse", "aggregate_and_seal"}
+    assert nci_wf["jobs"]["refine_and_bsse"]["timeout-minutes"] == 180
 
     gvpt2_wf = yaml.safe_load((wf_dir / "05_gvpt2_6shard_anharmonic.yml").read_text(encoding="utf-8"))
     gvpt2_on = gvpt2_wf.get("on") or gvpt2_wf[True]
     assert gvpt2_on["workflow_dispatch"]["inputs"]["method"]["default"] == "r2SCAN-D4"
     assert set(gvpt2_on["workflow_dispatch"]["inputs"]["method"]["options"]) == {"r2SCAN-D4", "B3LYP-D3BJ"}
+    assert gvpt2_on["workflow_dispatch"]["inputs"]["basis"]["default"] == "def2-TZVP"
     assert "STO-3G" not in gvpt2_on["workflow_dispatch"]["inputs"]["basis"]["options"]
     assert gvpt2_on["workflow_dispatch"]["inputs"]["step_size"]["default"] == "0.04"
+    assert gvpt2_wf["jobs"]["gvpt2_shard"]["strategy"]["matrix"]["shard_id"] == list(range(12))
     assert gvpt2_wf["jobs"]["gvpt2_shard"]["timeout-minutes"] == 300
     assert gvpt2_wf["jobs"]["gvpt2_shard"]["env"]["OMP_NUM_THREADS"] == "4"
 
     rxn_wf = yaml.safe_load((wf_dir / "06_aimnet2_neb_pyscf_rxn_profile.yml").read_text(encoding="utf-8"))
-    assert rxn_wf["jobs"]["rxn_profile"]["timeout-minutes"] == 180
-    assert rxn_wf["jobs"]["rxn_profile"]["env"]["OMP_NUM_THREADS"] == "4"
+    rxn_on = rxn_wf.get("on") or rxn_wf[True]
+    assert rxn_on["workflow_dispatch"]["inputs"]["stage"]["default"] == "mlff"
+    assert set(rxn_wf["jobs"].keys()) == {"mlff_saddle_gate", "dft_sp_matrix", "aggregate_and_seal"}
+    assert rxn_wf["jobs"]["mlff_saddle_gate"]["env"]["OMP_NUM_THREADS"] == "4"
+    assert rxn_wf["jobs"]["dft_sp_matrix"]["timeout-minutes"] == 240
+    assert rxn_wf["jobs"]["dft_sp_matrix"]["env"]["OMP_NUM_THREADS"] == "4"
     rxn_text = (wf_dir / "06_aimnet2_neb_pyscf_rxn_profile.yml").read_text(encoding="utf-8")
     assert "DF-wB97X-D3" not in rxn_text
     assert "--xc wb97m_v" in rxn_text
 
+    spcat_wf = yaml.safe_load((wf_dir / "07_spcat_8_18ghz_prediction.yml").read_text(encoding="utf-8"))
+    spcat_in = (spcat_wf.get("on") or spcat_wf[True])["workflow_dispatch"]["inputs"]
+    assert "delta_j_khz" in spcat_in and "delta_k_khz" in spcat_in
+    assert "gvpt2_json" in spcat_in and "pyscf_json" in spcat_in
     spcat_text = (wf_dir / "07_spcat_8_18ghz_prediction.yml").read_text(encoding="utf-8")
     assert "100.0000" not in spcat_text
     assert "compute_asymmetric_top_partition_function" in spcat_text
@@ -204,7 +217,9 @@ def test_sysinfra_devcontainer_sentinel_wrappers_and_guide_sync() -> None:
     assert 'st["dft"].get("method_label")' in rxn_wf_text
 
     dist = json.loads((REPO_ROOT / "scripts" / "module-distribution.json").read_text(encoding="utf-8"))
-    assert dist["modules"]["kinetic"]["revision"] == "f872d7d35e9dd4b7035013b2233619bc4b184ad3"
+    kinetic_rev = dist["modules"]["kinetic"]["revision"]
+    assert len(kinetic_rev) == 40 and all(ch in "0123456789abcdef" for ch in kinetic_rev)
+    assert f"CoChem-KINETIC.git@{kinetic_rev}" in rxn_wf_text
     assert dist["modules"]["scribe"]["revision"] == "8ca3b2b55b284bf9217b7a57eafa300047d9defc"
     assert dist["modules"]["topos"]["revision"] == "b2ad5fc3dec6097a91f121ca8e65261ac4775b5a"
     assert "CoChem-SCRIBE.git@8ca3b2b55b284bf9217b7a57eafa300047d9defc" in setup_sh

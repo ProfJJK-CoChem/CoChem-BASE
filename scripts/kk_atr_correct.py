@@ -488,7 +488,7 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     if args.output_json is not None:
         args.output_json.parent.mkdir(parents=True, exist_ok=True)
-        args.output_json.write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
+        args.output_json.write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8", newline="\n")
 
     print(json.dumps(summary, indent=2))
     return 0

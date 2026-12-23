@@ -1,18 +1,22 @@
 #!/usr/bin/env python3
-"""Deterministic 6-Shard Barone GVPT2 Displaced-Geometry Hessian Runner & Aggregator.
+"""Deterministic Dynamic N-Shard (Default K=12) Barone GVPT2 Displaced-Geometry Hessian Runner & Aggregator.
 
-CHEM 312 Module 3 (Tennessee Tech University) — Implements K=6 parallel shard
-partitioning of displaced-geometry Cartesian/normal-mode Hessians and exact
-central-difference cubic (phi_ijk) & semi-diagonal quartic (phi_iikk)
-aggregation for Barone GVPT2 anharmonic vibrational frequencies with Martin
-Fermi-resonance screening.
+CHEM 312 Module 3 (Cumberland University / Tennessee Tech University) — Implements dynamic
+N-shard parallel partitioning (`DEFAULT_N_SHARDS = 12`, shard IDs `0..n_shards-1`) of
+displaced-geometry Cartesian/normal-mode Hessians and exact central-difference cubic (phi_ijk)
+& semi-diagonal quartic (phi_iikk) aggregation for Barone GVPT2 anharmonic vibrational
+frequencies with Martin Fermi-resonance screening and rovibrational VPT2 constants.
 
 Key invariants:
-  - Deterministic K=6 partitioning (shard_id in 0..5): 100% displacement
-    coverage, 0 overlap across shards.
-  - Fail-closed incomplete-shard guard: if ANY shard 0..5 or expected
-    displacement is absent, downstream anharmonic results are explicitly marked
-    "PENDING" (never fabricated or substituted with harmonic values).
+  - Deterministic N-shard partitioning (`shard_id in 0..n_shards-1`, default `DEFAULT_N_SHARDS = 12`):
+    100% displacement coverage, 0 overlap across shards.
+  - Fail-closed incomplete-shard guard: derives expected shard IDs dynamically from `plan["n_shards"]`;
+    if ANY shard `0..n_shards-1` (e.g., shard 11 in a 12-shard plan) or expected displacement is
+    absent, downstream anharmonic results are explicitly marked "PENDING" (never fabricated or
+    substituted with harmonic values).
+  - Explicit per-atom `masses_amu` enforcement (POD5-14): whenever deuterium / isotopologue mode
+    is requested, requires explicit per-atom masses with deuterium mass `2.01410177812` u and
+    hashes `masses_amu` into the SHA-256 manifest.
   - Pure dimensionless reduced normal-coordinate VPT2 formulas (Barone 2005)
     with Martin Fermi Type-I/Type-II resonance screening.
 """
@@ -29,10 +33,11 @@ from typing import Any, Mapping, Sequence
 
 import numpy as np
 
-DEFAULT_N_SHARDS = 6
+DEFAULT_N_SHARDS = 12
 DEFAULT_GVPT2_STEP_Q = 0.04
 MIN_GVPT2_STEP_Q = 0.025
 MAX_GVPT2_STEP_Q = 0.05
+LAM_CUTOFF_CM1 = 120.0
 DEFAULT_GVPT2_METHOD = "r2SCAN-D4"
 ANHARMONIC_SCOPE = (
     "fermi_type_I_II_polyad_GVPT2_frequencies_harmonic_IR_intensities_no_darling_dennison"
@@ -45,19 +50,85 @@ CM1_TO_MHZ = 29979.2458
 CM1_TO_KHZ = 29979245.8
 BOHR_TO_ANGSTROM = 0.529177210903
 AMU_TO_ELECTRON_MASS = 1822.888486209
+DEUTERIUM_MASS_AMU = 2.01410177812
+
+
+def compute_masses_sha256(masses_amu: Sequence[float]) -> str:
+    """Compute canonical SHA-256 hex digest of explicit per-atom masses_amu vector (POD5-14)."""
+    canonical = json.dumps([round(float(m), 9) for m in masses_amu], separators=(",", ":")).encode("utf-8")
+    return hashlib.sha256(canonical).hexdigest()
+
+
+def load_masses_amu_from_json(path: Path) -> list[float]:
+    resolved = Path(path).resolve()
+    if not resolved.is_file():
+        raise FileNotFoundError(f"Masses JSON not found: {resolved}")
+    raw = json.loads(resolved.read_text(encoding="utf-8"))
+    if isinstance(raw, list):
+        return [float(x) for x in raw]
+    if isinstance(raw, Mapping) and isinstance(raw.get("masses_amu"), list):
+        return [float(x) for x in raw["masses_amu"]]
+    raise ValueError(f"Masses JSON {resolved.name} must be a list of floats or contain 'masses_amu'.")
+
+
+def validate_isotope_masses_amu(
+    symbols: Sequence[str],
+    masses_amu: Sequence[float] | None,
+    *,
+    deuterium_count: int = 0,
+    isotopologue_mode: bool = False,
+) -> tuple[list[float] | None, str | None]:
+    """Enforce explicit per-atom masses_amu (with D=2.01410177812 u) for deuterium/isotopologue runs (POD5-14)."""
+    n_at = len(symbols)
+    d_sym_count = sum(1 for s in symbols if str(s).strip().upper() == "D")
+    requires_explicit = bool(isotopologue_mode) or int(deuterium_count) > 0 or d_sym_count > 0
+
+    if masses_amu is None:
+        if requires_explicit:
+            raise ValueError(
+                f"EXPLICIT_ISOTOPE_MASSES_REQUIRED: Deuterium/isotopologue mode "
+                f"(isotopologue_mode={isotopologue_mode}, deuterium_count={deuterium_count}, D_symbols={d_sym_count}) "
+                f"requires an explicit per-atom masses_amu vector (length {n_at} with D={DEUTERIUM_MASS_AMU} u); "
+                "refusing silent 1H principal-isotope fallback."
+            )
+        return None, None
+
+    masses_list = [float(m) for m in masses_amu]
+    if len(masses_list) != n_at:
+        raise ValueError(f"Expected masses_amu length {n_at}, got {len(masses_list)}.")
+    if not all(math.isfinite(m) and m > 0.0 for m in masses_list):
+        raise ValueError("All entries in masses_amu must be finite and strictly positive.")
+
+    if requires_explicit:
+        d_needed = max(int(deuterium_count), d_sym_count)
+        if d_needed > 0:
+            d_found = sum(1 for m in masses_list if abs(m - DEUTERIUM_MASS_AMU) < 0.01)
+            if d_found < d_needed:
+                raise ValueError(
+                    f"DEUTERIUM_MASS_MISMATCH: Expected at least {d_needed} deuterium atom(s) "
+                    f"(~{DEUTERIUM_MASS_AMU} u) in masses_amu, found {d_found}."
+                )
+    return masses_list, compute_masses_sha256(masses_list)
 
 
 def _resolve_atomic_masses_amu(symbols: Sequence[str]) -> np.ndarray:
     """Resolve exact principal monoisotopic nuclear masses (amu) dynamically.
 
     Never falls back to terrestrial isotope-averaged atomic weights (`MASSES` / `atomic_weight`).
+    Fails closed if symbol 'D' is present without explicit per-atom `masses_amu`.
     """
+    if any(str(s).strip().upper() == "D" for s in symbols):
+        raise ValueError(
+            "EXPLICIT_ISOTOPE_MASSES_REQUIRED: Symbol 'D' requires explicit per-atom masses_amu "
+            f"(with D={DEUTERIUM_MASS_AMU} u); refusing principal-isotope lookup that could map D to 1H."
+        )
     try:
         from cochem_base.core_engine.cochem_mass_resolver import get_dynamic_atomic_mass  # type: ignore[import-not-found]
 
         return np.asarray([float(get_dynamic_atomic_mass(s)) for s in symbols], dtype=np.float64)
-    except Exception:
-        pass
+    except (ImportError, ModuleNotFoundError, AttributeError, RuntimeError, ValueError):
+        mass_resolver_missing = True
+        _ = mass_resolver_missing
     try:
         from pyscf import gto  # type: ignore[import-not-found]
         from pyscf.data import elements as pyscf_elements  # type: ignore[import-not-found]
@@ -74,8 +145,9 @@ def _resolve_atomic_masses_amu(symbols: Sequence[str]) -> np.ndarray:
         mol_tmp.verbose = 0
         mol_tmp.build(dump_input=False)
         return np.asarray(mol_tmp.atom_mass_list(isotope_avg=False), dtype=np.float64)
-    except Exception:
-        pass
+    except (ImportError, ModuleNotFoundError, AttributeError, RuntimeError, ValueError):
+        pyscf_missing = True
+        _ = pyscf_missing
     try:
         from mendeleev import element as mendeleev_element  # type: ignore[import-not-found]
 
@@ -205,9 +277,14 @@ def build_gvpt2_plan(
     n_shards: int = DEFAULT_N_SHARDS,
     step_size: float = DEFAULT_GVPT2_STEP_Q,
     normal_modes_json: Path | None = None,
+    masses_amu: Sequence[float] | None = None,
+    masses_json: Path | None = None,
+    deuterium_count: int = 0,
+    isotopologue_mode: bool = False,
     write_xyz_files: bool = True,
 ) -> dict[str, Any]:
-    """Generate equilibrium displacement plan partitioned across K=6 shards."""
+    """Generate equilibrium displacement plan partitioned across K parallel shards (default 12)."""
+    validate_gvpt2_step_q(step_size)
     resolved_xyz = xyz_path.resolve()
     symbols, coords, comment = parse_xyz_single(resolved_xyz)
     n_atoms = len(symbols)
@@ -218,11 +295,14 @@ def build_gvpt2_plan(
     harmonic_cm1: list[float] | None = None
     eq_hessian_q: list[list[float]] | None = None
     dx_bohr: list[list[float]] | None = None
-    masses_amu: list[float] | None = None
+    resolved_masses: list[float] | None = (
+        [float(m) for m in masses_amu]
+        if masses_amu is not None
+        else (load_masses_amu_from_json(masses_json) if masses_json is not None else None)
+    )
     disp_vectors: list[np.ndarray] = []
 
     if normal_modes_json is not None:
-        validate_gvpt2_step_q(step_size)
         nm_path = normal_modes_json.resolve()
         nm_data = json.loads(nm_path.read_text(encoding="utf-8"))
         harmonic_cm1 = [float(w) for w in nm_data["harmonic_cm1"]]
@@ -241,8 +321,8 @@ def build_gvpt2_plan(
                     f"Expected dx_bohr shape {(len(harmonic_cm1), 3 * n_atoms)}, got {dx_arr.shape}."
                 )
             dx_bohr = dx_arr.tolist()
-        if "masses_amu" in nm_data and nm_data["masses_amu"] is not None:
-            masses_amu = [float(m) for m in nm_data["masses_amu"]]
+        if resolved_masses is None and "masses_amu" in nm_data and nm_data["masses_amu"] is not None:
+            resolved_masses = [float(m) for m in nm_data["masses_amu"]]
         coord_basis = "normal_mode"
     else:
         for atom_idx in range(n_atoms):
@@ -250,6 +330,13 @@ def build_gvpt2_plan(
                 vec = np.zeros((n_atoms, 3), dtype=np.float64)
                 vec[atom_idx, axis_idx] = 1.0
                 disp_vectors.append(vec)
+
+    validated_masses, masses_sha256 = validate_isotope_masses_amu(
+        symbols,
+        resolved_masses,
+        deuterium_count=int(deuterium_count),
+        isotopologue_mode=bool(isotopologue_mode),
+    )
 
     n_modes = len(disp_vectors)
     shard_map = partition_displacements_deterministic(n_modes, n_shards=n_shards)
@@ -277,6 +364,7 @@ def build_gvpt2_plan(
                         f"GVPT2 shard={sid} mode={m_idx} sign={sign:+d} step={step_size}",
                     ),
                     encoding="utf-8",
+                    newline="\n",
                 )
                 item["xyz_relpath"] = f"displaced_xyz/{xyz_name}"
                 item["xyz_sha256"] = sha256_file(xyz_out)
@@ -295,7 +383,10 @@ def build_gvpt2_plan(
         "equilibrium_comment": comment,
         "symbols": symbols,
         "eq_coords_ang": coords.tolist(),
-        "masses_amu": masses_amu,
+        "masses_amu": validated_masses,
+        "masses_amu_sha256": masses_sha256,
+        "deuterium_count": int(deuterium_count),
+        "isotopologue_mode": bool(isotopologue_mode or int(deuterium_count) > 0),
         "n_atoms": n_atoms,
         "n_modes": n_modes,
         "total_displacements": 2 * n_modes,
@@ -307,7 +398,7 @@ def build_gvpt2_plan(
         "shards": shards_payload,
     }
     plan_path = out_dir / "gvpt2_plan.json"
-    plan_path.write_text(json.dumps(plan, indent=2) + "\n", encoding="utf-8")
+    plan_path.write_text(json.dumps(plan, indent=2) + "\n", encoding="utf-8", newline="\n")
     return plan
 
 
@@ -839,6 +930,54 @@ def compute_rovibrational_constants(
     delta_b_vib_mhz = delta_b_vib_cm1 * CM1_TO_MHZ
     B_0_mhz = B_e_mhz + delta_b_vib_mhz
 
+    # REJ-PREEMPT-03 / UX-77: Large-Amplitude Motion (LAM, omega < 120 cm^-1) sensitivity check
+    lam_indices = [k for k in range(n_modes) if float(omega[k]) < LAM_CUTOFF_CM1]
+    keep_modes = [k for k in range(n_modes) if float(omega[k]) >= LAM_CUTOFF_CM1]
+    lam_modes_below_120cm1 = [
+        {
+            "mode_index": int(k),
+            "omega_cm1": float(omega[k]),
+            "alpha_A_mhz": float(alpha_mhz[k, 0]),
+            "alpha_B_mhz": float(alpha_mhz[k, 1]),
+            "alpha_C_mhz": float(alpha_mhz[k, 2]),
+        }
+        for k in lam_indices
+    ]
+    delta_b_vib_excl_lam_cm1 = np.zeros(3, dtype=np.float64)
+    if not lam_indices:
+        delta_b_vib_excl_lam_cm1[:] = delta_b_vib_cm1
+    else:
+        for beta in range(3):
+            b_sq = float(B_e_cm1[beta] ** 2)
+            inert_excl = sum(
+                (-2.0 * b_sq / float(omega[k])) * sum(0.75 * (float(a_ten[k, beta, g]) ** 2) / float(I_pa[g]) for g in range(3))
+                for k in keep_modes
+            )
+            cor_excl = 0.0
+            for idx_k, k in enumerate(keep_modes):
+                wk = float(omega[k])
+                for l_idx in keep_modes[idx_k + 1 :]:
+                    wl = float(omega[l_idx])
+                    z_sq = float(zeta[beta, k, l_idx] ** 2)
+                    cor_excl += (-2.0 * b_sq) * z_sq * (-((wk - wl) ** 2) / (wk * wl * (wk + wl)))
+            anh_excl = sum(
+                -b_sq * inv_sqrt_2b * float(a_ten[l_idx, beta, beta]) * float(phi3_cm1[k, k, l_idx]) / (float(omega[l_idx]) ** 1.5)
+                for k in keep_modes
+                for l_idx in keep_modes
+            )
+            delta_b_vib_excl_lam_cm1[beta] = -0.5 * (inert_excl + cor_excl + anh_excl)
+    B_0_excl_lam_mhz = B_e_mhz + (delta_b_vib_excl_lam_cm1 * CM1_TO_MHZ)
+    B_0_excluding_lam_dict = {
+        "A": float(B_0_excl_lam_mhz[0]),
+        "B": float(B_0_excl_lam_mhz[1]),
+        "C": float(B_0_excl_lam_mhz[2]),
+    }
+    lam_shift_dict = {
+        "Delta_A_lam_mhz": float(B_0_mhz[0] - B_0_excl_lam_mhz[0]),
+        "Delta_B_lam_mhz": float(B_0_mhz[1] - B_0_excl_lam_mhz[1]),
+        "Delta_C_lam_mhz": float(B_0_mhz[2] - B_0_excl_lam_mhz[2]),
+    }
+
     # Quartic centrifugal distortion tensor tau_{a,b,g,d} in cm^-1 -> kHz
     # tau_{abgd} = -4 * B_unit^3 / (I_a I_b I_g I_d) * sum_k a_k^(ab) a_k^(gd) / omega_k^2
     prefac = -4.0 * (B_UNIT_CM1_AMU_A2 ** 3)
@@ -890,6 +1029,10 @@ def compute_rovibrational_constants(
             "Delta_C_vib": float(delta_b_vib_mhz[2]),
         },
         "B_0_mhz": {"A": float(B_0_mhz[0]), "B": float(B_0_mhz[1]), "C": float(B_0_mhz[2])},
+        "lam_cutoff_cm1": float(LAM_CUTOFF_CM1),
+        "lam_modes_below_120cm1": lam_modes_below_120cm1,
+        "B_0_excluding_lam_mhz": B_0_excluding_lam_dict,
+        "delta_B_0_lam_shift_mhz": lam_shift_dict,
         "alpha_mhz": [
             {"mode_index": k, "omega_cm1": float(omega[k]), "alpha_A": float(alpha_mhz[k, 0]), "alpha_B": float(alpha_mhz[k, 1]), "alpha_C": float(alpha_mhz[k, 2])}
             for k in range(n_modes)
@@ -920,7 +1063,7 @@ def aggregate_shards(
     fermi_martin_cm1: float = 1.0,
     max_post_tr_residual: float = 1e-3,
 ) -> dict[str, Any]:
-    """Aggregate K=6 shard outputs into gvpt2_shard_manifest.json with strict PENDING guard."""
+    """Aggregate dynamic N-shard (default 12; shard IDs 0..n_shards-1) outputs into gvpt2_shard_manifest.json with strict PENDING guard."""
     resolved_plan = plan_path.resolve()
     plan = json.loads(resolved_plan.read_text(encoding="utf-8"))
     n_shards = int(plan["n_shards"])
@@ -929,6 +1072,14 @@ def aggregate_shards(
     asr_limit = float(max_post_tr_residual)
     if asr_limit <= 0.0 or not math.isfinite(asr_limit):
         raise ValueError(f"max_post_tr_residual must be a positive finite float; got {max_post_tr_residual!r}.")
+
+    # POD5-14: Enforce explicit per-atom masses_amu for deuterated/isotopologue plans and hash into manifest
+    validated_masses, masses_sha256 = validate_isotope_masses_amu(
+        plan.get("symbols") or [],
+        plan.get("masses_amu"),
+        deuterium_count=int(plan.get("deuterium_count", 0)),
+        isotopologue_mode=bool(plan.get("isotopologue_mode", False)),
+    )
 
     out_dir = output_dir.resolve()
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -1052,6 +1203,10 @@ def aggregate_shards(
         "created_at_utc": _utc_now(),
         "plan_path": str(resolved_plan),
         "plan_sha256": sha256_file(resolved_plan),
+        "masses_amu": validated_masses,
+        "masses_amu_sha256": masses_sha256,
+        "deuterium_count": int(plan.get("deuterium_count", 0)),
+        "isotopologue_mode": bool(plan.get("isotopologue_mode", False)),
         "n_shards": n_shards,
         "n_modes": n_modes,
         "total_displacements": int(plan["total_displacements"]),
@@ -1101,7 +1256,7 @@ def aggregate_shards(
                     if eq_p.is_file():
                         _, eq_coords, _ = parse_xyz_single(eq_p)
                 if eq_coords is not None:
-                    gvpt2_res["rotational_spectroscopy"] = compute_rovibrational_constants(
+                    rovib_doc = compute_rovibrational_constants(
                         symbols=plan["symbols"],
                         eq_coords_ang=np.asarray(eq_coords, dtype=np.float64),
                         harmonic_cm1=harmonic_cm1,
@@ -1109,6 +1264,18 @@ def aggregate_shards(
                         phi3_cm1=phi3_tensor,
                         masses_amu=plan.get("masses_amu"),
                     )
+                    gvpt2_res["rotational_spectroscopy"] = rovib_doc
+                    gvpt2_res["lam_modes_below_120cm1"] = rovib_doc.get("lam_modes_below_120cm1", [])
+                    gvpt2_res["B_0_excluding_lam_mhz"] = rovib_doc.get("B_0_excluding_lam_mhz")
+            if "lam_modes_below_120cm1" not in gvpt2_res:
+                gvpt2_res["lam_modes_below_120cm1"] = [
+                    {"mode_index": int(k), "omega_cm1": float(w)}
+                    for k, w in enumerate(harmonic_cm1)
+                    if float(w) < LAM_CUTOFF_CM1
+                ]
+                gvpt2_res["B_0_excluding_lam_mhz"] = None
+            manifest["lam_modes_below_120cm1"] = gvpt2_res["lam_modes_below_120cm1"]
+            manifest["B_0_excluding_lam_mhz"] = gvpt2_res["B_0_excluding_lam_mhz"]
             gvpt2_res["status"] = "COMPLETE"
             manifest["status"] = "COMPLETE"
             manifest["gvpt2_results"] = gvpt2_res
@@ -1130,8 +1297,11 @@ def aggregate_shards(
                 "zpve_anharmonic_cm1": "PENDING",
             }
 
+    manifest_canonical = json.dumps(manifest, sort_keys=True).encode("utf-8")
+    manifest["manifest_sha256"] = hashlib.sha256(manifest_canonical).hexdigest()
+
     manifest_path = out_dir / "gvpt2_shard_manifest.json"
-    manifest_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+    manifest_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8", newline="\n")
     return manifest
 
 
@@ -1241,26 +1411,29 @@ def run_pyscf_shard(
         "displacements": displacements_out,
     }
     shard_out_path = out_dir / f"shard_{int(shard_id)}.json"
-    shard_out_path.write_text(json.dumps(shard_doc, indent=2) + "\n", encoding="utf-8")
+    shard_out_path.write_text(json.dumps(shard_doc, indent=2) + "\n", encoding="utf-8", newline="\n")
     return shard_out_path
 
 
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
-        description="Deterministic 6-shard Barone GVPT2 Hessian planner, shard runner, and aggregator (CHEM 312 M3)."
+        description="Deterministic N-shard (default 12) Barone GVPT2 Hessian planner, shard runner, and aggregator (CHEM 312 M3)."
     )
     sub = p.add_subparsers(dest="command", required=True)
 
-    p_plan = sub.add_parser("plan", help="Generate deterministic K=6 displaced-geometry shard plan.")
+    p_plan = sub.add_parser("plan", help="Generate deterministic N-shard displaced-geometry shard plan.")
     p_plan.add_argument("--xyz", required=True, type=Path, help="Optimized equilibrium XYZ file.")
     p_plan.add_argument("--output-dir", required=True, type=Path, help="Directory for gvpt2_plan.json and displaced XYZs.")
-    p_plan.add_argument("--n-shards", type=int, default=DEFAULT_N_SHARDS, help="Number of parallel shards (default: 6).")
+    p_plan.add_argument("--n-shards", type=int, default=DEFAULT_N_SHARDS, help=f"Number of parallel shards (default: {DEFAULT_N_SHARDS}).")
     p_plan.add_argument("--step-size", type=float, default=DEFAULT_GVPT2_STEP_Q, help="Displacement step size dq in [0.025, 0.05] (default: 0.04).")
     p_plan.add_argument("--normal-modes-json", type=Path, default=None, help="Optional harmonic normal-modes JSON.")
+    p_plan.add_argument("--masses-json", type=Path, default=None, help="Explicit per-atom masses_amu JSON (required for deuterium/isotopologue mode).")
+    p_plan.add_argument("--deuterium-count", type=int, default=0, help="Deuterium count (>0 enforces explicit D=2.01410177812 u masses_amu).")
+    p_plan.add_argument("--isotopologue-mode", action="store_true", help="Require explicit per-atom masses_amu for isotopologue GVPT2 runs.")
 
-    p_run = sub.add_parser("run-shard", help="Execute PySCF Hessians for one shard_id in 0..5.")
+    p_run = sub.add_parser("run-shard", help="Execute PySCF Hessians for one shard_id in 0..N-1.")
     p_run.add_argument("--plan", required=True, type=Path, help="Path to gvpt2_plan.json.")
-    p_run.add_argument("--shard-id", required=True, type=int, help="Shard index (0..5).")
+    p_run.add_argument("--shard-id", required=True, type=int, help="Shard index (0..N-1).")
     p_run.add_argument("--output-dir", required=True, type=Path, help="Directory to write shard_<id>.json.")
     p_run.add_argument("--method", default=DEFAULT_GVPT2_METHOD)
     p_run.add_argument("--basis", default="def2-SVP")
@@ -1270,9 +1443,9 @@ def build_parser() -> argparse.ArgumentParser:
     p_run.add_argument("--solvent-name", default=None)
     p_run.add_argument("--threads", type=int, default=None, help="PySCF/OpenMP threads (defaults to OMP_NUM_THREADS or 4).")
 
-    p_agg = sub.add_parser("aggregate", help="Aggregate all 6 shards into gvpt2_shard_manifest.json.")
+    p_agg = sub.add_parser("aggregate", help="Aggregate all shards into gvpt2_shard_manifest.json.")
     p_agg.add_argument("--plan", required=True, type=Path, help="Path to gvpt2_plan.json.")
-    p_agg.add_argument("--shards-dir", required=True, type=Path, help="Directory containing shard_0.json..shard_5.json.")
+    p_agg.add_argument("--shards-dir", required=True, type=Path, help="Directory containing shard_0.json..shard_<N-1>.json.")
     p_agg.add_argument("--output-dir", required=True, type=Path, help="Directory for gvpt2_shard_manifest.json.")
     p_agg.add_argument("--fermi-delta-cm1", type=float, default=200.0)
     p_agg.add_argument("--fermi-martin-cm1", type=float, default=1.0)
@@ -1288,6 +1461,9 @@ def main(argv: Sequence[str] | None = None) -> int:
             n_shards=args.n_shards,
             step_size=args.step_size,
             normal_modes_json=args.normal_modes_json,
+            masses_json=args.masses_json,
+            deuterium_count=args.deuterium_count,
+            isotopologue_mode=bool(args.isotopologue_mode),
         )
         print(json.dumps({k: v for k, v in res.items() if k != "shards"}, indent=2))
         return 0

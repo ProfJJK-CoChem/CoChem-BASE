@@ -49,7 +49,7 @@ def test_workflow_06_emits_rxn_export_v1_for_both_q_minus1_and_q0_shuttle(tmp_pa
     assert "Cumberland University" in wf_inputs["course_id"]["description"]
     assert "Tennessee Tech University" in wf_inputs["course_id"]["description"]
 
-    steps = {s.get("name"): s.get("run", "") for s in wf06["jobs"]["rxn_profile"]["steps"]}
+    steps = {s.get("name"): s.get("run", "") for s in wf06["jobs"]["aggregate_and_seal"]["steps"]}
     seal_script = _extract_heredoc_py(steps["Seal and verify cochem.student-handoff/2 reaction profile bundle"])
 
     # 1. Anionic Q=-1 Team 4 5-point stepwise NAS using real repo example geometries
@@ -211,6 +211,7 @@ def test_workflow_06_emits_rxn_export_v1_for_both_q_minus1_and_q0_shuttle(tmp_pa
             "PILLAR-5-COMPUTATIONAL=0b2947a62f4dead2c2ccb1a3d90054d364291e37",
             "--pillar-commit",
             "PILLAR-8-PROVENANCE-ARCHIVAL=356a34a20963e1df19bc3a37de699d71882afd27",
+            "--allow-root-ai-log",
             "--output-dir",
             str(signed_dir),
         ],

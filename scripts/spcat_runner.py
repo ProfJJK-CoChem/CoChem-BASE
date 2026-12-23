@@ -11,16 +11,27 @@ CSV, JSON, or optional Apache Parquet (lazy-importing pyarrow only when requeste
 from __future__ import annotations
 
 import argparse
+from collections import Counter
 import csv
 import json
 import os
+import re
 import shutil
 import subprocess
+import sys
 import uuid
 from pathlib import Path
-from typing import Any, Literal, Sequence
+from typing import Any, Literal, Mapping, Sequence
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
+
+INSTITUTION_HEADER = "Cumberland University (TTU CP-FTMW Collaborator)"
+ETHANOL_DEFAULT_A_MHZ = 34891.800
+ETHANOL_ELEMENT_COUNTS = {"C": 2, "H": 6, "O": 1}
+_PYSCF_OPT_HEADER_RE = re.compile(
+    r"(?:pyscf|r2scan-d4|b3lyp-d3bj|wb97m-v|wb97x-v|wb97x-d3|geometric|optimized)",
+    re.IGNORECASE,
+)
 
 # Ensure 64-bit JAX initialization per Quick Start §QS-3
 os.environ["JAX_ENABLE_X64"] = "True"
@@ -38,23 +49,36 @@ class MethodologyViolationError(ValueError):
 
 
 class SPCATDeckConfig(BaseModel):
-    """Configuration for Pickett SPCAT calculation."""
+    """Configuration for Pickett SPCAT calculation (Watson A- or S-reduction; CP-FTMW default T_rot=2.0 K)."""
 
     model_config = {"extra": "allow"}
 
     a_mhz: float = Field(..., gt=0.0, description="Rotational constant A (MHz)")
     b_mhz: float = Field(..., gt=0.0, description="Rotational constant B (MHz)")
     c_mhz: float = Field(..., gt=0.0, description="Rotational constant C (MHz)")
-    dj_khz: float = Field(default=0.0, description="Quartic distortion D_J (kHz)")
-    djk_khz: float = Field(default=0.0, description="Quartic distortion D_JK (kHz)")
-    dk_khz: float = Field(default=0.0, description="Quartic distortion D_K (kHz)")
-    d1_khz: float = Field(default=0.0, description="Quartic distortion d_1 (kHz)")
-    d2_khz: float = Field(default=0.0, description="Quartic distortion d_2 (kHz)")
+    reduction: Literal["A", "S"] = Field(
+        default="A", description="Watson quartic reduction: A (DJ, DJK, DK, dJ, dK) or S (D_J, D_JK, D_K, d_1, d_2)"
+    )
+    dj_khz: float = Field(default=0.0, description="Quartic distortion Delta_J (A) or D_J (S) in kHz")
+    djk_khz: float = Field(default=0.0, description="Quartic distortion Delta_JK (A) or D_JK (S) in kHz")
+    dk_khz: float = Field(default=0.0, description="Quartic distortion Delta_K (A) or D_K (S) in kHz")
+    delta_j_khz: float | None = Field(
+        default=None, description="Watson A-reduction off-diagonal quartic delta_J (kHz; A-reduction only)"
+    )
+    delta_k_khz: float | None = Field(
+        default=None, description="Watson A-reduction off-diagonal quartic delta_K (kHz; A-reduction only)"
+    )
+    d1_khz: float | None = Field(
+        default=None, description="Watson S-reduction off-diagonal quartic d_1 (kHz; S-reduction only)"
+    )
+    d2_khz: float | None = Field(
+        default=None, description="Watson S-reduction off-diagonal quartic d_2 (kHz; S-reduction only)"
+    )
     mu_a: float = Field(default=0.0, description="Dipole moment component mu_a (Debye)")
     mu_b: float = Field(default=0.0, description="Dipole moment component mu_b (Debye)")
     mu_c: float = Field(default=0.0, description="Dipole moment component mu_c (Debye)")
     temperature_k: float = Field(
-        default=298.15, gt=0.0, description="Simulation temperature (K)"
+        default=2.0, gt=0.0, description="Simulation rotational temperature T_rot (K; CP-FTMW jet default 2.0 K)"
     )
     constant_type: Literal["B0", "Be"] = Field(
         default="B0", description="Constant type: B0 (ground) or Be (equilibrium)"
@@ -62,6 +86,188 @@ class SPCATDeckConfig(BaseModel):
     delta_b_vib_mhz: float | None = Field(
         default=None, description="Vibrational correction Delta B_vib (MHz)"
     )
+
+    @model_validator(mode="after")
+    def _validate_reduction_quartics(self) -> "SPCATDeckConfig":
+        """Fail closed on cross-reduction Watson A<->S quartic parameter mixing (POD5-13)."""
+        red = str(self.reduction).upper()
+        if red == "A":
+            if (self.d1_khz is not None and abs(float(self.d1_khz)) > 0.0) or (
+                self.d2_khz is not None and abs(float(self.d2_khz)) > 0.0
+            ):
+                raise MethodologyViolationError(
+                    "WATSON_REDUCTION_MISMATCH: Watson S-reduction d1_khz/d2_khz cannot be aliased to "
+                    "Watson A-reduction delta_J/delta_K (d_1 ~ -delta_J and d_2 != delta_K). "
+                    "Supply delta_j_khz/delta_k_khz for reduction='A' or set reduction='S'."
+                )
+        elif red == "S":
+            if (self.delta_j_khz is not None and abs(float(self.delta_j_khz)) > 0.0) or (
+                self.delta_k_khz is not None and abs(float(self.delta_k_khz)) > 0.0
+            ):
+                raise MethodologyViolationError(
+                    "WATSON_REDUCTION_MISMATCH: Watson A-reduction delta_j_khz/delta_k_khz cannot be passed "
+                    "directly into Watson S-reduction without Watson transformation. "
+                    "Supply d1_khz/d2_khz for reduction='S' or set reduction='A'."
+                )
+        return self
+
+
+def _read_xyz_header_and_counts(xyz_path: Path) -> tuple[str, dict[str, int]]:
+    lines = xyz_path.read_text(encoding="utf-8").strip().splitlines()
+    if len(lines) < 3:
+        raise ValueError(f"Invalid XYZ file: {xyz_path}")
+    n_atoms = int(lines[0].strip())
+    comment = lines[1].strip()
+    syms: list[str] = []
+    for row in lines[2 : 2 + n_atoms]:
+        parts = row.split()
+        if parts:
+            syms.append(parts[0].strip().capitalize())
+    return comment, dict(sorted(Counter(syms).items()))
+
+
+def verify_geom_opt_provenance(xyz_path: Path) -> dict[str, Any]:
+    """Verify whether an XYZ file carries an authentic PySCF optimization header (`UX-71`)."""
+    resolved = Path(xyz_path).resolve()
+    if not resolved.is_file():
+        raise FileNotFoundError(f"XYZ file not found: {resolved}")
+    comment, counts = _read_xyz_header_and_counts(resolved)
+    has_method_tag = bool(_PYSCF_OPT_HEADER_RE.search(comment))
+    has_energy_float = bool(re.search(r"-\d+\.\d{4,}", comment))
+    verified = bool(has_method_tag and has_energy_float)
+    return {
+        "geom_opt_provenance": verified,
+        "xyz_path": str(resolved),
+        "header": comment,
+        "element_counts": counts,
+        "reason": (
+            "Verified PySCF/DFT optimization header with method tag and electronic energy."
+            if verified
+            else "Input XYZ lacks paired PySCF optimization header (method tag + electronic energy); treated as uncertified reference geometry."
+        ),
+    }
+
+
+def check_ethanol_default_mismatch(
+    xyz_path: Path,
+    a_mhz: float,
+    b_mhz: float | None = None,
+    c_mhz: float | None = None,
+) -> None:
+    """Fail closed if non-ethanol XYZ is paired with ethanol default A=34891.800 MHz (`UX-72`)."""
+    _, counts = _read_xyz_header_and_counts(Path(xyz_path).resolve())
+    if counts != ETHANOL_ELEMENT_COUNTS and abs(float(a_mhz) - ETHANOL_DEFAULT_A_MHZ) < 1e-2:
+        raise MethodologyViolationError(
+            f"ETHANOL_DEFAULT_MISMATCH: Input geometry {Path(xyz_path).name} has stoichiometry {counts} "
+            f"(not ethanol {ETHANOL_ELEMENT_COUNTS}), yet a_mhz={a_mhz:.3f} matches the ethanol starter default "
+            f"({ETHANOL_DEFAULT_A_MHZ:.3f} MHz). Supply --gvpt2-json / --pyscf-json or your molecule's rotational constants."
+        )
+
+
+def load_spcat_params_from_json(
+    *,
+    gvpt2_json: Path | None = None,
+    pyscf_json: Path | None = None,
+    reduction: Literal["A", "S"] = "A",
+) -> dict[str, Any]:
+    """Auto-import rotational constants, Watson quartics, and dipoles from GVPT2/PySCF JSON (`UX-72`)."""
+    params: dict[str, Any] = {"sources": {}}
+
+    if gvpt2_json is not None:
+        gp = Path(gvpt2_json).resolve()
+        if not gp.is_file():
+            raise FileNotFoundError(f"GVPT2 JSON not found: {gp}")
+        gdoc = json.loads(gp.read_text(encoding="utf-8"))
+        params["sources"]["gvpt2_json"] = str(gp)
+        rovib = (
+            (gdoc.get("gvpt2_results") or {}).get("rotational_spectroscopy")
+            if isinstance(gdoc.get("gvpt2_results"), Mapping)
+            else gdoc.get("rotational_spectroscopy", gdoc)
+        )
+        if not isinstance(rovib, Mapping) or "B_0_mhz" not in rovib:
+            raise ValueError(
+                f"GVPT2 JSON {gp.name} does not contain rotational_spectroscopy.B_0_mhz (status={gdoc.get('status')})."
+            )
+        b0 = rovib["B_0_mhz"]
+        params["a_mhz"] = float(b0["A"])
+        params["b_mhz"] = float(b0["B"])
+        params["c_mhz"] = float(b0["C"])
+        params["constant_type"] = "B0"
+        db = rovib.get("delta_B_vib_mhz")
+        if isinstance(db, Mapping) and "Delta_B_vib" in db:
+            params["delta_b_vib_mhz"] = float(db["Delta_B_vib"])
+
+        if reduction == "A":
+            qa = rovib.get("quartic_distortion_A_reduction_khz")
+            if isinstance(qa, Mapping):
+                params["dj_khz"] = float(qa.get("DJ") if qa.get("DJ") is not None else (qa.get("Delta_J") or 0.0))
+                params["djk_khz"] = float(qa.get("DJK") if qa.get("DJK") is not None else (qa.get("Delta_JK") or 0.0))
+                params["dk_khz"] = float(qa.get("DK") if qa.get("DK") is not None else (qa.get("Delta_K") or 0.0))
+                params["delta_j_khz"] = float(qa.get("dJ") if qa.get("dJ") is not None else (qa.get("delta_J") or 0.0))
+                params["delta_k_khz"] = float(qa.get("dK") if qa.get("dK") is not None else (qa.get("delta_K") or 0.0))
+        else:
+            qs = rovib.get("quartic_distortion_S_reduction_khz")
+            if isinstance(qs, Mapping):
+                params["dj_khz"] = float(qs.get("D_J") or 0.0)
+                params["djk_khz"] = float(qs.get("D_JK") or 0.0)
+                params["dk_khz"] = float(qs.get("D_K") or 0.0)
+                params["d1_khz"] = float(qs.get("d_1") or 0.0)
+                params["d2_khz"] = float(qs.get("d_2") or 0.0)
+
+    if pyscf_json is not None:
+        pp = Path(pyscf_json).resolve()
+        if not pp.is_file():
+            raise FileNotFoundError(f"PySCF JSON not found: {pp}")
+        pdoc = json.loads(pp.read_text(encoding="utf-8"))
+        params["sources"]["pyscf_json"] = str(pp)
+
+        # Support ranking.json / boltzmann_ensemble.json (pick winner conformer) or flat summary JSON
+        target_rec: Mapping[str, Any] = pdoc
+        if isinstance(pdoc.get("conformers"), list) and pdoc["conformers"]:
+            win_idx = pdoc.get("winner_conformer_index")
+            match = next(
+                (c for c in pdoc["conformers"] if isinstance(c, Mapping) and c.get("conformer_index") == win_idx),
+                pdoc["conformers"][0],
+            )
+            if isinstance(match, Mapping):
+                target_rec = match
+
+        # Dipole extraction
+        dip_pa = target_rec.get("dipole_principal_axes_debye") or target_rec.get("dipole_debye")
+        if isinstance(dip_pa, Mapping):
+            params["mu_a"] = float(dip_pa.get("mu_a", dip_pa.get("a", 0.0)))
+            params["mu_b"] = float(dip_pa.get("mu_b", dip_pa.get("b", 0.0)))
+            params["mu_c"] = float(dip_pa.get("mu_c", dip_pa.get("c", 0.0)))
+        elif isinstance(dip_pa, Sequence) and not isinstance(dip_pa, (str, bytes)) and len(dip_pa) == 3:
+            params["mu_a"] = float(dip_pa[0])
+            params["mu_b"] = float(dip_pa[1])
+            params["mu_c"] = float(dip_pa[2])
+        else:
+            for dst, keys in (
+                ("mu_a", ("mu_a_debye", "mu_a")),
+                ("mu_b", ("mu_b_debye", "mu_b")),
+                ("mu_c", ("mu_c_debye", "mu_c")),
+            ):
+                for k in keys:
+                    if k in target_rec and target_rec[k] is not None:
+                        params[dst] = float(target_rec[k])
+                        break
+
+        # Fallback B_e rotational constants if gvpt2_json did not supply B_0
+        if "a_mhz" not in params:
+            rot = target_rec.get("rotational_constants_mhz")
+            if isinstance(rot, Mapping) and all(k in rot for k in ("A", "B", "C")):
+                params["a_mhz"] = float(rot["A"])
+                params["b_mhz"] = float(rot["B"])
+                params["c_mhz"] = float(rot["C"])
+                params.setdefault("constant_type", "Be")
+            elif isinstance(rot, Sequence) and not isinstance(rot, (str, bytes)) and len(rot) == 3:
+                params["a_mhz"] = float(rot[0])
+                params["b_mhz"] = float(rot[1])
+                params["c_mhz"] = float(rot[2])
+                params.setdefault("constant_type", "Be")
+
+    return params
 
 
 def compute_ray_asymmetry_parameter(a: float, b: float, c: float) -> float:
@@ -172,25 +378,57 @@ def write_pickett_decks(
     stem: str = "mol",
     freq_max_ghz: float = 200.0,
 ) -> tuple[Path, Path]:
-    """Write valid JPL Pickett Watson A-reduction .var and .int decks."""
+    """Write valid JPL Pickett Watson A- or S-reduction .var and .int decks (pure LF)."""
     scratch_dir.mkdir(parents=True, exist_ok=True)
     var_path = scratch_dir / f"{stem}.var"
     int_path = scratch_dir / f"{stem}.int"
 
+    red = str(config.reduction).upper()
+    if red == "A":
+        # Exact JPL Pickett A-reduction parameter IDs & signs (POD5-13):
+        #   200 = -Delta_J, 1100 = -Delta_JK, 2000 = -Delta_K, 40100 = -delta_J, 41000 = -delta_K
+        if (config.d1_khz is not None and abs(float(config.d1_khz)) > 0.0) or (
+            config.d2_khz is not None and abs(float(config.d2_khz)) > 0.0
+        ):
+            raise MethodologyViolationError(
+                "WATSON_REDUCTION_MISMATCH: d1_khz/d2_khz are S-reduction parameters and cannot be used in A-reduction."
+            )
+        off1_code = 40100
+        off2_code = 41000
+        off1_val = -float(config.delta_j_khz or 0.0) / 1000.0
+        off2_val = -float(config.delta_k_khz or 0.0) / 1000.0
+        red_char = "a"
+        red_label = "Watson A-reduction"
+    else:
+        # Exact JPL Pickett S-reduction parameter IDs & signs (POD5-13):
+        #   200 = -D_J, 1100 = -D_JK, 2000 = -D_K, 40100 = +d_1, 50000 = +d_2
+        if (config.delta_j_khz is not None and abs(float(config.delta_j_khz)) > 0.0) or (
+            config.delta_k_khz is not None and abs(float(config.delta_k_khz)) > 0.0
+        ):
+            raise MethodologyViolationError(
+                "WATSON_REDUCTION_MISMATCH: delta_j_khz/delta_k_khz are A-reduction parameters and cannot be used in S-reduction."
+            )
+        off1_code = 40100
+        off2_code = 50000
+        off1_val = float(config.d1_khz or 0.0) / 1000.0
+        off2_val = float(config.d2_khz or 0.0) / 1000.0
+        red_char = "s"
+        red_label = "Watson S-reduction"
+
     var_lines = [
-        f"CoChem Watson A-reduction ({config.constant_type})",
+        f"{INSTITUTION_HEADER} — {red_label} ({config.constant_type})",
         "   8  100    0    0     0.0000E+00     1.0000E+05     1.0000E+00 1.0000000000",
-        "a    1  1   0   30   0   1   1   1   0   0   0",
+        f"{red_char}    1  1   0   30   0   1   1   1   0   0   0",
         f"       10000  {config.a_mhz:16.6f} 1.000000E-04",
         f"       20000  {config.b_mhz:16.6f} 1.000000E-04",
         f"       30000  {config.c_mhz:16.6f} 1.000000E-04",
         f"         200  {-config.dj_khz / 1000.0:16.9f} 1.000000E-08",
         f"        1100  {-config.djk_khz / 1000.0:16.9f} 1.000000E-08",
         f"        2000  {-config.dk_khz / 1000.0:16.9f} 1.000000E-08",
-        f"       40100  {-config.d1_khz / 1000.0:16.9f} 1.000000E-08",
-        f"       41000  {-config.d2_khz / 1000.0:16.9f} 1.000000E-08",
+        f"       {off1_code:5d}  {off1_val:16.9f} 1.000000E-08",
+        f"       {off2_code:5d}  {off2_val:16.9f} 1.000000E-08",
     ]
-    var_path.write_text("\n".join(var_lines) + "\n", encoding="utf-8")
+    var_path.write_text("\n".join(var_lines) + "\n", encoding="utf-8", newline="\n")
 
     q_rot = compute_asymmetric_top_partition_function(
         config.a_mhz,
@@ -199,13 +437,13 @@ def write_pickett_decks(
         config.temperature_k,
     )
     int_lines = [
-        f"CoChem Dipole Setup T_rot={config.temperature_k:.2f} K Q_rot={q_rot:.4f}",
+        f"{INSTITUTION_HEADER} — Dipole Setup T_rot={config.temperature_k:.2f} K Q_rot={q_rot:.4f}",
         f"   0   91 {q_rot:10.4f}   0   30  -10.0  -10.0  {freq_max_ghz:.3f}  {config.temperature_k:.3f}",
         f"   1   {config.mu_a:.4f}",
         f"   2   {config.mu_b:.4f}",
         f"   3   {config.mu_c:.4f}",
     ]
-    int_path.write_text("\n".join(int_lines) + "\n", encoding="utf-8")
+    int_path.write_text("\n".join(int_lines) + "\n", encoding="utf-8", newline="\n")
     return var_path, int_path
 
 
@@ -411,24 +649,30 @@ def build_parser() -> argparse.ArgumentParser:
         description=(
             "Pickett SPCAT asymmetric-top rotational catalog runner "
             "(uses compiled JPL calpgm spcat on PATH; fails closed with honest PENDING when absent; "
-            "CSV/JSON work with zero pyarrow dependency)."
+            "supports --gvpt2-json/--pyscf-json auto-import and Watson A/S reductions)."
         )
     )
-    p.add_argument("--a-mhz", required=True, type=float, help="Rotational constant A (MHz).")
-    p.add_argument("--b-mhz", required=True, type=float, help="Rotational constant B (MHz).")
-    p.add_argument("--c-mhz", required=True, type=float, help="Rotational constant C (MHz).")
-    p.add_argument("--dj-khz", type=float, default=0.0, help="Quartic distortion D_J (kHz).")
-    p.add_argument("--djk-khz", type=float, default=0.0, help="Quartic distortion D_JK (kHz).")
-    p.add_argument("--dk-khz", type=float, default=0.0, help="Quartic distortion D_K (kHz).")
-    p.add_argument("--d1-khz", type=float, default=0.0, help="Quartic distortion d_1 (kHz).")
-    p.add_argument("--d2-khz", type=float, default=0.0, help="Quartic distortion d_2 (kHz).")
-    p.add_argument("--mu-a", type=float, default=0.0, help="Dipole component mu_a (Debye).")
-    p.add_argument("--mu-b", type=float, default=0.0, help="Dipole component mu_b (Debye).")
-    p.add_argument("--mu-c", type=float, default=0.0, help="Dipole component mu_c (Debye).")
+    p.add_argument("--a-mhz", type=float, default=None, help="Rotational constant A (MHz; optional with --gvpt2-json/--pyscf-json).")
+    p.add_argument("--b-mhz", type=float, default=None, help="Rotational constant B (MHz; optional with --gvpt2-json/--pyscf-json).")
+    p.add_argument("--c-mhz", type=float, default=None, help="Rotational constant C (MHz; optional with --gvpt2-json/--pyscf-json).")
+    p.add_argument("--reduction", choices=("A", "S"), default="A", help="Watson quartic reduction (A or S; default: A).")
+    p.add_argument("--dj-khz", type=float, default=None, help="Quartic distortion Delta_J (A) or D_J (S) in kHz.")
+    p.add_argument("--djk-khz", type=float, default=None, help="Quartic distortion Delta_JK (A) or D_JK (S) in kHz.")
+    p.add_argument("--dk-khz", type=float, default=None, help="Quartic distortion Delta_K (A) or D_K (S) in kHz.")
+    p.add_argument("--delta-j-khz", type=float, default=None, help="Watson A-reduction quartic delta_J (kHz; A-reduction only).")
+    p.add_argument("--delta-k-khz", type=float, default=None, help="Watson A-reduction quartic delta_K (kHz; A-reduction only).")
+    p.add_argument("--d1-khz", type=float, default=None, help="Watson S-reduction quartic d_1 (kHz; S-reduction only).")
+    p.add_argument("--d2-khz", type=float, default=None, help="Watson S-reduction quartic d_2 (kHz; S-reduction only).")
+    p.add_argument("--mu-a", type=float, default=None, help="Dipole component mu_a (Debye).")
+    p.add_argument("--mu-b", type=float, default=None, help="Dipole component mu_b (Debye).")
+    p.add_argument("--mu-c", type=float, default=None, help="Dipole component mu_c (Debye).")
+    p.add_argument("--gvpt2-json", type=Path, default=None, help="Auto-import B_0 and quartic constants from gvpt2_shard_manifest.json.")
+    p.add_argument("--pyscf-json", type=Path, default=None, help="Auto-import principal-axis dipoles (and fallback B_e) from PySCF JSON.")
+    p.add_argument("--xyz", type=Path, default=None, help="Optional XYZ geometry for ethanol-default guard and geom_opt_provenance check.")
     p.add_argument("--temperature-k", type=float, default=2.0, help="Rotational temperature T_rot (K, default: 2.0).")
     p.add_argument("--freq-min-ghz", type=float, default=None, help="Optional minimum frequency filter (GHz, e.g. 8.0).")
     p.add_argument("--freq-max-ghz", type=float, default=None, help="Optional maximum frequency filter (GHz, e.g. 18.0).")
-    p.add_argument("--constant-type", choices=("B0", "Be"), default="B0", help="Constant provenance (B0 or Be).")
+    p.add_argument("--constant-type", choices=("B0", "Be"), default=None, help="Constant provenance (B0 or Be; default: B0).")
     p.add_argument("--delta-b-vib-mhz", type=float, default=None, help="Vibrational correction Delta B_vib (MHz).")
     p.add_argument("--allow-unvibrated-be", action="store_true", help="Explicitly permit pure equilibrium B_e simulation.")
     p.add_argument("--spcat-bin", type=Path, default=None, help="Optional explicit path to Pickett spcat executable.")
@@ -441,21 +685,52 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: Sequence[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
+    imported: dict[str, Any] = {}
+    if args.gvpt2_json is not None or args.pyscf_json is not None:
+        imported = load_spcat_params_from_json(
+            gvpt2_json=args.gvpt2_json,
+            pyscf_json=args.pyscf_json,
+            reduction=args.reduction,
+        )
+
+    def _pick(cli_val: Any, key: str, default: Any = None) -> Any:
+        if cli_val is not None:
+            return cli_val
+        if key in imported and imported[key] is not None:
+            return imported[key]
+        return default
+
+    a_mhz = _pick(args.a_mhz, "a_mhz")
+    b_mhz = _pick(args.b_mhz, "b_mhz")
+    c_mhz = _pick(args.c_mhz, "c_mhz")
+    if a_mhz is None or b_mhz is None or c_mhz is None:
+        raise ValueError(
+            "Rotational constants --a-mhz, --b-mhz, --c-mhz are required unless provided by --gvpt2-json or --pyscf-json."
+        )
+
+    geom_prov: dict[str, Any] | None = None
+    if args.xyz is not None:
+        check_ethanol_default_mismatch(args.xyz, float(a_mhz), float(b_mhz), float(c_mhz))
+        geom_prov = verify_geom_opt_provenance(args.xyz)
+
     cfg = SPCATDeckConfig(
-        a_mhz=args.a_mhz,
-        b_mhz=args.b_mhz,
-        c_mhz=args.c_mhz,
-        dj_khz=args.dj_khz,
-        djk_khz=args.djk_khz,
-        dk_khz=args.dk_khz,
-        d1_khz=args.d1_khz,
-        d2_khz=args.d2_khz,
-        mu_a=args.mu_a,
-        mu_b=args.mu_b,
-        mu_c=args.mu_c,
+        a_mhz=float(a_mhz),
+        b_mhz=float(b_mhz),
+        c_mhz=float(c_mhz),
+        reduction=args.reduction,
+        dj_khz=float(_pick(args.dj_khz, "dj_khz", 0.0)),
+        djk_khz=float(_pick(args.djk_khz, "djk_khz", 0.0)),
+        dk_khz=float(_pick(args.dk_khz, "dk_khz", 0.0)),
+        delta_j_khz=_pick(args.delta_j_khz, "delta_j_khz", None),
+        delta_k_khz=_pick(args.delta_k_khz, "delta_k_khz", None),
+        d1_khz=_pick(args.d1_khz, "d1_khz", None),
+        d2_khz=_pick(args.d2_khz, "d2_khz", None),
+        mu_a=float(_pick(args.mu_a, "mu_a", 0.0)),
+        mu_b=float(_pick(args.mu_b, "mu_b", 0.0)),
+        mu_c=float(_pick(args.mu_c, "mu_c", 0.0)),
         temperature_k=args.temperature_k,
-        constant_type=args.constant_type,
-        delta_b_vib_mhz=args.delta_b_vib_mhz,
+        constant_type=_pick(args.constant_type, "constant_type", "B0"),
+        delta_b_vib_mhz=_pick(args.delta_b_vib_mhz, "delta_b_vib_mhz", None),
     )
     runner = SPCATRunner(spcat_bin_path=args.spcat_bin)
     records = runner.generate_transitions(
@@ -465,19 +740,49 @@ def main(argv: Sequence[str] | None = None) -> int:
         freq_min_ghz=args.freq_min_ghz,
         freq_max_ghz=args.freq_max_ghz,
     )
+    kappa = compute_ray_asymmetry_parameter(cfg.a_mhz, cfg.b_mhz, cfg.c_mhz)
+    quartics_out = (
+        {
+            "DJ": cfg.dj_khz,
+            "DJK": cfg.djk_khz,
+            "DK": cfg.dk_khz,
+            "dJ": float(cfg.delta_j_khz or 0.0),
+            "dK": float(cfg.delta_k_khz or 0.0),
+        }
+        if cfg.reduction == "A"
+        else {
+            "D_J": cfg.dj_khz,
+            "D_JK": cfg.djk_khz,
+            "D_K": cfg.dk_khz,
+            "d_1": float(cfg.d1_khz or 0.0),
+            "d_2": float(cfg.d2_khz or 0.0),
+        }
+    )
     summary: dict[str, Any] = {
         "schema": "cochem.spcat-catalog/1",
         "status": runner.last_status,
         "engine": runner.last_engine,
-        "collaborator_institution": "Tennessee Tech University",
+        "institution_header": INSTITUTION_HEADER,
+        "home_institution": "Cumberland University",
+        "collaborator_institution": INSTITUTION_HEADER,
+        "reduction": cfg.reduction,
+        "recommended_reduction_from_kappa": "S" if abs(kappa) > 0.9 else "A",
         "constant_type": cfg.constant_type,
         "temperature_k": cfg.temperature_k,
         "freq_min_ghz": args.freq_min_ghz,
         "freq_max_ghz": args.freq_max_ghz,
-        "ray_asymmetry_kappa": compute_ray_asymmetry_parameter(cfg.a_mhz, cfg.b_mhz, cfg.c_mhz),
+        "rotational_constants_mhz": {"A": cfg.a_mhz, "B": cfg.b_mhz, "C": cfg.c_mhz},
+        "quartic_distortion_khz": quartics_out,
+        "dipole_debye": {"mu_a": cfg.mu_a, "mu_b": cfg.mu_b, "mu_c": cfg.mu_c},
+        "ray_asymmetry_kappa": kappa,
         "n_transitions": len(records),
         "decks": runner.last_deck_paths,
     }
+    if imported.get("sources"):
+        summary["auto_imported_sources"] = imported["sources"]
+    if geom_prov is not None:
+        summary["geom_opt_provenance"] = geom_prov["geom_opt_provenance"]
+        summary["geom_opt_provenance_detail"] = geom_prov
     if runner.last_reason:
         summary["reason"] = runner.last_reason
     if args.output_csv is not None:
@@ -486,7 +791,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.output_json is not None:
         args.output_json.parent.mkdir(parents=True, exist_ok=True)
         payload = {**summary, "transitions": records}
-        args.output_json.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+        args.output_json.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8", newline="\n")
         summary["output_json"] = str(args.output_json.resolve())
     if args.output_parquet is not None:
         _write_parquet_records(records, args.output_parquet.resolve())

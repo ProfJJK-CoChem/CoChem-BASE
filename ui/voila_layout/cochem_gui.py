@@ -2478,15 +2478,15 @@ class CoChemGUI(InputManagementMixin):
                 if isinstance(rec, dict) and rec.get("status") in {"found", "ready"}:
                     silo = cfg.stage0.micro_silos.get("cochem_calc_silo") if cfg.stage0 is not None else None
                     ver = str(silo.packages.get("pyscf", "")) if silo and getattr(silo, "packages", None) else str(rec.get("version") or "")
-                    return ("PySCF", "installed", ver, "Audited restricted Hartree-Fock (RHF) single-point engine ready.")
+                    return ("PySCF", "installed", ver, "Audited PySCF engine ready (DFT r2SCAN-D4, B3LYP-D3BJ, wB97M-V; local RHF smoke check).")
         except Exception:
             pass
         try:
             import importlib.metadata as _ilm
             ver = _ilm.version("pyscf")
-            return ("PySCF", "installed", ver, "Open-source Hartree-Fock engine installed in Python environment.")
+            return ("PySCF", "installed", ver, "Open-source PySCF engine installed (DFT r2SCAN-D4, B3LYP-D3BJ, wB97M-V; local RHF).")
         except Exception:
-            return ("PySCF", "unavailable", "", "Open-source Hartree-Fock engine not yet verified by Stage 0 setup.")
+            return ("PySCF", "unavailable", "", "Open-source PySCF engine (DFT r2SCAN-D4, B3LYP-D3BJ, wB97M-V) not yet verified by Stage 0 setup.")
 
     def _observe_spyfy_component_row(self) -> tuple[str, str, str, str]:
         """Observe whether optional add-on CoChem-SPYFY is installed without importing it eagerly."""
@@ -2655,7 +2655,7 @@ class CoChemGUI(InputManagementMixin):
                 return
 
             courses = list_cure_courses()
-            options = [
+            course_options = [
                 (
                     f"{entry.get('course_id')} — {entry.get('title', entry.get('course_id'))}",
                     str(entry.get("course_id")),
@@ -2664,7 +2664,7 @@ class CoChemGUI(InputManagementMixin):
                 if entry.get("course_id")
             ]
             self.btn_obtain_cure.layout.display = "none"
-            if not options:
+            if not course_options:
                 self.cure_course_selector.options = [("No courses published in CoChem-CURE", None)]
                 self.cure_course_selector.value = None
                 self.cure_course_selector.layout.display = ""
@@ -2674,7 +2674,8 @@ class CoChemGUI(InputManagementMixin):
                     save_course_mode_state(True, None, artifact_dir=artifact_dir)
                 return
 
-            valid_ids = [cid for _, cid in options]
+            options = [("-- Select Course --", None), *course_options]
+            valid_ids = [cid for _, cid in course_options]
             selected = self.cure_course_selector.value
             if selected not in valid_ids:
                 try:
@@ -2682,13 +2683,15 @@ class CoChemGUI(InputManagementMixin):
                     saved_id = persisted.get("selected_course_id")
                 except Exception:
                     saved_id = None
-                selected = saved_id if saved_id in valid_ids else valid_ids[0]
+                selected = saved_id if saved_id in valid_ids else None
 
             self.cure_course_selector.options = options
             self.cure_course_selector.value = selected
             self.cure_course_selector.layout.display = ""
             self.cure_pathway_status.layout.display = ""
-            self.cure_pathway_status.value = self._render_cure_course_pathway(selected)
+            fetch_banner = getattr(self, "_last_cure_fetch_banner", "")
+            pathway_html = self._render_cure_course_pathway(selected)
+            self.cure_pathway_status.value = (fetch_banner + pathway_html) if (fetch_banner and selected is None) else pathway_html
             if persist:
                 save_course_mode_state(True, selected, artifact_dir=artifact_dir)
         except Exception as exc:
@@ -2799,20 +2802,27 @@ class CoChemGUI(InputManagementMixin):
 
         self.btn_obtain_cure.disabled = True
         self.cure_pathway_status.layout.display = ""
-        self.cure_pathway_status.value = "<p role='status'>Obtaining CoChem-CURE course profiles…</p>"
+        self.cure_pathway_status.value = "<p role='status' aria-live='polite'>Fetching CoChem-CURE course profiles…</p>"
         try:
-            obtain_cure_repository()
+            receipt = obtain_cure_repository()
         except Exception as exc:
+            self._last_cure_fetch_banner = ""
             self.cure_pathway_status.value = (
-                f"<p role='status'><b>Could not obtain CoChem-CURE:</b> {html.escape(str(exc))}</p>"
+                f"<p role='alert'><b>Fetch failed — could not obtain CoChem-CURE:</b> {html.escape(str(exc))}</p>"
             )
         else:
+            status_tag = html.escape(str(receipt.get("status", "installed"))) if isinstance(receipt, dict) else "installed"
+            self._last_cure_fetch_banner = (
+                f"<p role='status' aria-live='polite'><b>Course catalog fetched ({status_tag}).</b> "
+                "Choose your course from the dropdown above.</p>"
+            )
             self._refresh_course_mode_ui(persist=True)
         finally:
             self.btn_obtain_cure.disabled = False
 
     def _build_course_mode_panel(self) -> None:
         self._course_mode_updating = False
+        self._last_cure_fetch_banner = ""
         self.course_mode_selector = widgets.RadioButtons(
             options=[
                 ("No — independent research or general calculations", "research"),
@@ -2829,7 +2839,7 @@ class CoChemGUI(InputManagementMixin):
             layout=widgets.Layout(width="auto", display="none"),
         )
         self.cure_course_selector = widgets.Dropdown(
-            options=[("Select a course…", None)],
+            options=[("-- Select Course --", None)],
             value=None,
             description="Course:",
             style={"description_width": "initial"},

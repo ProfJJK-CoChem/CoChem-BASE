@@ -75,14 +75,17 @@ def test_wave1_workflow_yaml_remediations_c07_c08_c09_c12_c13() -> None:
     assert "aimnet>=" not in conf_raw
     assert "Colab GPU in Wave 2" in conf_raw
 
-    # 05_gvpt2_6shard_anharmonic.yml (C12)
+    # 05_gvpt2_6shard_anharmonic.yml (C12 + v13 12-shard def2-TZVP default)
     gv_raw = (wf_dir / "05_gvpt2_6shard_anharmonic.yml").read_text(encoding="utf-8")
     gv = yaml.safe_load(gv_raw)
     gv_in = (gv.get("on") or gv[True])["workflow_dispatch"]["inputs"]
     assert gv_in["method"]["default"] == "r2SCAN-D4"
-    assert gv_in["basis"]["options"] == ["def2-SVP", "def2-TZVP"]
+    assert gv_in["basis"]["default"] == "def2-TZVP"
+    assert "def2-SVP" in gv_in["basis"]["options"] and "def2-TZVP" in gv_in["basis"]["options"]
     assert "STO-3G" not in gv_in["basis"]["options"]
     assert gv_in["step_size"]["default"] == "0.04"
+    assert gv_in["step_size"]["options"] == ["0.04", "0.03", "0.025", "0.05"]
+    assert gv["jobs"]["gvpt2_shard"]["strategy"]["matrix"]["shard_id"] == list(range(12))
     assert "isotope_avg=False" in gv_raw
     assert "thermo.harmonic_analysis(mol_eq, h_raw, mass=masses_mono)" in gv_raw
     assert '"convergence_energy": 1e-8' in gv_raw
@@ -90,18 +93,20 @@ def test_wave1_workflow_yaml_remediations_c07_c08_c09_c12_c13() -> None:
     assert '"convergence_gmax": 3e-5' in gv_raw
     assert "grid_level=5" in gv_raw
 
-    # 04_crest_nci_dimer_bsse.yml (C13)
+    # 04_crest_nci_dimer_bsse.yml (C13 + v13 3-job parallel decoupled opt_basis/bsse_basis)
     nci_raw = (wf_dir / "04_crest_nci_dimer_bsse.yml").read_text(encoding="utf-8")
     nci = yaml.safe_load(nci_raw)
     nci_in = (nci.get("on") or nci[True])["workflow_dispatch"]["inputs"]
-    assert nci_in["basis"]["default"] == "def2-TZVPD"
-    assert "ma-def2-TZVP" in nci_in["basis"]["options"]
+    assert set(nci["jobs"].keys()) == {"plan_crest_nci", "refine_and_bsse", "aggregate_and_seal"}
+    assert nci_in["opt_basis"]["default"] == "def2-TZVP"
+    assert nci_in["bsse_basis"]["default"] == "def2-TZVPD"
+    assert "ma-def2-TZVP" in nci_in["bsse_basis"]["options"]
     assert nci_in["monomer_a_multiplicity"]["default"] == "1"
     assert nci_in["monomer_b_multiplicity"]["default"] == "1"
     assert nci_in["max_refine_conformers"]["default"] == "3"
-    assert nci_in["solvation"]["options"] == ["gas"]
+    assert "solvation" not in nci_in  # redundant 1-option gas dropdown removed (gas enforced in nci_bsse_ops.py)
     assert "spin=0" not in nci_raw
-    assert "validate_bsse_solvation_gate" in nci_raw
+    assert "scripts/nci_bsse_ops.py" in nci_raw
 
 
 def test_boltzmann_ensemble_uses_gibbs_298k_and_e0_2k_when_thermo_present() -> None:

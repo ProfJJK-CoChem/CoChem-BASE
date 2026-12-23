@@ -257,6 +257,7 @@ def run_pyscf_counterpoise_bsse(
     method: str = "wB97M-V",
     basis: str = DEFAULT_BSSE_BASIS,
     opt_method: str | None = "r2SCAN-D4",
+    opt_basis: str | None = None,
     solvation: str = "gas",
     grid_level: int = 4,
     nlcgrid_level: int = 2,
@@ -359,7 +360,8 @@ def run_pyscf_counterpoise_bsse(
         e_b_rel: float | None = None
         if optimize_monomers:
             opt_method_label = opt_method if (opt_method and opt_method.strip().lower() != "none") else method_spec["label"]
-            opt_spec, _ = conformers.normalize_method_and_basis(opt_method_label, basis_label)
+            mon_opt_basis_req = opt_basis if (opt_basis and opt_basis.strip()) else basis_label
+            opt_spec, mon_opt_basis_label = conformers.normalize_method_and_basis(opt_method_label, mon_opt_basis_req)
             from pyscf.geomopt import geometric_solver  # noqa: E402
 
             def _relax_monomer(
@@ -375,7 +377,7 @@ def run_pyscf_counterpoise_bsse(
                 mol_m = gto.M(
                     atom=atom_list,
                     unit="Angstrom",
-                    basis=basis_label,
+                    basis=mon_opt_basis_label,
                     charge=int(q_m),
                     spin=int(spin_m),
                     verbose=4,
@@ -572,12 +574,15 @@ def select_co_band(
     modes: Sequence[Mapping[str, float | None]],
     *,
     window: tuple[float, float] = (1650.0, 1850.0),
-) -> dict[str, float] | None:
+    allow_frequency_window_fallback: bool = False,
+) -> dict[str, Any] | None:
     """Identify the strongest IR-active mode inside the diagnostic C=O stretch window.
 
-    Fails closed (`MissingIRIntensityError`, a `ValueError` subclass) whenever IR intensities
-    are missing/None/non-finite for candidate mode(s) in the C=O window — never substitutes
-    a fabricated intensity (`1.0` or `0.0`) to rank peaks.
+    Fails closed (`MissingIRIntensityError`, a `ValueError` subclass) by default whenever IR
+    intensities are missing/None/non-finite for candidate mode(s) in the C=O window — never
+    substitutes a fabricated intensity (`1.0` or `0.0`). When `allow_frequency_window_fallback=True`,
+    gracefully selects the highest-wavenumber candidate inside the C=O window with `intensity=None`
+    and explicit `selection_method="frequency_window_fallback"` (`UX-68`).
     """
     lo, hi = float(min(window)), float(max(window))
     candidates = [m for m in modes if m.get("wavenumber_cm1") is not None and lo <= float(m["wavenumber_cm1"]) <= hi]
@@ -587,6 +592,14 @@ def select_co_band(
         m for m in candidates if _coerce_optional_finite_float(m.get("intensity")) is None
     ]
     if missing_int:
+        if allow_frequency_window_fallback:
+            best_fb = max(candidates, key=lambda item: float(item["wavenumber_cm1"]))  # type: ignore[arg-type]
+            return {
+                "wavenumber_cm1": float(best_fb["wavenumber_cm1"]),  # type: ignore[arg-type]
+                "intensity": None,
+                "selection_method": "frequency_window_fallback",
+                "n_candidates_in_window": len(candidates),
+            }
         raise MissingIRIntensityError(
             f"Missing real IR intensity for {len(missing_int)}/{len(candidates)} harmonic mode(s) "
             f"in C=O window [{lo:.1f}, {hi:.1f}] cm^-1; refusing fabricated intensity=1.0 peak ranking."
@@ -595,6 +608,8 @@ def select_co_band(
     return {
         "wavenumber_cm1": float(best["wavenumber_cm1"]),  # type: ignore[arg-type]
         "intensity": float(best["intensity"]),  # type: ignore[arg-type]
+        "selection_method": "max_ir_intensity",
+        "n_candidates_in_window": len(candidates),
     }
 
 
@@ -655,6 +670,7 @@ def analyze_vdw_complexation(
     exp_complex_csv: Path | None = None,
     co_window: tuple[float, float] = (1650.0, 1850.0),
     apply_kk: bool = False,
+    allow_frequency_fallback: bool = False,
 ) -> dict[str, Any]:
     """Combine computed IR shifts, counterpoise BSSE energies, and optional experimental ATR data."""
     input_provenance: dict[str, dict[str, str]] = {}
@@ -685,15 +701,38 @@ def analyze_vdw_complexation(
             "bsse_kj_mol": None,
         }
 
+    # Always hash monomer_json and dimer_json into inputs_sha256 whenever supplied (UX-68)
+    mon_data: dict[str, Any] | None = (
+        _register_input("monomer_json", monomer_json_path) if monomer_json_path is not None else None
+    )
+    dim_data: dict[str, Any] | None = (
+        _register_input("dimer_json", dimer_json_path) if dimer_json_path is not None else None
+    )
+
     # 2. Computed monomer vs 1:1 dimer C=O shift
     computed_shift: dict[str, Any]
-    if monomer_json_path is not None and dimer_json_path is not None:
-        mon_data = _register_input("monomer_json", monomer_json_path)
-        dim_data = _register_input("dimer_json", dimer_json_path)
+    if mon_data is not None and dim_data is not None:
+        mon_modes = _extract_ir_modes(mon_data)
+        dim_modes = _extract_ir_modes(dim_data)
         try:
-            mon_co = select_co_band(_extract_ir_modes(mon_data), window=co_window)
-            dim_co = select_co_band(_extract_ir_modes(dim_data), window=co_window)
+            mon_co = select_co_band(
+                mon_modes, window=co_window, allow_frequency_window_fallback=allow_frequency_fallback
+            )
+            dim_co = select_co_band(
+                dim_modes, window=co_window, allow_frequency_window_fallback=allow_frequency_fallback
+            )
         except MissingIRIntensityError as exc:
+            lo_w, hi_w = float(min(co_window)), float(max(co_window))
+            mon_win = [
+                float(m["wavenumber_cm1"])
+                for m in mon_modes
+                if m.get("wavenumber_cm1") is not None and lo_w <= float(m["wavenumber_cm1"]) <= hi_w
+            ]
+            dim_win = [
+                float(m["wavenumber_cm1"])
+                for m in dim_modes
+                if m.get("wavenumber_cm1") is not None and lo_w <= float(m["wavenumber_cm1"]) <= hi_w
+            ]
             computed_shift = {
                 "status": "PENDING_MISSING_INTENSITIES",
                 "reason": str(exc),
@@ -701,6 +740,8 @@ def analyze_vdw_complexation(
                 "nu_co_monomer_cm1": None,
                 "nu_co_dimer_cm1": None,
                 "delta_nu_co_cm1": None,
+                "candidate_modes_in_window_monomer_cm1": mon_win,
+                "candidate_modes_in_window_dimer_cm1": dim_win,
             }
         else:
             if mon_co is None or dim_co is None:
@@ -713,8 +754,13 @@ def analyze_vdw_complexation(
                 }
             else:
                 delta_nu = dim_co["wavenumber_cm1"] - mon_co["wavenumber_cm1"]
+                used_fallback = (
+                    mon_co.get("selection_method") == "frequency_window_fallback"
+                    or dim_co.get("selection_method") == "frequency_window_fallback"
+                )
                 computed_shift = {
-                    "status": "COMPUTED",
+                    "status": "COMPUTED_FREQUENCY_WINDOW_FALLBACK" if used_fallback else "COMPUTED",
+                    "selection_method": "frequency_window_fallback" if used_fallback else "max_ir_intensity",
                     "co_window_cm1": [float(co_window[0]), float(co_window[1])],
                     "nu_co_monomer_cm1": mon_co["wavenumber_cm1"],
                     "intensity_monomer": mon_co["intensity"],
@@ -871,6 +917,11 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--exp-complex-csv", type=Path, default=None, help="Optional experimental 1:1 complex ATR CSV.")
     p.add_argument("--co-window", default="1650,1850", help="Carbonyl wavenumber window min,max in cm^-1 (default: 1650,1850).")
     p.add_argument("--kk-correct", action="store_true", help="Apply Kramers-Kronig correction to experimental ATR CSVs.")
+    p.add_argument(
+        "--allow-frequency-fallback",
+        action="store_true",
+        help="Gracefully use frequency-window fallback (intensity=null, never fabricated 1.0) when ir_intensities_km_mol is absent.",
+    )
     p.add_argument("--output-csv", type=Path, default=None, help="Output summary CSV path.")
     p.add_argument("--output-md", type=Path, default=None, help="Output Markdown report path.")
     p.add_argument("--output-json", type=Path, default=None, help="Output SHA-256 provenance JSON path.")
@@ -891,6 +942,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         exp_complex_csv=args.exp_complex_csv,
         co_window=window,
         apply_kk=args.kk_correct,
+        allow_frequency_fallback=bool(args.allow_frequency_fallback),
     )
 
     outputs_sha256: dict[str, str] = {}
@@ -900,13 +952,13 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     if args.output_md is not None:
         args.output_md.parent.mkdir(parents=True, exist_ok=True)
-        args.output_md.write_text(render_markdown(report), encoding="utf-8")
+        args.output_md.write_text(render_markdown(report), encoding="utf-8", newline="\n")
         outputs_sha256["output_md"] = sha256_file(args.output_md)
 
     report["outputs_sha256"] = outputs_sha256
     if args.output_json is not None:
         args.output_json.parent.mkdir(parents=True, exist_ok=True)
-        args.output_json.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+        args.output_json.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8", newline="\n")
 
     print(json.dumps(report, indent=2))
     return 0

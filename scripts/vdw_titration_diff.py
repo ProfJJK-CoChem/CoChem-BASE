@@ -59,6 +59,13 @@ def _atomic_number(symbol: str) -> int:
     except Exception:
         pass
     try:
+        from handoff import V2_ALLOWED_ELEMENTS  # type: ignore[import-not-found]
+
+        if symbol in V2_ALLOWED_ELEMENTS:
+            return int(V2_ALLOWED_ELEMENTS[symbol])
+    except Exception:
+        pass
+    try:
         from student.handoff import V2_ALLOWED_ELEMENTS  # type: ignore[import-not-found]
 
         if symbol in V2_ALLOWED_ELEMENTS:

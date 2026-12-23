@@ -139,7 +139,7 @@ def run_conformers_v13(args: argparse.Namespace) -> tuple[Path, Path, str, dict[
         flush=True,
     )
 
-    crest_exe, xtb_exe, engine_env = conformers._resolve_free_engines(bundle)
+    xtb_exe, crest_exe, engine_env = conformers._resolve_free_engines(bundle)
     crest_res = conformers.run_multiseed_crest(
         crest_exe,
         xtb_exe,

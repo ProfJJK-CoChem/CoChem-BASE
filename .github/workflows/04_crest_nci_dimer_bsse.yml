@@ -203,7 +203,7 @@ jobs:
           PY
       - name: Install numpy/scipy and verify gas BSSE gate + fragment spin parity
         run: |
-          python -m pip install 'numpy>=1.26' 'scipy>=1.11'
+          python -m pip install 'numpy>=1.26' 'scipy>=1.11' 'mendeleev>=0.17'
           python - <<'PY'
           import os, sys
           sys.path.insert(0, "student")
@@ -336,7 +336,7 @@ jobs:
         with:
           python-version: '3.12'
       - name: Install numpy and scipy for Boltzmann-weighted BSSE aggregation
-        run: python -m pip install 'numpy>=1.26' 'scipy>=1.11'
+        run: python -m pip install 'numpy>=1.26' 'scipy>=1.11' 'mendeleev>=0.17'
       - uses: actions/download-artifact@v4
         with:
           name: nci-plan-${{ github.run_id }}-${{ github.run_attempt }}

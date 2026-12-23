@@ -299,7 +299,7 @@ def plan_crest_nci(
 
     from verify_free_engines import execute  # noqa: E402
 
-    crest_exe, xtb_exe, env = conformers._resolve_free_engines(out)
+    xtb_exe, crest_exe, env = conformers._resolve_free_engines(out)
     argv = conformers.build_crest_argv(
         crest_exe,
         xtb_exe,

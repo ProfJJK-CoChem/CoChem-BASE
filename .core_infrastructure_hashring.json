@@ -1,6 +1,5 @@
 {
   "algorithm": "sha256",
-  "file_count": 259,
   "files": {
     ".cochem/student-actions-admission.json": "8b5fb21585563c78e073df98df5b40d69b2f91c88b018612dbb2c69a40d39d91",
     ".devcontainer/Dockerfile": "eeef7e14d1b5558dde1fd1dcb52dc4a4d4a116195db486aa625a3a522860a90f",

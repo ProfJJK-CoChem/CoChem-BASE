@@ -71,7 +71,7 @@
     },
     "kinetic": {
       "repository": "ProfJJK-CoChem/CoChem-KINETIC",
-      "revision": "0f100308825b5ae252ba5e0f313e346f3b4136b6",
+      "revision": "962270972895e8fa7c1d563b80bc74586223721a",
       "distribution": "cochem-kinetic",
       "adapter": "kinetic_provider",
       "entry_point": "cochem_kinetic.provider:kinetic_provider",

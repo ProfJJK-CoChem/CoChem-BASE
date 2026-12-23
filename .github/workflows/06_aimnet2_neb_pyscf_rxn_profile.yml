@@ -180,7 +180,7 @@ jobs:
             'aimnet>=0.2.0' 'ase>=3.22.0' 'sella>=2.3.0'
           # Pinned to merged ProfJJK-CoChem/CoChem-KINETIC main SHA (v1.3 + Phase-C V-A6 PASS)
           "$py" -m pip install -c "$RUNNER_TEMP/cpu-constraints.txt" --extra-index-url https://download.pytorch.org/whl/cpu \
-            'git+https://github.com/ProfJJK-CoChem/CoChem-KINETIC.git@0f100308825b5ae252ba5e0f313e346f3b4136b6'
+            'git+https://github.com/ProfJJK-CoChem/CoChem-KINETIC.git@962270972895e8fa7c1d563b80bc74586223721a'
           "$py" -c 'import torch; assert torch.version.cuda is None'
           "$py" - <<'PY'
           from cochem_kinetic import rxn_profile
@@ -304,7 +304,7 @@ jobs:
           "$py" -m pip install --upgrade pip
           "$py" -m pip install 'pyscf==2.14.0' 'pyscf-dispersion>=1.0.0' 'numpy>=1.26' 'scipy>=1.11' 'ase>=3.22.0'
           # Pinned to merged ProfJJK-CoChem/CoChem-KINETIC main SHA (v1.3 + Phase-C V-A6 PASS)
-          "$py" -m pip install --no-deps 'git+https://github.com/ProfJJK-CoChem/CoChem-KINETIC.git@0f100308825b5ae252ba5e0f313e346f3b4136b6'
+          "$py" -m pip install --no-deps 'git+https://github.com/ProfJJK-CoChem/CoChem-KINETIC.git@962270972895e8fa7c1d563b80bc74586223721a'
       - name: Run PySCF DF-wB97M-V/PCM single-point shard for ${{ matrix.state_name }}
         run: |
           "$RUNNER_TEMP/kinetic_dft/bin/cochem-kinetic" rxn-profile \
@@ -378,7 +378,7 @@ jobs:
           "$py" -m pip install --upgrade pip
           "$py" -m pip install 'numpy>=1.26' 'scipy>=1.11' 'ase>=3.22.0' 'h5py>=3.10'
           # Pinned to merged ProfJJK-CoChem/CoChem-KINETIC main SHA (v1.3 + Phase-C V-A6 PASS)
-          "$py" -m pip install --no-deps 'git+https://github.com/ProfJJK-CoChem/CoChem-KINETIC.git@0f100308825b5ae252ba5e0f313e346f3b4136b6'
+          "$py" -m pip install --no-deps 'git+https://github.com/ProfJJK-CoChem/CoChem-KINETIC.git@962270972895e8fa7c1d563b80bc74586223721a'
           extra_flags=""
           if [ "$ALLOW_UNCONVERGED_DFT" = "true" ]; then
             extra_flags="--allow-unconverged-dft"
@@ -797,7 +797,7 @@ jobs:
               "input_mode": input_mode,
               "primary_ts_state": ts_state,
               "dft_basis": os.environ["DFT_BASIS"],
-              "kinetic_revision": "0f100308825b5ae252ba5e0f313e346f3b4136b6",
+              "kinetic_revision": "962270972895e8fa7c1d563b80bc74586223721a",
               "home_institution": "Cumberland University",
               "rxn_export_schema": "cochem.rxn-export/1",
               **traj_meta,

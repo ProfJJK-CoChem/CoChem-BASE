@@ -14,11 +14,11 @@ on:
         default: '3'
         type: string
       partner_id:
-        description: Complexation partner tag (auto-detects H2O, CO2, D2O from monomer B)
+        description: Complexation partner tag (auto-detects H2O, CO2, D2O, EC_EMC_heterodimer, EC_homodimer)
         required: false
         default: auto
         type: choice
-        options: [auto, H2O, CO2, D2O]
+        options: [auto, H2O, CO2, D2O, EC_EMC_heterodimer, EC_homodimer]
       masses_json:
         description: Optional path to per-atom isotope masses JSON (mandatory when partner_id=D2O or deuterated monomer)
         required: false

@@ -32,6 +32,57 @@ WATER_PPM_MAX = 50.0
 TEAM_ID_RE = re.compile(r"^TEAM_0[1-6]$")
 VALID_WEEKS: frozenset[str] = frozenset({"W13", "W14", "W15", "W15_Closure"})
 SEAT_CODE_RE = re.compile(r"^SEAT_(?:L|A|B|C|A3|B3)$")
+SEAT_INPUT_RE = re.compile(r"^(?:SEAT[-_])?(L|A|B|C|A3|B3|L2|A2)$", re.IGNORECASE)
+_SEAT_ALIAS_MAP: dict[str, str] = {
+    "L2": "SEAT_L",
+    "SEAT_L2": "SEAT_L",
+    "A2": "SEAT_A",
+    "SEAT_A2": "SEAT_A",
+}
+
+
+def canonical_seat_code(raw: str) -> str:
+    """Canonicalize HC-4 seat codes at CLI ingress (mapping L2/SEAT_L2->SEAT_L, A2/SEAT_A2->SEAT_A)."""
+    tok = str(raw or "").strip().upper().replace("-", "_")
+    if tok in _SEAT_ALIAS_MAP:
+        return _SEAT_ALIAS_MAP[tok]
+    m = SEAT_INPUT_RE.match(tok)
+    if not m:
+        raise ValueError(
+            f"INVALID_SEAT_CODE: Invalid seat token {raw!r}; expected "
+            "L|A|B|C|A3|B3|L2|A2 or SEAT_L|SEAT_A|SEAT_B|SEAT_C|SEAT_A3|SEAT_B3|SEAT_L2|SEAT_A2 (HC-4 seat codes only)."
+        )
+    suffix = m.group(1).upper()
+    if suffix == "L2":
+        return "SEAT_L"
+    if suffix == "A2":
+        return "SEAT_A"
+    return f"SEAT_{suffix}"
+
+
+def _normalize_prepared_by_seats(prepared_by: Any) -> list[str]:
+    if prepared_by is None:
+        return ["SEAT_L", "SEAT_A", "SEAT_B", "SEAT_C"]
+    raw_items: list[str] = []
+    if isinstance(prepared_by, str):
+        raw_items = [p.strip() for p in prepared_by.split(",") if p.strip()]
+    else:
+        for item in prepared_by:
+            for part in str(item).split(","):
+                tok = part.strip()
+                if tok:
+                    raw_items.append(tok)
+    if not raw_items:
+        raise ValueError("INVALID_PREPARED_BY_SEATS: --prepared-by must specify at least one HC-4 seat code.")
+    out: list[str] = []
+    seen: set[str] = set()
+    for tok in raw_items:
+        canon = canonical_seat_code(tok)
+        if canon in seen:
+            raise ValueError(f"DUPLICATE_PREPARED_BY_SEAT: Duplicate canonical seat code {canon!r} in --prepared-by.")
+        seen.add(canon)
+        out.append(canon)
+    return out
 SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 ISO_DATE_RE = re.compile(
     r"^\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}:\d{2}(?:Z|[+-]\d{2}:\d{2}))?$"
@@ -367,6 +418,7 @@ def build_ampoule_manifest_template(
     *,
     target_card_path: Path | None = None,
     handoff_date_iso: str = "2027-04-20",
+    prepared_by_seats: Any = None,
 ) -> dict[str, Any]:
     """Generate a valid `cochem.ampoule-manifest/1` template for TEAM_01..TEAM_06."""
     t_norm = str(team_id or "").strip().upper()
@@ -378,6 +430,7 @@ def build_ampoule_manifest_template(
     if not ISO_DATE_RE.match(date_clean):
         raise ValueError(f"Invalid handoff_date_iso {handoff_date_iso!r}; expected YYYY-MM-DD or ISO-8601 timestamp.")
     datetime.date.fromisoformat(date_clean[:10])
+    canon_seats = _normalize_prepared_by_seats(prepared_by_seats)
 
     spec = _TEAM_TEMPLATE_SPECS[t_norm]
     doc: dict[str, Any] = {
@@ -391,7 +444,7 @@ def build_ampoule_manifest_template(
         "water_ppm_confirmed_le_50": True,
         "silica_plug_k2co3_removed": bool(spec["silica_plug_k2co3_removed"]),
         "split_nozzle_separate_vials": bool(spec["split_nozzle_separate_vials"]),
-        "prepared_by_seats": ["SEAT_L", "SEAT_A", "SEAT_B", "SEAT_C"],
+        "prepared_by_seats": canon_seats,
         "custody_handoff": {
             "transport_authority": TRANSPORT_AUTHORITY,
             "student_courier_shipping_allowed": False,
@@ -823,6 +876,12 @@ def _build_parser() -> argparse.ArgumentParser:
     p_tpl.add_argument("--week-id", default="W13", help="W13, W14, W15, or W15_Closure (default: W13)")
     p_tpl.add_argument("--target-card", type=Path, default=None, help="Optional TargetCard JSON path to hash.")
     p_tpl.add_argument("--handoff-date", default="2027-04-20", help="ISO-8601 handoff date (default: 2027-04-20)")
+    p_tpl.add_argument(
+        "--prepared-by",
+        action="append",
+        default=None,
+        help="Optional comma-separated or repeatable HC-4 seat codes (e.g. SEAT_L2,SEAT_A2 -> ['SEAT_L','SEAT_A']).",
+    )
     p_tpl.add_argument("--out", type=Path, default=None, help="Optional output file path (prints to stdout if omitted).")
 
     p_val = sub.add_parser("validate", help="Validate an ampoule_manifest.json file (exit 0 valid, exit 2 invalid).")
@@ -840,6 +899,7 @@ def main(argv: list[str] | None = None) -> int:
                 week_id=args.week_id,
                 target_card_path=args.target_card,
                 handoff_date_iso=args.handoff_date,
+                prepared_by_seats=args.prepared_by,
             )
         except ValueError as exc:
             print(json.dumps({"valid": False, "error": str(exc)}, indent=2), file=sys.stderr)

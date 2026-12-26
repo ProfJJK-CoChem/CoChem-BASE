@@ -52,7 +52,32 @@ PARITY_COMMIT_PATH_RE = re.compile(
     rf"^results/seat_([A-Za-z0-9]+)/parity/({WEEK_TOKEN_PATTERN})_for_seat_([A-Za-z0-9]+)/?$"
 )
 SEAT_CODE_STRICT_RE = re.compile(r"^SEAT_(?:L|A|B|C|A3|B3)$")
-SEAT_INPUT_RE = re.compile(r"^(?:SEAT[-_])?(L|A|B|C|A3|B3)$", re.IGNORECASE)
+SEAT_INPUT_RE = re.compile(r"^(?:SEAT[-_])?(L|A|B|C|A3|B3|L2|A2)$", re.IGNORECASE)
+_SEAT_ALIAS_MAP: dict[str, str] = {
+    "L2": "SEAT_L",
+    "SEAT_L2": "SEAT_L",
+    "A2": "SEAT_A",
+    "SEAT_A2": "SEAT_A",
+}
+
+
+def canonical_seat_code(raw: str) -> str:
+    """Canonicalize HC-4 seat tokens at CLI/YAML ingress (mapping L2/SEAT_L2->SEAT_L, A2/SEAT_A2->SEAT_A)."""
+    tok = str(raw or "").strip().upper().replace("-", "_")
+    if tok in _SEAT_ALIAS_MAP:
+        return _SEAT_ALIAS_MAP[tok]
+    m = SEAT_INPUT_RE.match(tok)
+    if not m:
+        raise ValueError(
+            f"INVALID_SEAT_CODE: Invalid seat token {raw!r}; expected "
+            "L|A|B|C|A3|B3|L2|A2 or SEAT_L|SEAT_A|SEAT_B|SEAT_C|SEAT_A3|SEAT_B3|SEAT_L2|SEAT_A2 (HC-4 seat codes only)."
+        )
+    suffix = m.group(1).upper()
+    if suffix == "L2":
+        return "SEAT_L"
+    if suffix == "A2":
+        return "SEAT_A"
+    return f"SEAT_{suffix}"
 TEAM_ID_RE = re.compile(r"^TEAM_\d{2}$")
 DEFAULT_FOUR_SEAT_ROSTER: tuple[str, ...] = ("SEAT_A", "SEAT_B", "SEAT_C", "SEAT_L")
 UPSTREAM_BASE_REPOS: frozenset[str] = frozenset(
@@ -286,13 +311,28 @@ def parse_team_forks(raw: str | dict[str, str] | None) -> dict[str, str]:
                 pairs.append((k.strip(), v.strip()))
             items = pairs
     out: dict[str, str] = {}
+    seen_canon: dict[str, str] = {}
     for seat, repo in items:
-        s_key = str(seat).strip().upper()
+        s_raw = str(seat).strip().upper().replace("-", "_")
         r_val = str(repo).strip()
-        if not s_key:
+        if not s_raw:
             raise ValueError("Team fork seat identifier cannot be empty.")
         if not REPO_SLUG_RE.match(r_val):
-            raise ValueError(f"Invalid GitHub repository slug for seat {s_key}: {r_val!r} (expected owner/repo).")
+            raise ValueError(f"Invalid GitHub repository slug for seat {s_raw}: {r_val!r} (expected owner/repo).")
+        # Canonicalize 2-seat compaction aliases (L2/SEAT_L2 -> SEAT_L, A2/SEAT_A2 -> SEAT_A) at ingress
+        # while preserving legacy single-letter keys (L, A, B, C, A3, B3) for existing caller compatibility.
+        if s_raw in _SEAT_ALIAS_MAP:
+            s_key = _SEAT_ALIAS_MAP[s_raw]
+            s_canon = s_key
+        else:
+            s_key = s_raw
+            s_canon = canonical_seat_code(s_raw) if SEAT_INPUT_RE.match(s_raw) else f"SEAT_{s_raw}"
+        if s_canon in seen_canon and seen_canon[s_canon].lower() != r_val.lower():
+            raise ValueError(
+                f"CONFLICTING_TEAM_FORK_SEAT: Canonical seat {s_canon} mapped to multiple forks "
+                f"({seen_canon[s_canon]!r} vs {r_val!r})."
+            )
+        seen_canon[s_canon] = r_val
         out[s_key] = r_val
     return dict(sorted(out.items()))
 
@@ -345,13 +385,17 @@ def _normalize_week_id(raw: str) -> str:
 
 def _fork_key_to_seat_code(seat_key: str) -> str:
     k = str(seat_key or "").strip().upper().replace("-", "_")
+    if k in _SEAT_ALIAS_MAP:
+        return _SEAT_ALIAS_MAP[k]
+    if SEAT_INPUT_RE.match(k):
+        return canonical_seat_code(k)
     if k.startswith("SEAT_"):
         return k
     return f"SEAT_{k}"
 
 
 def normalize_missing_seats(missing_seats: Sequence[str] | str | None) -> list[str]:
-    """Normalize repeatable --missing-seat entries to sorted SEAT_* codes; forbid SEAT_L."""
+    """Normalize repeatable --missing-seat entries to sorted canonical SEAT_* codes; forbid SEAT_L (incl. L2/SEAT_L2)."""
     if missing_seats is None:
         return []
     raw_items: list[str]
@@ -367,16 +411,16 @@ def normalize_missing_seats(missing_seats: Sequence[str] | str | None) -> list[s
 
     normalized: set[str] = set()
     for tok in raw_items:
-        m = SEAT_INPUT_RE.match(tok)
-        if not m:
+        try:
+            canon = canonical_seat_code(tok)
+        except ValueError as exc:
             raise ValueError(
                 f"INVALID_MISSING_SEAT_CODE: Invalid seat token {tok!r}; expected "
-                "A|B|C|A3|B3 or SEAT_A|SEAT_B|SEAT_C|SEAT_A3|SEAT_B3 (HC-4 seat codes only)."
-            )
-        canon = f"SEAT_{m.group(1).upper()}"
+                "A|B|C|A3|B3|A2 or SEAT_A|SEAT_B|SEAT_C|SEAT_A3|SEAT_B3|SEAT_A2 (HC-4 seat codes only)."
+            ) from exc
         if canon == "SEAT_L":
             raise ValueError(
-                "INVALID_MISSING_SEAT_SELF_L: Seat L cannot mark SEAT_L in --missing-seat; "
+                "INVALID_MISSING_SEAT_SELF_L: Seat L cannot mark SEAT_L (or L2/SEAT_L2) in --missing-seat; "
                 "Seat L must remain active and sign off from Seat L's personal fork (Ruling 3b)."
             )
         normalized.add(canon)
@@ -623,12 +667,18 @@ def _validate_parity_log_frontmatter_doc(
         raise ValueError(f"INVALID_PARITY_LOG_FRONTMATTER: {rel} {exc}") from exc
 
     absent_raw = fm["excused_absent_seat"]
-    if not isinstance(absent_raw, str) or not SEAT_CODE_STRICT_RE.match(absent_raw.strip()):
+    if not isinstance(absent_raw, str):
         raise ValueError(
             f"INVALID_PARITY_LOG_FRONTMATTER: {rel} excused_absent_seat must be an HC-4 seat code "
-            f"(SEAT_L|SEAT_A|SEAT_B|SEAT_C|SEAT_A3|SEAT_B3), got {absent_raw!r}."
+            f"(SEAT_L|SEAT_A|SEAT_B|SEAT_C|SEAT_A3|SEAT_B3|SEAT_L2|SEAT_A2), got {absent_raw!r}."
         )
-    absent_seat = absent_raw.strip()
+    try:
+        absent_seat = canonical_seat_code(absent_raw)
+    except ValueError as exc:
+        raise ValueError(
+            f"INVALID_PARITY_LOG_FRONTMATTER: {rel} excused_absent_seat must be an HC-4 seat code "
+            f"(SEAT_L|SEAT_A|SEAT_B|SEAT_C|SEAT_A3|SEAT_B3|SEAT_L2|SEAT_A2), got {absent_raw!r}."
+        ) from exc
 
     if fm["instructor_and_lead_notified_in_advance"] is not True:
         raise ValueError(
@@ -658,12 +708,18 @@ def _validate_parity_log_frontmatter_doc(
     conf_seats: list[str] = []
     seen_conf: set[str] = set()
     for seat in conf_raw:
-        if not isinstance(seat, str) or not SEAT_CODE_STRICT_RE.match(seat.strip()):
+        if not isinstance(seat, str):
             raise ValueError(
                 f"INVALID_PARITY_LOG_FRONTMATTER: {rel} invalid confirming seat {seat!r}; "
-                "HC-4 requires seat codes only (SEAT_L|SEAT_A|SEAT_B|SEAT_C|SEAT_A3|SEAT_B3)."
+                "HC-4 requires seat codes only (SEAT_L|SEAT_A|SEAT_B|SEAT_C|SEAT_A3|SEAT_B3|SEAT_L2|SEAT_A2)."
             )
-        s_clean = seat.strip()
+        try:
+            s_clean = canonical_seat_code(seat)
+        except ValueError as exc:
+            raise ValueError(
+                f"INVALID_PARITY_LOG_FRONTMATTER: {rel} invalid confirming seat {seat!r}; "
+                "HC-4 requires seat codes only (SEAT_L|SEAT_A|SEAT_B|SEAT_C|SEAT_A3|SEAT_B3|SEAT_L2|SEAT_A2)."
+            ) from exc
         if s_clean not in seen_conf:
             seen_conf.add(s_clean)
             conf_seats.append(s_clean)

@@ -1,0 +1,52 @@
+{
+  "schema": "cochem.isotope-masses/1",
+  "xyz_file": "chem312_team6_d4_ethylene_carbonate.xyz",
+  "smiles": "[2H]C1([2H])OC(=O)OC1([2H])[2H]",
+  "hill_formula": "C3H4O3",
+  "isotopic_hill_formula": "C3D4O3",
+  "deuterium_count": 4,
+  "deuterium_atom_indices_0based": [
+    6,
+    7,
+    8,
+    9
+  ],
+  "deuterium_mass_amu_source": "AME2020 (2.01410177811 u)",
+  "symbols": [
+    "C",
+    "O",
+    "O",
+    "O",
+    "C",
+    "C",
+    "H",
+    "H",
+    "H",
+    "H"
+  ],
+  "isotope_numbers": [
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    2,
+    2,
+    2,
+    2
+  ],
+  "masses_amu": [
+    12.0,
+    15.99491461957,
+    15.99491461957,
+    15.99491461957,
+    12.0,
+    12.0,
+    2.01410177811,
+    2.01410177811,
+    2.01410177811,
+    2.01410177811
+  ],
+  "masses_amu_sha256": "aeb8facab0b40f973d1f405f91904660b550af59ce8816a7f1dd351cbd9fc84a"
+}

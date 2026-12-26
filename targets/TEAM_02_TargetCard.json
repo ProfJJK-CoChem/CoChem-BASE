@@ -3,7 +3,7 @@
   "course_id": "CHEM312",
   "term": "2027SP",
   "team_id": "TEAM_02",
-  "family": "Family_A_Formates (Paper B1)",
+  "family": "Family_A_Formates (Paper A)",
   "iupac_name": "2,2-difluoroethyl formate",
   "monomer_guardrails": {
     "canonical_smiles": "O=COCC(F)F",
@@ -100,12 +100,12 @@
     "MANDATORY GC-MS SOLVENT LOCK: Dilute & syringe-wash strictly in HPLC-grade Methanol (Ethyl Acetate co-elutes at 2.85 min!)."
   ],
   "ttu_nozzle_regime": {
-    "bp_C": 75.0,
+    "bp_C": 82.0,
     "dHvap_kJ_mol": 34.8,
-    "P_25C_torr": 105.0,
-    "reservoir_T_C": 0.0,
+    "P_25C_torr": 77.0,
+    "reservoir_T_C": 5.0,
     "seed_fraction_target": "1.0-1.5% in 2 bar Ne/Ar",
-    "valve_T_limit_check": "PASS (0 C << 150 C Parker Series 9 max)",
+    "valve_T_limit_check": "PASS (5.0 C chilled reservoir << 150 C Parker Series 9 max)",
     "regime_class": "volatile_chilled_reservoir",
     "vapor_pressure_falsification_band": "factor_2_vs_literature_or_measured"
   },
@@ -131,16 +131,16 @@
       "W05",
       "W06",
       "W08",
-      "W09",
       "W12",
       "W15"
     ],
     "compute_trigger_weeks": {
       "W03": "M1 Monomer CREST/PySCF -> Tier-R1 S02-S06 Monomer Benchmark",
       "W07": "M2 Isotopologue + 12-Shard GVPT2 -> Tier-R1 S04/S05 VPT2 + EFG",
-      "W10": "M3 Track-B NAS rxn_export_v1 -> 2D DLPNO-CCSD(T1) CPS(6/7) PES",
-      "W11": "M3 1:1 VdW Dimer Counterpoise BSSE (H2O & CO2) + ATR Titration Diff -> 3D F12 PES",
-      "W13": "M4 SPCAT 8-18 GHz TTU Beamtime Prediction Dossier",
+      "W09": "M3 Pre-Launch: Workflow 06 Track-B NAS (stage=mlff -> stage=all DFT+PCM)",
+      "W10": "M3 Track-B NAS rxn_export_v1 + Initial VdW Titration & Workflow 07 SPCAT Preview -> 2D DLPNO-CCSD(T1) CPS(6/7) PES",
+      "W11": "M3 Workflow 04 1:1 VdW Dimer Counterpoise BSSE (H2O & CO2) + ATR Titration Diff -> 3D F12 PES",
+      "W13": "M4 Final SPCAT 8-18 GHz TTU Beamtime Prediction Dossier + Ampoule Manifest",
       "W14": "M4 Verified FactLedger & Zenodo/Zotero FAIR SI Archive Candidate"
     }
   }

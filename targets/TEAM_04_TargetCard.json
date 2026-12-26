@@ -75,6 +75,20 @@
       "complex_hill_formula": "C6H8O6",
       "charge": 0,
       "multiplicity": 1
+    },
+    {
+      "partner_id": "CO2",
+      "complex_label": "EC...CO2",
+      "monomer_a_atoms": 10,
+      "complex_n_atoms_total": 13,
+      "complex_element_counts": {
+        "C": 4,
+        "H": 4,
+        "O": 5
+      },
+      "complex_hill_formula": "C4H4O5",
+      "charge": 0,
+      "multiplicity": 1
     }
   ],
   "wk10_track_b_nas_guardrails": {
@@ -154,7 +168,7 @@
       "W03": "M1 Monomer CREST/PySCF -> Tier-R1 S02-S06 Monomer Benchmark",
       "W07": "M2 Isotopologue + 12-Shard GVPT2 -> Tier-R1 S04/S05 VPT2 + EFG",
       "W10": "M3 Track-B NAS rxn_export_v1 -> 2D DLPNO-CCSD(T1) CPS(6/7) PES",
-      "W11": "M3 1:1 VdW Dimer Counterpoise BSSE (H2O & D2O) + ATR Titration Diff -> 3D F12 PES",
+      "W11": "M3 1:1 VdW Dimer Counterpoise BSSE (H2O, D2O & CO2) + ATR Titration Diff -> 3D F12 PES",
       "W13": "M4 SPCAT 8-18 GHz TTU Beamtime Prediction Dossier",
       "W14": "M4 Verified FactLedger & Zenodo/Zotero FAIR SI Archive Candidate"
     }

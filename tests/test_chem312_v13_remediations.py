@@ -1027,8 +1027,8 @@ def test_vdw_fact_ledger_stage_si_kraitchman_and_repo_hygiene(tmp_path: Path) ->
     for rule in ("!results/**/*.xyz", "!**/si_release_candidate*/**", "!**/m4_si_results/*.xyz"):
         assert rule in gi_lines
 
-    # 6. targets/TEAM_01..06 compute_trigger_weeks alignment (UX-07)
-    expected_weeks = ["W03", "W07", "W10", "W11", "W13", "W14"]
+    # 6. targets/TEAM_01..06 compute_trigger_weeks alignment (UX-07 + v1.3.2 W09 pre-launch)
+    expected_weeks = ["W03", "W07", "W09", "W10", "W11", "W13", "W14"]
     for idx in range(1, 7):
         tp = REPO_ROOT / "targets" / f"TEAM_0{idx}_TargetCard.json"
         assert b"\r\n" not in tp.read_bytes()

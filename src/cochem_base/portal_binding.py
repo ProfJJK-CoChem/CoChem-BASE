@@ -10,6 +10,7 @@ minimal student Codespaces, local laptops, and CI verification environments.
 """
 from __future__ import annotations
 
+import base64
 import hashlib
 import hmac
 import json
@@ -20,11 +21,16 @@ import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Mapping, NamedTuple
+from urllib.parse import urlsplit
 
 SCHEMA_PROJECT_BINDING_V1 = "cochem.project-binding/1"
+SCHEMA_TEAM_DOSSIER_MANIFEST_V1 = "cochem.team-dossier-manifest/1"
 BINDING_URI_PREFIX = "cochem://bind/v1/"
+PORTAL_FRAGMENT_KEY = "cureBind"
 BINDING_RELATIVE_PATH = Path(".cochem") / "project_binding.json"
+DOSSIERS_DIR_NAME = "dossiers"
 UPSTREAM_OWNERS: frozenset[str] = frozenset({"profjjk-cochem"})
+VALID_REPO_VISIBILITIES: frozenset[str] = frozenset({"private", "public"})
 
 TERM_RE = re.compile(r"^\d{4}(?:SP|SU|FA)$")
 COURSE_RE = re.compile(r"^[A-Z]{2,8}\d{3}[A-Z]?$")
@@ -34,6 +40,9 @@ PROJECT_CODE_RE = re.compile(r"^[A-Z0-9][A-Z0-9_-]{1,31}$")
 HMAC8_RE = re.compile(r"^[0-9a-f]{8}$")
 GITHUB_USERNAME_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$")
 GITHUB_NAME_RE = re.compile(r"^[A-Za-z0-9_.-]+$")
+CONSENSUS_URL_RE = re.compile(r"https://consensus\.app/search/[A-Za-z0-9._~/%-]+")
+_BASE64URL_RE = re.compile(r"^[A-Za-z0-9_-]+={0,2}$")
+_FORBIDDEN_PORTAL_HOSTS: frozenset[str] = frozenset({"drive.google.com", "docs.google.com"})
 
 _HTTPS_ORIGIN_RE = re.compile(
     r"^https://github\.com/(?P<owner>[A-Za-z0-9_.-]+)/(?P<repo>[A-Za-z0-9_.-]+?)(?:\.git)?/?$",
@@ -59,7 +68,7 @@ CANONICAL_SEAT_MAP: dict[str, str] = {
     "SEAT_A2": "SEAT_A",
 }
 
-ALLOWED_BINDING_KEYS: frozenset[str] = frozenset({
+_REQUIRED_BINDING_KEYS: frozenset[str] = frozenset({
     "schema",
     "binding_uri",
     "term",
@@ -78,6 +87,14 @@ ALLOWED_BINDING_KEYS: frozenset[str] = frozenset({
     "target_formula",
     "upstream_allowed",
 })
+
+_OPTIONAL_BINDING_KEYS: frozenset[str] = frozenset({
+    "repo_visibility",
+    "is_template_clone",
+    "dossier_path",
+})
+
+ALLOWED_BINDING_KEYS: frozenset[str] = _REQUIRED_BINDING_KEYS | _OPTIONAL_BINDING_KEYS
 
 _FORBIDDEN_KEY_NAMES: frozenset[str] = frozenset({
     "email",
@@ -115,12 +132,14 @@ _FORBIDDEN_KEY_NAMES: frozenset[str] = frozenset({
     "cookie",
     "credential",
     "credentials",
+    "session",
+    "session_id",
 })
 
 _FORBIDDEN_VALUE_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("email_address", re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")),
-    ("a_number", re.compile(r"\b[Aa]\d{8}\b")),
-    ("ssn", re.compile(r"\b\d{3}-\d{2}-\d{4}\b")),
+    ("a_number", re.compile(r"(?<![A-Za-z0-9])[Aa]\d{8}(?![A-Za-z0-9])")),
+    ("ssn", re.compile(r"(?<![A-Za-z0-9])\d{3}-\d{2}-\d{4}(?![A-Za-z0-9])")),
     ("github_token", re.compile(r"\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}\b")),
     ("github_pat", re.compile(r"\bgithub_pat_[A-Za-z0-9_]{20,}\b")),
     ("api_sk_token", re.compile(r"\bsk-(?:proj-)?[A-Za-z0-9_-]{20,}\b")),
@@ -129,6 +148,8 @@ _FORBIDDEN_VALUE_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("slack_token", re.compile(r"\bxox[baprs]-[A-Za-z0-9-]{10,}\b")),
     ("private_key_pem", re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----")),
     ("bearer_token", re.compile(r"(?i)\bbearer\s+[A-Za-z0-9._-]{16,}\b")),
+    ("drive_or_docs_url", re.compile(r"(?i)(?:https?://)?(?:[A-Za-z0-9-]+\.)*(?:drive|docs)\.google\.com\b")),
+    ("query_secret_param", re.compile(r"(?i)[?&](?:token|session|access_token|id_token|refresh_token|api_key|secret|auth)=")),
 )
 
 
@@ -253,21 +274,114 @@ def assert_zero_pii_and_secrets(payload: Any, *, _path: str = "root") -> None:
         _assert_clean_string_value(payload, field_path=_path)
 
 
-def parse_binding_uri(uri: str) -> ProjectBinding:
-    """Parse and strictly validate a ``cochem://bind/v1/...`` URI."""
-    if not isinstance(uri, str):
+def _is_forbidden_portal_host(hostname: str) -> bool:
+    host = hostname.strip().lower().rstrip(".")
+    return any(host == blocked or host.endswith(f".{blocked}") for blocked in _FORBIDDEN_PORTAL_HOSTS)
+
+
+def extract_binding_uri(raw_uri: str) -> str:
+    """Extract a canonical zero-PII ``cochem://bind/v1/...`` URI from raw or ``#cureBind=`` input.
+
+    Accepts either:
+    - A raw ``cochem://bind/v1/<TERM>/<COURSE>/<TEAM_ID>/<SEAT_CODE>/<PROJECT_CODE>/<HMAC8>`` URI
+    - An HTTPS portal Target Dossier Link with fragment
+      ``https://.../exec#cureBind=<base64url(cochem://bind/v1/...)>``
+
+    Rejects query parameters (e.g. ``?token=``, ``?session=``), Drive/Docs URLs,
+    embedded credentials, whitespace, and any PII/secret markers fail-closed.
+    """
+    if not isinstance(raw_uri, str):
         raise PortalBindingError("Binding URI must be a string.")
-    cleaned = uri.strip()
+    cleaned = raw_uri.strip()
     if not cleaned:
         raise PortalBindingError("Binding URI is empty.")
     if any(ch.isspace() for ch in cleaned):
         raise PortalBindingError("Binding URI must not contain whitespace or newlines.")
-    if "?" in cleaned or "#" in cleaned:
-        raise PortalBindingError("Binding URI must not contain query parameters or fragments.")
-    if not cleaned.startswith(BINDING_URI_PREFIX):
-        raise PortalBindingError(
-            f"Binding URI must start with {BINDING_URI_PREFIX!r}."
-        )
+    _assert_clean_string_value(cleaned, field_path="binding_uri")
+
+    if cleaned.startswith(BINDING_URI_PREFIX):
+        if "?" in cleaned or "#" in cleaned:
+            raise PortalBindingError("Binding URI must not contain query parameters or fragments.")
+        return cleaned
+
+    if cleaned.lower().startswith("https://"):
+        try:
+            parts = urlsplit(cleaned)
+            hostname = parts.hostname or ""
+        except ValueError as exc:
+            raise PortalBindingError(
+                f"Malformed Portal Target Dossier Link URL: {exc}"
+            ) from exc
+        if parts.scheme.lower() != "https":
+            raise PortalBindingError("Portal Target Dossier Link must use https://.")
+        if parts.username or parts.password:
+            raise PortalBindingError("Portal Target Dossier Link must not embed credentials.")
+        if parts.query or "?" in cleaned:
+            raise PortalBindingError(
+                "Portal Target Dossier Link must not contain query parameters (e.g. ?token= or ?session=)."
+            )
+        if not hostname:
+            raise PortalBindingError("Portal Target Dossier Link is missing a valid hostname.")
+        if _is_forbidden_portal_host(hostname):
+            raise PortalBindingError(
+                f"Refusing forbidden Drive/Docs host {hostname!r} in Target Dossier Link."
+            )
+        fragment = parts.fragment
+        if not fragment:
+            raise PortalBindingError(
+                f"Portal Target Dossier Link must include #{PORTAL_FRAGMENT_KEY}=<base64url(...)>."
+            )
+        cure_bind_values: list[str] = []
+        for item in fragment.split("&"):
+            if not item:
+                continue
+            if "=" not in item:
+                raise PortalBindingError("Malformed portal fragment; expected key=value pairs.")
+            key, value = item.split("=", 1)
+            norm_key = key.strip().lower().replace("-", "_")
+            if norm_key in _FORBIDDEN_KEY_NAMES:
+                raise PortalBindingError(
+                    f"Refusing forbidden secret or session key {key!r} in portal fragment."
+                )
+            if key == PORTAL_FRAGMENT_KEY:
+                cure_bind_values.append(value)
+        if len(cure_bind_values) != 1 or not cure_bind_values[0]:
+            raise PortalBindingError(
+                f"Portal fragment must contain exactly one non-empty {PORTAL_FRAGMENT_KEY}= value."
+            )
+        encoded = cure_bind_values[0]
+        if not _BASE64URL_RE.fullmatch(encoded):
+            raise PortalBindingError(
+                f"Invalid base64url encoding in #{PORTAL_FRAGMENT_KEY}= fragment."
+            )
+        padded = encoded + "=" * (-len(encoded) % 4)
+        try:
+            decoded_bytes = base64.urlsafe_b64decode(padded.encode("ascii"))
+            decoded = decoded_bytes.decode("utf-8")
+        except (ValueError, UnicodeDecodeError) as exc:
+            raise PortalBindingError(
+                f"Could not decode base64url payload in #{PORTAL_FRAGMENT_KEY}= fragment."
+            ) from exc
+        if any(ch.isspace() for ch in decoded):
+            raise PortalBindingError("Decoded binding URI must not contain whitespace or newlines.")
+        _assert_clean_string_value(decoded, field_path="binding_uri.decoded")
+        if "?" in decoded or "#" in decoded:
+            raise PortalBindingError("Decoded binding URI must not contain query parameters or fragments.")
+        if not decoded.startswith(BINDING_URI_PREFIX):
+            raise PortalBindingError(
+                f"Decoded #{PORTAL_FRAGMENT_KEY}= payload must start with {BINDING_URI_PREFIX!r}."
+            )
+        return decoded
+
+    raise PortalBindingError(
+        f"Binding URI must start with {BINDING_URI_PREFIX!r} "
+        f"or be an HTTPS Target Dossier Link with #{PORTAL_FRAGMENT_KEY}=<base64url(...)>."
+    )
+
+
+def parse_binding_uri(uri: str) -> ProjectBinding:
+    """Parse and strictly validate a raw ``cochem://bind/v1/...`` or ``#cureBind=`` Target Dossier Link."""
+    cleaned = extract_binding_uri(uri)
     remainder = cleaned[len(BINDING_URI_PREFIX):]
     parts = remainder.split("/")
     if len(parts) != 6:
@@ -404,8 +518,8 @@ def detect_git_origin_owner_and_repo(
     if not allow_upstream and origin.owner.lower() in UPSTREAM_OWNERS:
         raise PortalBindingError(
             f"This repository points to the instructor upstream ({origin.owner}/{origin.repo}). "
-            "Please fork CoChem-BASE to your own GitHub account first, clone your fork, "
-            "and re-run the bind command there."
+            "Please create your own private template repo or fork CoChem-BASE to your own GitHub account first, "
+            "clone your repository, and re-run the bind command there."
         )
     return origin
 
@@ -471,6 +585,125 @@ def resolve_team_target_card(repo_root: Path | str, team_id: str) -> dict[str, A
     }
 
 
+def _resolve_starter_xyz_rel_path(root: Path, team_id: str) -> str | None:
+    """Resolve the relative POSIX path to a team's starter monomer ``.xyz`` file if bundled."""
+    examples_dir = (root / "examples" / "student_inputs").resolve()
+
+    # 1. Check dossiers/manifest.json first when present and valid.
+    manifest_path = root / DOSSIERS_DIR_NAME / "manifest.json"
+    if manifest_path.is_file() and not manifest_path.is_symlink():
+        try:
+            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            manifest = None
+        if isinstance(manifest, dict):
+            teams = manifest.get("teams")
+            entry: Mapping[str, Any] | None = None
+            if isinstance(teams, Mapping):
+                candidate = teams.get(team_id)
+                if isinstance(candidate, Mapping):
+                    entry = candidate
+            elif isinstance(teams, list):
+                for item in teams:
+                    if isinstance(item, Mapping) and item.get("team_id") == team_id:
+                        entry = item
+                        break
+            if entry is not None:
+                rel = entry.get("starter_xyz_rel_path")
+                if isinstance(rel, str) and rel and "\\" not in rel and ".." not in Path(rel).parts:
+                    xyz_path = root / rel
+                    if not xyz_path.is_symlink():
+                        resolved_xyz = xyz_path.resolve()
+                        if resolved_xyz.is_file() and resolved_xyz.is_relative_to(examples_dir):
+                            return resolved_xyz.relative_to(root).as_posix()
+
+    # 2. Fallback: deterministic lookup in examples/student_inputs/chem312_team<N>_*.xyz.
+    if not examples_dir.is_dir() or (root / "examples" / "student_inputs").is_symlink():
+        return None
+    team_num = int(team_id.split("_", 1)[1])
+    candidates = sorted(
+        p for p in examples_dir.glob(f"chem312_team{team_num}_*.xyz")
+        if p.is_file() and not p.is_symlink()
+    )
+    if not candidates:
+        return None
+    return candidates[0].resolve().relative_to(root).as_posix()
+
+
+def resolve_team_dossier(repo_root: Path | str, team_id: str) -> dict[str, Any]:
+    """Locate and parse ``dossiers/<TEAM_ID>_Research_Dossier.md`` with zero-PII and Consensus checks."""
+    if not isinstance(team_id, str) or not TEAM_ID_RE.fullmatch(team_id):
+        raise PortalBindingError(
+            f"Invalid team ID {team_id!r}. Expected TEAM_01 through TEAM_99."
+        )
+    root = Path(repo_root).resolve()
+    dossiers_dir = (root / DOSSIERS_DIR_NAME).resolve()
+    relative_path = f"{DOSSIERS_DIR_NAME}/{team_id}_Research_Dossier.md"
+    dossier_path = root / DOSSIERS_DIR_NAME / f"{team_id}_Research_Dossier.md"
+    if (root / DOSSIERS_DIR_NAME).is_symlink() or dossier_path.is_symlink():
+        raise PortalBindingError(f"Team dossier must not be a symlink: {relative_path}")
+    resolved_dossier = dossier_path.resolve()
+    if not resolved_dossier.is_relative_to(dossiers_dir):
+        raise PortalBindingError(f"Team dossier path escaped dossiers directory: {relative_path}")
+    if not resolved_dossier.is_file():
+        raise PortalBindingError(
+            f"Could not find bundled research dossier {relative_path} in {root}."
+        )
+    try:
+        markdown = resolved_dossier.read_text(encoding="utf-8")
+    except OSError as exc:
+        raise PortalBindingError(f"Team dossier {relative_path} is unreadable.") from exc
+
+    assert_zero_pii_and_secrets({"markdown": markdown})
+
+    title = ""
+    for line in markdown.splitlines():
+        stripped = line.strip()
+        if stripped.startswith("#"):
+            title = stripped.lstrip("#").strip()
+            break
+    if not title:
+        for line in markdown.splitlines():
+            if line.strip():
+                title = line.strip()
+                break
+
+    match = CONSENSUS_URL_RE.search(markdown)
+    if not match:
+        raise PortalBindingError(
+            f"Team dossier {relative_path} does not contain a valid https://consensus.app/search/... URL."
+        )
+    consensus_url = match.group(0)
+    assert_zero_pii_and_secrets({"consensus_url": consensus_url})
+
+    target_card = resolve_team_target_card(root, team_id)
+    starter_xyz_relative_path = _resolve_starter_xyz_rel_path(root, team_id)
+    return {
+        "team_id": team_id,
+        "path": str(resolved_dossier),
+        "relative_path": relative_path,
+        "title": title,
+        "consensus_url": consensus_url,
+        "target_card": target_card,
+        "starter_xyz_relative_path": starter_xyz_relative_path,
+        "markdown": markdown,
+    }
+
+
+def _validate_dossier_rel_path(dossier_path: Any) -> str | None:
+    if dossier_path is None:
+        return None
+    if not isinstance(dossier_path, str) or not dossier_path.strip():
+        raise PortalBindingError("Binding field 'dossier_path' must be a non-empty POSIX path or null.")
+    if "\\" in dossier_path or not dossier_path.startswith(f"{DOSSIERS_DIR_NAME}/"):
+        raise PortalBindingError(
+            f"Binding field 'dossier_path' must be a relative POSIX path under '{DOSSIERS_DIR_NAME}/'."
+        )
+    if ".." in Path(dossier_path).parts:
+        raise PortalBindingError("Binding field 'dossier_path' must not contain path traversal ('..').")
+    return dossier_path
+
+
 def _normalize_and_verify_fork_url(fork_url: str, origin: GitOrigin) -> str:
     if not isinstance(fork_url, str) or not fork_url.strip():
         raise PortalBindingError("Fork URL must be a non-empty string.")
@@ -508,6 +741,8 @@ def write_project_binding(
     fork_url: str | None = None,
     *,
     allow_upstream: bool = False,
+    repo_visibility: str = "private",
+    is_template_clone: bool = True,
 ) -> Path:
     """Validate and atomically write pure-LF ``.cochem/project_binding.json``."""
     if not isinstance(binding, ProjectBinding):
@@ -515,6 +750,13 @@ def write_project_binding(
     reparsed = parse_binding_uri(binding.uri)
     if reparsed != binding:
         raise PortalBindingError("ProjectBinding fields do not match its binding URI.")
+    if not isinstance(repo_visibility, str) or repo_visibility not in VALID_REPO_VISIBILITIES:
+        raise PortalBindingError(
+            f"Invalid repo_visibility {repo_visibility!r}. Expected one of: "
+            + ", ".join(sorted(VALID_REPO_VISIBILITIES))
+        )
+    if not isinstance(is_template_clone, bool):
+        raise PortalBindingError("is_template_clone must be a boolean.")
 
     root = Path(repo_root).resolve()
     origin = detect_git_origin_owner_and_repo(root, allow_upstream=allow_upstream)
@@ -523,8 +765,8 @@ def write_project_binding(
     )
     if not allow_upstream and resolved_user.lower() != origin.owner.lower():
         raise PortalBindingError(
-            f"GitHub username {resolved_user!r} does not match this fork's owner {origin.owner!r}. "
-            "Clone your own fork of CoChem-BASE and try again."
+            f"GitHub username {resolved_user!r} does not match this repository's owner {origin.owner!r}. "
+            "Clone your own private template repository or fork of CoChem-BASE and try again."
         )
 
     if fork_url is None:
@@ -533,6 +775,12 @@ def write_project_binding(
         resolved_fork_url = _normalize_and_verify_fork_url(fork_url, origin)
 
     target = resolve_team_target_card(root, reparsed.team_id)
+
+    dossier_path: str | None = None
+    candidate_dossier = root / DOSSIERS_DIR_NAME / f"{reparsed.team_id}_Research_Dossier.md"
+    if candidate_dossier.exists() or candidate_dossier.is_symlink():
+        dossier_info = resolve_team_dossier(root, reparsed.team_id)
+        dossier_path = dossier_info["relative_path"]
 
     payload: dict[str, Any] = {
         "schema": SCHEMA_PROJECT_BINDING_V1,
@@ -548,6 +796,9 @@ def write_project_binding(
         "repo_owner": origin.owner,
         "repo_name": origin.repo,
         "fork_url": resolved_fork_url,
+        "repo_visibility": repo_visibility,
+        "is_template_clone": is_template_clone,
+        "dossier_path": dossier_path,
         "target_card_path": target["relative_path"],
         "target_name": target["target_name"],
         "target_formula": target["formula"],
@@ -588,13 +839,22 @@ def load_binding_file(repo_root: Path | str) -> dict[str, Any]:
         raise PortalBindingError(
             "Binding file contains unexpected keys: " + ", ".join(extra_keys)
         )
-    missing_keys = sorted(ALLOWED_BINDING_KEYS - set(data))
+    missing_keys = sorted(_REQUIRED_BINDING_KEYS - set(data))
     if missing_keys:
         raise PortalBindingError(
             "Binding file is missing required keys: " + ", ".join(missing_keys)
         )
     if not isinstance(data["upstream_allowed"], bool):
         raise PortalBindingError("Binding field 'upstream_allowed' must be a boolean.")
+    if "repo_visibility" in data:
+        if not isinstance(data["repo_visibility"], str) or data["repo_visibility"] not in VALID_REPO_VISIBILITIES:
+            raise PortalBindingError(
+                f"Binding field 'repo_visibility' must be one of: {', '.join(sorted(VALID_REPO_VISIBILITIES))}."
+            )
+    if "is_template_clone" in data and not isinstance(data["is_template_clone"], bool):
+        raise PortalBindingError("Binding field 'is_template_clone' must be a boolean.")
+    if "dossier_path" in data:
+        _validate_dossier_rel_path(data["dossier_path"])
     return data
 
 
@@ -604,7 +864,7 @@ def load_and_verify_binding(
     expected_hmac_secret: str | None = None,
     allow_upstream: bool = False,
 ) -> dict[str, Any]:
-    """Load and verify binding schema, PII safety, target card, Git origin, and optional HMAC."""
+    """Load and verify binding schema, PII safety, target card, dossier, Git origin, and optional HMAC."""
     root = Path(repo_root).resolve()
     data = load_binding_file(root)
     binding = parse_binding_uri(str(data["binding_uri"]))
@@ -625,7 +885,7 @@ def load_and_verify_binding(
         )
     if not allow_upstream and gh_user.lower() != origin.owner.lower():
         raise PortalBindingError(
-            f"Bound GitHub username {gh_user!r} does not match fork owner {origin.owner!r}."
+            f"Bound GitHub username {gh_user!r} does not match repository owner {origin.owner!r}."
         )
     _normalize_and_verify_fork_url(str(data["fork_url"]), origin)
     target = resolve_team_target_card(root, binding.team_id)
@@ -634,6 +894,15 @@ def load_and_verify_binding(
             f"Bound target card path {data['target_card_path']!r} does not match "
             f"expected {target['relative_path']!r}."
         )
+    dossier_info: dict[str, Any] | None = None
+    bound_dossier_path = data.get("dossier_path")
+    if bound_dossier_path is not None:
+        dossier_info = resolve_team_dossier(root, binding.team_id)
+        if bound_dossier_path != dossier_info["relative_path"]:
+            raise PortalBindingError(
+                f"Bound dossier path {bound_dossier_path!r} does not match "
+                f"expected {dossier_info['relative_path']!r}."
+            )
     hmac_verified = False
     if expected_hmac_secret is not None:
         if not verify_binding_hmac8(binding, expected_hmac_secret, gh_user):
@@ -647,6 +916,7 @@ def load_and_verify_binding(
         "binding": data,
         "parsed": binding,
         "target_card": target,
+        "dossier": dossier_info,
         "git_origin": {"owner": origin.owner, "repo": origin.repo},
         "hmac_verified": hmac_verified,
     }
@@ -657,26 +927,33 @@ __all__ = [
     "BINDING_RELATIVE_PATH",
     "BINDING_URI_PREFIX",
     "CANONICAL_SEAT_MAP",
+    "CONSENSUS_URL_RE",
     "COURSE_RE",
+    "DOSSIERS_DIR_NAME",
     "GITHUB_USERNAME_RE",
     "HMAC8_RE",
+    "PORTAL_FRAGMENT_KEY",
     "PROJECT_CODE_RE",
     "PortalBindingError",
     "ProjectBinding",
     "SCHEMA_PROJECT_BINDING_V1",
+    "SCHEMA_TEAM_DOSSIER_MANIFEST_V1",
     "SEAT_CODE_RE",
     "TEAM_ID_RE",
     "TERM_RE",
     "UPSTREAM_OWNERS",
+    "VALID_REPO_VISIBILITIES",
     "GitOrigin",
     "assert_zero_pii_and_secrets",
     "canonical_cochem_base_seat",
     "canonical_github_url",
     "compute_binding_hmac8",
     "detect_git_origin_owner_and_repo",
+    "extract_binding_uri",
     "load_and_verify_binding",
     "load_binding_file",
     "parse_binding_uri",
+    "resolve_team_dossier",
     "resolve_team_target_card",
     "verify_binding_hmac8",
     "write_project_binding",

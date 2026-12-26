@@ -1,0 +1,217 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://cochem.org/schemas/cochem.ampoule-manifest.v1.schema.json",
+  "title": "CHEM 312 TTU Sample-Box Ampoule Chain-of-Custody Manifest (cochem.ampoule-manifest/1)",
+  "description": "Week 13/15 chain-of-custody and nozzle-safety manifest for sealed CHEM 312 sample ampoules transported from Cumberland University to Tennessee Tech University under instructor/EHS DOT Class 3 authority (HC-4 zero PII).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "course_id",
+    "term",
+    "team_id",
+    "week_id",
+    "destination_institution",
+    "ampoules",
+    "water_ppm_confirmed_le_50",
+    "silica_plug_k2co3_removed",
+    "split_nozzle_separate_vials",
+    "prepared_by_seats",
+    "custody_handoff"
+  ],
+  "properties": {
+    "schema": {
+      "const": "cochem.ampoule-manifest/1"
+    },
+    "course_id": {
+      "const": "CHEM312"
+    },
+    "term": {
+      "const": "2027SP"
+    },
+    "team_id": {
+      "type": "string",
+      "pattern": "^TEAM_0[1-6]$"
+    },
+    "week_id": {
+      "type": "string",
+      "enum": [
+        "W13",
+        "W14",
+        "W15",
+        "W15_Closure"
+      ]
+    },
+    "destination_institution": {
+      "const": "Tennessee Tech University"
+    },
+    "ampoules": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "ampoule_id",
+          "label",
+          "chemical_name",
+          "formula",
+          "isotopologue",
+          "mass_mg",
+          "seal_type",
+          "water_ppm",
+          "water_ppm_confirmed_le_50",
+          "silica_plug_k2co3_removed",
+          "vial_role"
+        ],
+        "properties": {
+          "ampoule_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "label": {
+            "type": "string",
+            "minLength": 1
+          },
+          "chemical_name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "formula": {
+            "type": "string",
+            "minLength": 1
+          },
+          "isotopologue": {
+            "type": "string",
+            "minLength": 1
+          },
+          "mass_mg": {
+            "type": "number",
+            "exclusiveMinimum": 0
+          },
+          "seal_type": {
+            "type": "string",
+            "minLength": 1
+          },
+          "water_ppm": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 50.0
+          },
+          "water_ppm_confirmed_le_50": {
+            "type": "boolean",
+            "const": true
+          },
+          "silica_plug_k2co3_removed": {
+            "type": "boolean"
+          },
+          "vial_role": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      }
+    },
+    "water_ppm_confirmed_le_50": {
+      "type": "boolean",
+      "const": true
+    },
+    "silica_plug_k2co3_removed": {
+      "type": "boolean"
+    },
+    "split_nozzle_separate_vials": {
+      "type": "boolean"
+    },
+    "prepared_by_seats": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "pattern": "^SEAT_(?:L|A|B|C|A3|B3)$"
+      }
+    },
+    "custody_handoff": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "transport_authority",
+        "student_courier_shipping_allowed",
+        "hazard_class",
+        "handoff_date_iso",
+        "chain_of_custody_note"
+      ],
+      "properties": {
+        "transport_authority": {
+          "const": "INSTRUCTOR_OR_EHS_DOT_CLASS3_ONLY"
+        },
+        "student_courier_shipping_allowed": {
+          "type": "boolean",
+          "const": false
+        },
+        "hazard_class": {
+          "const": "DOT_CLASS_3"
+        },
+        "handoff_date_iso": {
+          "type": "string",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}(?:T\\d{2}:\\d{2}:\\d{2}(?:Z|[+-]\\d{2}:\\d{2}))?$"
+        },
+        "chain_of_custody_note": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "sha256_target_card": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "team_id": {
+            "enum": [
+              "TEAM_04",
+              "TEAM_05",
+              "TEAM_06"
+            ]
+          }
+        },
+        "required": [
+          "team_id"
+        ]
+      },
+      "then": {
+        "properties": {
+          "silica_plug_k2co3_removed": {
+            "const": true
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "team_id": {
+            "const": "TEAM_06"
+          }
+        },
+        "required": [
+          "team_id"
+        ]
+      },
+      "then": {
+        "properties": {
+          "split_nozzle_separate_vials": {
+            "const": true
+          },
+          "ampoules": {
+            "minItems": 2
+          }
+        }
+      }
+    }
+  ]
+}

@@ -40,11 +40,11 @@ on:
         type: choice
         options: [r2SCAN-D4, B3LYP-D3BJ, wB97M-V, wB97X-V, RHF, UHF]
       basis:
-        description: PySCF basis set
+        description: PySCF basis set (def2-TZVP default; select def2-SVP for Week 1 ethanol.xyz smoke test)
         required: true
-        default: def2-SVP
+        default: def2-TZVP
         type: choice
-        options: [def2-SVP, def2-TZVP, def2-TZVPD, def2-TZVPP, def2-TZVPPD]
+        options: [def2-TZVP, def2-SVP, def2-TZVPD, def2-TZVPP, def2-TZVPPD]
       solvation:
         description: Implicit solvation model (gas, pcm, ddcosmo)
         required: true

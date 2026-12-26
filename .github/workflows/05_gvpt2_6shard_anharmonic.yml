@@ -8,6 +8,11 @@ on:
         required: true
         default: ethanol.xyz
         type: string
+      masses_json:
+        description: Optional path to per-atom isotope masses JSON (mandatory for d4-EC, formyl-d1, or any deuterated monomer)
+        required: false
+        default: ''
+        type: string
       charge:
         description: Total molecular charge (-2, -1, 0, 1, 2)
         required: true
@@ -76,6 +81,7 @@ jobs:
     timeout-minutes: 90
     env:
       XYZ: ${{ inputs.xyz }}
+      MASSES_JSON: ${{ inputs.masses_json }}
       CHARGE: ${{ inputs.charge }}
       MULTIPLICITY: ${{ inputs.multiplicity }}
       METHOD: ${{ inputs.method }}
@@ -106,6 +112,7 @@ jobs:
             echo "| Input | Value |"
             echo "| :--- | :--- |"
             echo "| \`xyz\` | \`$XYZ\` |"
+            echo "| \`masses_json\` | \`${MASSES_JSON:-none}\` |"
             echo "| \`charge\` | \`$CHARGE\` |"
             echo "| \`multiplicity\` | \`$MULTIPLICITY\` |"
             echo "| \`method\` | \`$METHOD\` |"
@@ -125,6 +132,7 @@ jobs:
           from pathlib import Path
 
           sys.path.insert(0, "student")
+          sys.path.insert(0, "scripts")
           import conformers, handoff
 
           raw_xyz = os.environ["XYZ"].strip()
@@ -147,6 +155,25 @@ jobs:
           if basis_label.upper() == "STO-3G":
               raise ValueError("STO-3G is forbidden for GVPT2 anharmonic vibrational analysis; use def2-TZVP or def2-SVP.")
           parsed = handoff.read_input(source, charge=charge, multiplicity=mult)
+          raw_masses_json = os.environ.get("MASSES_JSON", "").strip()
+          if raw_masses_json:
+              masses_path = Path(raw_masses_json)
+              if not masses_path.is_file():
+                  raise FileNotFoundError(f"masses_json not found: {raw_masses_json!r}")
+              import gvpt2_shard_runner
+              raw_masses = gvpt2_shard_runner.load_masses_amu_from_json(masses_path)
+              inferred_d_count = sum(1 for m in raw_masses if abs(m - gvpt2_shard_runner.DEUTERIUM_MASS_AMU) < 0.01)
+              gvpt2_shard_runner.validate_isotope_masses_amu(
+                  parsed["symbols"],
+                  raw_masses,
+                  deuterium_count=inferred_d_count,
+                  isotopologue_mode=True,
+              )
+          elif any(str(s).strip().upper() == "D" for s in parsed["symbols"]):
+              raise ValueError(
+                  "EXPLICIT_ISOTOPE_MASSES_REQUIRED: XYZ contains symbol 'D' without masses_json; "
+                  "provide masses_json with explicit per-atom masses (D=2.01410177812 u)."
+              )
           print(
               f"Preflight OK: {source.name} ({parsed['formula']}, {len(parsed['symbols'])} atoms, "
               f"Q={charge}, mult={mult}) -> 12-shard GVPT2 {method_spec['label']}/{basis_label} (dq={dq})"
@@ -178,6 +205,22 @@ jobs:
           pre_optimize = os.environ.get("PRE_OPTIMIZE", "true").strip().lower() == "true"
           source = conformers.input_file(os.environ["XYZ"])
           parsed = handoff.read_input(source, charge=charge, multiplicity=mult)
+          raw_masses_json = os.environ.get("MASSES_JSON", "").strip()
+          explicit_masses = None
+          if raw_masses_json:
+              raw_masses = gvpt2_shard_runner.load_masses_amu_from_json(Path(raw_masses_json))
+              inferred_d_count = sum(1 for m in raw_masses if abs(m - gvpt2_shard_runner.DEUTERIUM_MASS_AMU) < 0.01)
+              explicit_masses, _ = gvpt2_shard_runner.validate_isotope_masses_amu(
+                  parsed["symbols"],
+                  raw_masses,
+                  deuterium_count=inferred_d_count,
+                  isotopologue_mode=True,
+              )
+          elif any(str(s).strip().upper() == "D" for s in parsed["symbols"]):
+              raise ValueError(
+                  "EXPLICIT_ISOTOPE_MASSES_REQUIRED: XYZ contains symbol 'D' without masses_json; "
+                  "provide masses_json with explicit per-atom masses (D=2.01410177812 u)."
+              )
 
           plan_dir = Path(os.environ["RUNNER_TEMP"]) / "gvpt2_plan"
           plan_dir.mkdir(parents=True, exist_ok=True)
@@ -242,7 +285,7 @@ jobs:
               if not mf_eq.converged:
                   raise RuntimeError("Equilibrium PySCF SCF failed to converge before GVPT2 sharding")
               h_raw, h_diag = conformers.compute_validated_pyscf_hessian(mf_eq)
-              masses_mono = _monoisotopic_masses(mol_eq)
+              masses_mono = np.asarray(explicit_masses, dtype=np.float64) if explicit_masses is not None else _monoisotopic_masses(mol_eq)
               h_info = thermo.harmonic_analysis(mol_eq, h_raw, mass=masses_mono)
               f_cm1 = gvpt2_shard_runner.parse_harmonic_frequencies_cm1(h_info["freq_wavenumber"])
               return mol_eq, e_val, h_raw, h_info, f_cm1, masses_mono, h_diag
@@ -299,28 +342,35 @@ jobs:
           h_cart = np.asarray(hess_raw, dtype=np.float64).transpose(0, 2, 1, 3).reshape(3 * n_at, 3 * n_at)
           eq_hess_q = ((dx_bohr @ h_cart @ dx_bohr.T) * ha_to_cm1).tolist()
 
+          mass_conv = "explicit_isotope_masses_json" if explicit_masses is not None else "monoisotopic_principal_isotope"
+          d_count = sum(1 for m in masses_amu if abs(float(m) - gvpt2_shard_runner.DEUTERIUM_MASS_AMU) < 0.01)
+          iso_mode = bool(explicit_masses is not None or d_count > 0)
+          masses_sha = gvpt2_shard_runner.compute_masses_sha256(masses_amu.tolist())
+
           nm_json = plan_dir / "normal_modes.json"
+          nm_payload = {
+              "energy_hartree": e_eq,
+              "method": method_spec["label"],
+              "basis": basis_label,
+              "grid_level": 5,
+              "mass_convention": mass_conv,
+              "deuterium_count": d_count,
+              "isotopologue_mode": iso_mode,
+              "masses_amu_sha256": masses_sha,
+              "pre_optimized": pre_optimize,
+              "geometric_convergence": conv_params,
+              "hessian_asr_diagnostics": eq_h_diag,
+              "n_imaginary_modes": 0,
+              "harmonic_cm1": freqs,
+              "masses_amu": masses_amu.tolist(),
+              "displacement_vectors": disp_ang.tolist(),
+              "dx_bohr": dx_bohr.tolist(),
+              "eq_hessian_q": eq_hess_q,
+          }
+          if raw_masses_json:
+              nm_payload["masses_json_path"] = raw_masses_json
           nm_json.write_text(
-              json.dumps(
-                  {
-                      "energy_hartree": e_eq,
-                      "method": method_spec["label"],
-                      "basis": basis_label,
-                      "grid_level": 5,
-                      "mass_convention": "monoisotopic_principal_isotope",
-                      "pre_optimized": pre_optimize,
-                      "geometric_convergence": conv_params,
-                      "hessian_asr_diagnostics": eq_h_diag,
-                      "n_imaginary_modes": 0,
-                      "harmonic_cm1": freqs,
-                      "masses_amu": masses_amu.tolist(),
-                      "displacement_vectors": disp_ang.tolist(),
-                      "dx_bohr": dx_bohr.tolist(),
-                      "eq_hessian_q": eq_hess_q,
-                  },
-                  indent=2,
-              )
-              + "\n",
+              json.dumps(nm_payload, indent=2) + "\n",
               encoding="utf-8",
           )
           gvpt2_shard_runner.build_gvpt2_plan(
@@ -329,6 +379,9 @@ jobs:
               n_shards=12,
               step_size=step_size,
               normal_modes_json=nm_json,
+              masses_json=Path(raw_masses_json) if raw_masses_json else None,
+              deuterium_count=d_count,
+              isotopologue_mode=iso_mode,
               write_xyz_files=True,
           )
           PY
@@ -404,6 +457,7 @@ jobs:
     timeout-minutes: 30
     env:
       XYZ: ${{ inputs.xyz }}
+      MASSES_JSON: ${{ inputs.masses_json }}
       CHARGE: ${{ inputs.charge }}
       MULTIPLICITY: ${{ inputs.multiplicity }}
       METHOD: ${{ inputs.method }}
@@ -489,6 +543,12 @@ jobs:
                   shutil.copyfile(src, bundle / fname)
 
           nm = json.loads((plan_dir / "normal_modes.json").read_text(encoding="utf-8"))
+          plan_path = plan_dir / "gvpt2_plan.json"
+          plan_doc = json.loads(plan_path.read_text(encoding="utf-8")) if plan_path.is_file() else {}
+          mass_convention = nm.get("mass_convention") or plan_doc.get("mass_convention", "monoisotopic_principal_isotope")
+          deuterium_count = int(nm.get("deuterium_count", plan_doc.get("deuterium_count", 0)))
+          isotopologue_mode = bool(nm.get("isotopologue_mode", plan_doc.get("isotopologue_mode", deuterium_count > 0)))
+          masses_amu_sha256 = nm.get("masses_amu_sha256") or plan_doc.get("masses_amu_sha256")
           solv = os.environ["SOLVATION"]
           resolved_basis = str(nm.get("basis", os.environ["BASIS"]))
           basis_downgrade = resolved_basis.strip().lower() == "def2-svp"
@@ -532,7 +592,10 @@ jobs:
                   "home_institution": "Cumberland University",
                   "gvpt2_status": agg["status"],
                   "anharmonic_scope": gvpt2_shard_runner.ANHARMONIC_SCOPE,
-                  "mass_convention": "monoisotopic_principal_isotope",
+                  "mass_convention": mass_convention,
+                  "deuterium_count": deuterium_count,
+                  "isotopologue_mode": isotopologue_mode,
+                  "masses_amu_sha256": masses_amu_sha256,
                   "grid_level": 5,
                   "n_shards": 12,
                   "basis_downgrade": basis_downgrade,
@@ -565,6 +628,7 @@ jobs:
             echo "| Input | Value |"
             echo "| :--- | :--- |"
             echo "| \`xyz\` | \`$XYZ\` |"
+            echo "| \`masses_json\` | \`${MASSES_JSON:-none}\` |"
             echo "| \`charge\` / \`multiplicity\` | \`$CHARGE\` / \`$MULTIPLICITY\` |"
             echo "| \`method\` / \`basis\` | \`$METHOD\` / \`$BASIS\` |"
             echo "| \`solvation\` / \`solvent_name\` | \`$SOLVATION\` / \`$SOLVENT_NAME\` |"

@@ -158,6 +158,17 @@ def assess_nci_basis_downgrade(
     return False, None
 
 
+_EXPLICIT_PARTNER_CANONICAL: dict[str, str] = {
+    "h2o": "H2O",
+    "co2": "CO2",
+    "d2o": "D2O",
+    "ec_emc_heterodimer": "EC_EMC_heterodimer",
+    "ec_homodimer": "EC_homodimer",
+    "emc_h2o": "EMC_H2O",
+    "emc_co2": "EMC_CO2",
+}
+
+
 def detect_partner_id(
     symbols_b: Sequence[str],
     *,
@@ -165,10 +176,10 @@ def detect_partner_id(
     symbols_a: Sequence[str] | None = None,
     comment_hint: str | None = None,
 ) -> str:
-    """Auto-detect partner_id (`H2O`, `CO2`, `D2O`, etc.) from monomer B stoichiometry (`UX-66`/`UX-74`)."""
+    """Auto-detect partner_id (`H2O`, `CO2`, `D2O`, `EC_EMC_heterodimer`, `EC_homodimer`, etc.) (`UX-66`/`UX-74`)."""
     raw_explicit = (explicit_partner_id or "").strip()
     if raw_explicit and raw_explicit.lower() != "auto":
-        return raw_explicit
+        return _EXPLICIT_PARTNER_CANONICAL.get(raw_explicit.lower(), raw_explicit)
 
     counts_b = dict(sorted(Counter(str(s).strip().capitalize() for s in symbols_b).items()))
     hint_low = (comment_hint or "").lower()
@@ -178,14 +189,22 @@ def detect_partner_id(
         if counts_b == expected_counts:
             return partner_label
 
-    if symbols_a is not None:
-        counts_a = dict(sorted(Counter(str(s).strip().capitalize() for s in symbols_a).items()))
-        if counts_a == counts_b:
-            if counts_a == {"C": 3, "H": 4, "O": 3}:
-                return "EC_homodimer"
-            return f"{handoff.compute_hill_formula(list(symbols_b))}_homodimer"
+    norm_b = ["H" if str(s).strip().capitalize() == "D" else str(s).strip().capitalize() for s in symbols_b]
+    norm_counts_b = dict(sorted(Counter(norm_b).items()))
 
-    return handoff.compute_hill_formula(list(symbols_b))
+    if symbols_a is not None:
+        norm_a = ["H" if str(s).strip().capitalize() == "D" else str(s).strip().capitalize() for s in symbols_a]
+        norm_counts_a = dict(sorted(Counter(norm_a).items()))
+        ec_counts = {"C": 3, "H": 4, "O": 3}
+        emc_counts = {"C": 4, "H": 8, "O": 3}
+        if norm_counts_a == ec_counts and norm_counts_b == emc_counts:
+            return "EC_EMC_heterodimer"
+        if norm_counts_a == ec_counts and norm_counts_b == ec_counts:
+            return "EC_homodimer"
+        if norm_counts_a == norm_counts_b:
+            return f"{handoff.compute_hill_formula(norm_b)}_homodimer"
+
+    return handoff.compute_hill_formula(norm_b)
 
 
 def _resolve_input_xyz(xyz_arg: str) -> Path:

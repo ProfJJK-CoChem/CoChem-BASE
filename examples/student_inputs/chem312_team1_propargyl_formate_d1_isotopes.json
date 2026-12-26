@@ -1,0 +1,49 @@
+{
+  "schema": "cochem.isotope-masses/1",
+  "xyz_file": "chem312_team1_propargyl_formate.xyz",
+  "smiles": "[2H]C(=O)OCC#C",
+  "hill_formula": "C4H4O2",
+  "isotopic_hill_formula": "C4H3DO2",
+  "deuterium_count": 1,
+  "deuterium_atom_indices_0based": [
+    9
+  ],
+  "deuterium_mass_amu_source": "AME2020 (2.01410177811 u)",
+  "symbols": [
+    "C",
+    "C",
+    "C",
+    "O",
+    "C",
+    "O",
+    "H",
+    "H",
+    "H",
+    "H"
+  ],
+  "isotope_numbers": [
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    2
+  ],
+  "masses_amu": [
+    12.0,
+    12.0,
+    12.0,
+    15.99491461957,
+    12.0,
+    15.99491461957,
+    1.00782503223,
+    1.00782503223,
+    1.00782503223,
+    2.01410177811
+  ],
+  "masses_amu_sha256": "95933f61b30921406fc1c073dc181f414d054aafdc1b9ac15fee95105fd9a023"
+}

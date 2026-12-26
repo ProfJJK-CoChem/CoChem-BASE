@@ -5,13 +5,15 @@ Clean CLI usable directly inside GitHub Codespaces without external desktop GUI 
   - `--mode monomer --smiles <SMI> --out <xyz>`:
       RDKit ETKDGv3 3D embedding + MMFF94s force-field optimization (UFF fallback),
       atomic clash check, pure LF `.xyz` output.
-  - `--mode dimer --monomer-a <xyz> --partner <H2O|CO2|D2O> --out <xyz>`:
+  - `--mode dimer --monomer-a <xyz> [--partner <H2O|CO2|D2O|EC_EMC_heterodimer|EC_homodimer|auto>] [--monomer-b <xyz>] --out <xyz>`:
       Clash-free 1:1 non-covalent dimer placement keeping ALL `monomer_a_atoms` FIRST,
-      writing `partner_id=<partner>` in the comment line, and printing the exact
+      writing `partner_id=<partner> monomer_a_atoms=<N_A>` in the comment line, propagating
+      deuterium isotope metadata (`*_isotopes.json`), and printing the exact
       `monomer_a_atoms` count for `04_crest_nci_dimer_bsse.yml`!
-  - `--mode check-nas --input-dir <dir>`:
+  - `--mode check-nas --input-dir <dir> [--target-card <json>]`:
       Validates `R.xyz`, `Int_tet.xyz`, `P.xyz` (plus optional `TS1.xyz`/`TS2.xyz`) for
-      identical atom count, identical element ordering, and zero atomic clashes (`>= 0.70 A`).
+      identical atom count, identical element ordering, zero atomic clashes (`>= 0.70 A`),
+      and optional TargetCard `wk10_track_b_nas_guardrails` stoichiometry & InChIKey-14 parity.
 """
 from __future__ import annotations
 
@@ -272,22 +274,115 @@ def build_monomer_from_smiles(
     }
 
 
+_CANONICAL_PARTNER_TAGS: dict[str, str] = {
+    "h2o": "H2O",
+    "co2": "CO2",
+    "d2o": "D2O",
+    "ec_emc_heterodimer": "EC_EMC_heterodimer",
+    "ec_homodimer": "EC_homodimer",
+    "emc_h2o": "EMC_H2O",
+    "emc_co2": "EMC_CO2",
+}
+
+
+def _element_counts_normalized(symbols: Sequence[str]) -> dict[str, int]:
+    norm = ["H" if str(s).strip().capitalize() == "D" else str(s).strip().capitalize() for s in symbols]
+    return dict(sorted(Counter(norm).items()))
+
+
+def _detect_dimer_partner_tag(
+    syms_a: Sequence[str],
+    syms_b: Sequence[str],
+    *,
+    explicit_partner: str | None = None,
+    b_has_deuterium: bool = False,
+) -> str:
+    raw = (explicit_partner or "").strip()
+    if raw and raw.lower() != "auto":
+        return _CANONICAL_PARTNER_TAGS.get(raw.lower(), raw)
+    counts_a = _element_counts_normalized(syms_a)
+    counts_b = _element_counts_normalized(syms_b)
+    if counts_b == {"H": 2, "O": 1}:
+        return "D2O" if b_has_deuterium else "H2O"
+    if counts_b == {"C": 1, "O": 2}:
+        return "CO2"
+    ec_counts = {"C": 3, "H": 4, "O": 3}
+    emc_counts = {"C": 4, "H": 8, "O": 3}
+    if counts_a == ec_counts and counts_b == emc_counts:
+        return "EC_EMC_heterodimer"
+    if counts_a == ec_counts and counts_b == ec_counts:
+        return "EC_homodimer"
+    if counts_a == counts_b:
+        norm_b = ["H" if str(s).strip().capitalize() == "D" else str(s).strip().capitalize() for s in syms_b]
+        return f"{compute_hill_formula(norm_b)}_homodimer"
+    norm_b = ["H" if str(s).strip().capitalize() == "D" else str(s).strip().capitalize() for s in syms_b]
+    return compute_hill_formula(norm_b)
+
+
+def _load_monomer_isotopes(
+    monomer_path: Path,
+    raw_symbols: Sequence[str],
+) -> tuple[list[str], list[float], list[int]]:
+    """Return (xyz_symbols_H_normalized, masses_amu, isotope_numbers) for a monomer XYZ."""
+    norm_syms = ["H" if str(s).strip().capitalize() == "D" else str(s).strip().capitalize() for s in raw_symbols]
+    mon_iso_path = monomer_path.resolve().with_name(f"{monomer_path.stem}_isotopes.json")
+    if mon_iso_path.is_file():
+        mon_iso_doc = json.loads(mon_iso_path.read_text(encoding="utf-8"))
+        masses = [float(x) for x in mon_iso_doc["masses_amu"]]
+        isos = [int(x) for x in mon_iso_doc.get("isotope_numbers", [0] * len(norm_syms))]
+        if len(masses) != len(norm_syms) or len(isos) != len(norm_syms):
+            raise ValueError(
+                f"Companion isotope JSON {mon_iso_path.name} length ({len(masses)}) != "
+                f"monomer atom count ({len(norm_syms)})."
+            )
+        return norm_syms, masses, isos
+    isos = [2 if str(s).strip().capitalize() == "D" else 0 for s in raw_symbols]
+    masses = [_resolve_monoisotopic_mass(s, iso) for s, iso in zip(norm_syms, isos)]
+    return norm_syms, masses, isos
+
+
 def build_dimer_with_partner(
     *,
     monomer_a_path: Path,
-    partner: str,
+    partner: str | None = None,
     out_path: Path,
+    monomer_b_path: Path | None = None,
     target_separation_ang: float = 2.90,
     masses_out_path: Path | None = None,
 ) -> dict[str, Any]:
-    """Place partner (`H2O`, `CO2`, `D2O`) clash-free next to `monomer_a` keeping monomer A atoms FIRST."""
-    partner_key = partner.strip().upper()
-    if partner_key not in PARTNER_TEMPLATES:
-        raise ValueError(f"Unsupported partner {partner!r}; choose from {sorted(PARTNER_TEMPLATES)}.")
+    """Place partner (`H2O`, `CO2`, `D2O`) or general `--monomer-b` XYZ clash-free next to `monomer_a` keeping monomer A atoms FIRST."""
+    syms_a_raw, coords_a, _ = read_xyz(monomer_a_path.resolve())
+    syms_a, masses_a, iso_a = _load_monomer_isotopes(monomer_a_path, syms_a_raw)
 
-    syms_a, coords_a, _ = read_xyz(monomer_a_path.resolve())
-    syms_b, coords_b_base = PARTNER_TEMPLATES[partner_key]
+    if monomer_b_path is not None:
+        syms_b_raw, coords_b_raw, _ = read_xyz(monomer_b_path.resolve())
+        syms_b, masses_b, iso_b = _load_monomer_isotopes(monomer_b_path, syms_b_raw)
+        coords_b_base = coords_b_raw - np.mean(coords_b_raw, axis=0, keepdims=True)
+        b_has_deut = any(s == "H" and iso == 2 for s, iso in zip(syms_b, iso_b))
+        partner_key = _detect_dimer_partner_tag(
+            syms_a,
+            syms_b,
+            explicit_partner=partner,
+            b_has_deuterium=b_has_deut,
+        )
+    else:
+        if not partner:
+            raise ValueError("Either --partner (H2O|CO2|D2O) or --monomer-b <xyz> must be provided.")
+        partner_key = partner.strip().upper()
+        if partner_key not in PARTNER_TEMPLATES:
+            raise ValueError(
+                f"Unsupported built-in partner {partner!r}; choose from {sorted(PARTNER_TEMPLATES)} "
+                "or pass --monomer-b <xyz> for general monomer-B dimers (e.g. EC_EMC_heterodimer, EC_homodimer)."
+            )
+        syms_b, coords_b_base = PARTNER_TEMPLATES[partner_key]
+        if partner_key == "D2O":
+            iso_b = [16 if s == "O" else 2 for s in syms_b]
+        else:
+            iso_b = [0] * len(syms_b)
+        masses_b = [_resolve_monoisotopic_mass(s, iso) for s, iso in zip(syms_b, iso_b)]
+
     centroid_a = np.mean(coords_a, axis=0)
+    max_r_b = float(np.max(np.linalg.norm(coords_b_base, axis=1))) if len(coords_b_base) > 0 else 0.0
 
     # Prefer placing near a heteroatom acceptor (O/N/F) on monomer A facing outward from centroid
     anchor_indices = [i for i, s in enumerate(syms_a) if s in ("O", "N", "F")]
@@ -312,12 +407,21 @@ def build_dimer_with_partner(
     ):
         candidate_dirs.append((centroid_a, vec))
 
-    # Align H2O/D2O so one H points roughly toward the acceptor, or CO2 perpendicular/T-shaped
     best_coords_b: np.ndarray | None = None
     best_cross_dist = -1.0
     sep_start = max(2.2, float(target_separation_ang))
+    dist_steps = [
+        sep_start,
+        sep_start + 0.4,
+        sep_start + 0.9,
+        sep_start + 1.5,
+        sep_start + 2.5,
+    ]
+    if max_r_b > 1.5:
+        for extra in (0.6, 1.2, 2.0, 3.0):
+            dist_steps.append(sep_start + max_r_b + extra)
 
-    for dist_step in (sep_start, sep_start + 0.4, sep_start + 0.9, sep_start + 1.5, sep_start + 2.5):
+    for dist_step in dist_steps:
         for anchor, direction in candidate_dirs:
             # Build simple orthonormal frame with +x along direction
             d_unit = direction / max(float(np.linalg.norm(direction)), 1e-9)
@@ -337,9 +441,9 @@ def build_dimer_with_partner(
             break
 
     if best_coords_b is None:
-        # Guaranteed clash-free placement outside monomer A bounding radius
+        # Guaranteed clash-free placement outside monomer A + monomer B bounding radii
         max_r_a = float(np.max(np.linalg.norm(coords_a - centroid_a, axis=1)))
-        best_coords_b = coords_b_base + centroid_a + np.array([max_r_a + 3.2, 0.0, 0.0])
+        best_coords_b = coords_b_base + centroid_a + np.array([max_r_a + max_r_b + 3.2, 0.0, 0.0])
         best_cross_dist = min_cross_distance(coords_a, best_coords_b)
 
     all_syms = list(syms_a) + list(syms_b)
@@ -357,23 +461,6 @@ def build_dimer_with_partner(
     )
     write_xyz(out_path, all_syms, all_coords, comment)
 
-    # Propagate/emit per-atom isotope masses when monomer A has companion *_isotopes.json or partner == D2O (POD4-05/POD5-14)
-    mon_iso_path = monomer_a_path.resolve().with_name(f"{monomer_a_path.stem}_isotopes.json")
-    masses_a: list[float]
-    iso_a: list[int]
-    if mon_iso_path.is_file():
-        mon_iso_doc = json.loads(mon_iso_path.read_text(encoding="utf-8"))
-        masses_a = [float(x) for x in mon_iso_doc["masses_amu"]]
-        iso_a = [int(x) for x in mon_iso_doc.get("isotope_numbers", [0] * len(syms_a))]
-    else:
-        masses_a = [_resolve_monoisotopic_mass(s, 0) for s in syms_a]
-        iso_a = [0] * len(syms_a)
-
-    if partner_key == "D2O":
-        iso_b = [16 if s == "O" else 2 for s in syms_b]
-    else:
-        iso_b = [0] * len(syms_b)
-    masses_b = [_resolve_monoisotopic_mass(s, iso) for s, iso in zip(syms_b, iso_b)]
     all_masses = masses_a + masses_b
     all_isos = iso_a + iso_b
     all_masses_sha = _compute_masses_sha256(all_masses)
@@ -420,14 +507,27 @@ def build_dimer_with_partner(
     }
 
 
+def _compute_xyz_inchikey_14(path: Path, *, charge: int) -> str:
+    """Compute 14-character connectivity block of InChIKey from a 3D XYZ file via RDKit DetermineBonds."""
+    from rdkit import Chem  # type: ignore[import-not-found]
+    from rdkit.Chem import rdDetermineBonds  # type: ignore[import-not-found]
+
+    mol = Chem.MolFromXYZFile(str(path))
+    if mol is None:
+        raise ValueError(f"RDKit failed to parse XYZ file: {path.name}")
+    rdDetermineBonds.DetermineBonds(mol, charge=int(charge))
+    return str(Chem.MolToInchiKey(mol))[:14]
+
+
 def check_nas_directory(
     *,
     input_dir: Path,
     required_files: Sequence[str] = ("R.xyz", "Int_tet.xyz", "P.xyz"),
     optional_files: Sequence[str] = ("TS1.xyz", "TS2.xyz"),
     min_dist_ang: float = 0.70,
+    target_card_path: Path | None = None,
 ) -> dict[str, Any]:
-    """Validate NAS reaction stationary-point XYZs for identical atom count, element order, and no clashes."""
+    """Validate NAS reaction stationary-point XYZs for identical atom count, element order, no clashes, and optional TargetCard parity."""
     root = input_dir.resolve()
     if not root.is_dir():
         raise FileNotFoundError(f"NAS input directory does not exist: {root}")
@@ -486,7 +586,61 @@ def check_nas_directory(
             }
         )
 
-    return {
+    target_card_summary: dict[str, Any] | None = None
+    if target_card_path is not None:
+        tc_res = target_card_path.resolve()
+        if not tc_res.is_file():
+            raise FileNotFoundError(f"TargetCard JSON does not exist: {tc_res}")
+        card = json.loads(tc_res.read_text(encoding="utf-8"))
+        guard = card.get("wk10_track_b_nas_guardrails")
+        if not isinstance(guard, dict):
+            errors.append(f"TARGET_CARD_MISSING_NAS_GUARDRAILS: {tc_res.name} lacks wk10_track_b_nas_guardrails.")
+        else:
+            exp_n = int(guard["conserved_n_atoms_total"])
+            exp_counts = {str(k): int(v) for k, v in guard["conserved_element_counts"].items()}
+            guard_charge = int(guard.get("charge", 0))
+            if ref_symbols is not None:
+                actual_counts = dict(sorted(Counter(ref_symbols).items()))
+                if len(ref_symbols) != exp_n:
+                    errors.append(
+                        f"TARGET_CARD_ATOM_COUNT_MISMATCH: directory has {len(ref_symbols)} atoms, "
+                        f"{card.get('team_id')} TargetCard expects {exp_n}."
+                    )
+                if actual_counts != dict(sorted(exp_counts.items())):
+                    errors.append(
+                        f"TARGET_CARD_ELEMENT_COUNTS_MISMATCH: directory has {actual_counts}, "
+                        f"{card.get('team_id')} TargetCard expects {dict(sorted(exp_counts.items()))}."
+                    )
+            expected_ik_map = {
+                "R.xyz": str(guard.get("reactant_inchikey_connectivity_14") or "").strip(),
+                "Int_tet.xyz": str(guard.get("int_tet_inchikey_connectivity_14") or "").strip(),
+                "P.xyz": str(guard.get("product_inchikey_connectivity_14") or "").strip(),
+            }
+            observed_ik_map: dict[str, str | None] = {}
+            for fname, exp_ik in expected_ik_map.items():
+                fp = root / fname
+                if not fp.is_file() or not exp_ik:
+                    continue
+                try:
+                    obs_ik = _compute_xyz_inchikey_14(fp, charge=guard_charge)
+                except Exception as exc:
+                    obs_ik = None
+                    errors.append(f"INCHIKEY_COMPUTE_ERROR ({fname}): {exc}")
+                observed_ik_map[fname] = obs_ik
+                if obs_ik is not None and obs_ik != exp_ik:
+                    errors.append(
+                        f"TARGET_CARD_INCHIKEY_MISMATCH ({fname}): got {obs_ik}, "
+                        f"expected {exp_ik} ({card.get('team_id')})."
+                    )
+            target_card_summary = {
+                "team_id": card.get("team_id"),
+                "charge": guard_charge,
+                "expected_n_atoms": exp_n,
+                "expected_element_counts": dict(sorted(exp_counts.items())),
+                "observed_inchikey_connectivity_14": observed_ik_map,
+            }
+
+    out_doc: dict[str, Any] = {
         "mode": "check-nas",
         "input_dir": str(root),
         "valid": len(errors) == 0,
@@ -496,6 +650,9 @@ def check_nas_directory(
         "files_checked": files_checked,
         "errors": errors,
     }
+    if target_card_summary is not None:
+        out_doc["target_card_validation"] = target_card_summary
+    return out_doc
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -505,10 +662,30 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--mode", required=True, choices=("monomer", "dimer", "check-nas"))
     p.add_argument("--smiles", default=None, help="SMILES string (--mode monomer).")
     p.add_argument("--monomer-a", type=Path, default=None, help="Monomer A XYZ path (--mode dimer).")
-    p.add_argument("--partner", default=None, choices=("H2O", "CO2", "D2O", "h2o", "co2", "d2o"), help="Partner molecule (--mode dimer).")
+    p.add_argument("--monomer-b", type=Path, default=None, help="Optional general Monomer B XYZ path (--mode dimer, e.g. EMC or EC).")
+    p.add_argument(
+        "--partner",
+        default=None,
+        choices=(
+            "H2O",
+            "CO2",
+            "D2O",
+            "h2o",
+            "co2",
+            "d2o",
+            "EC_EMC_heterodimer",
+            "ec_emc_heterodimer",
+            "EC_homodimer",
+            "ec_homodimer",
+            "auto",
+            "AUTO",
+        ),
+        help="Partner molecule or explicit dimer tag (--mode dimer; optional when --monomer-b is provided).",
+    )
     p.add_argument("--input-dir", type=Path, default=None, help="Directory with R.xyz, Int_tet.xyz, P.xyz (--mode check-nas).")
+    p.add_argument("--target-card", type=Path, default=None, help="Optional TEAM_0X_TargetCard.json for stoichiometry & InChIKey-14 validation (--mode check-nas).")
     p.add_argument("--out", type=Path, default=None, help="Output XYZ file path (--mode monomer or dimer).")
-    p.add_argument("--masses-out", type=Path, default=None, help="Optional output path for per-atom isotope masses JSON (auto-written for [2H] SMILES and D2O dimers).")
+    p.add_argument("--masses-out", type=Path, default=None, help="Optional output path for per-atom isotope masses JSON (auto-written for [2H] SMILES, deuterated monomers, and D2O dimers).")
     p.add_argument("--seed", type=int, default=20261222, help="RDKit ETKDGv3 RNG seed.")
     p.add_argument("--title", default=None, help="Optional XYZ comment line (--mode monomer).")
     p.add_argument("--separation-ang", type=float, default=2.90, help="Target intermolecular separation in Angstrom (--mode dimer).")
@@ -533,12 +710,13 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 0
 
     if args.mode == "dimer":
-        if args.monomer_a is None or not args.partner or args.out is None:
-            print("ERROR: --mode dimer requires --monomer-a, --partner, and --out.", file=sys.stderr)
+        if args.monomer_a is None or args.out is None or (not args.partner and args.monomer_b is None):
+            print("ERROR: --mode dimer requires --monomer-a, --out, and either --partner or --monomer-b.", file=sys.stderr)
             return 2
         res = build_dimer_with_partner(
             monomer_a_path=args.monomer_a,
             partner=args.partner,
+            monomer_b_path=args.monomer_b,
             out_path=args.out,
             target_separation_ang=args.separation_ang,
             masses_out_path=args.masses_out,
@@ -551,7 +729,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         if args.input_dir is None:
             print("ERROR: --mode check-nas requires --input-dir.", file=sys.stderr)
             return 2
-        res = check_nas_directory(input_dir=args.input_dir, min_dist_ang=args.min_dist_ang)
+        res = check_nas_directory(
+            input_dir=args.input_dir,
+            min_dist_ang=args.min_dist_ang,
+            target_card_path=args.target_card,
+        )
         print(json.dumps(res, indent=2))
         return 0 if res["valid"] else 1
 

@@ -75,6 +75,7 @@
     "scripts/build_student_xyz.py": "b9126a6cc7c3b985d01ec0f687f81141191b3cd6841d341b4d478f9faa9822cd",
     "scripts/cfour-distribution.json": "fe0a1aace83ae96479db4528f6f58021c12cea3786215276d180b0138136678e",
     "scripts/check_student_project_setup.py": "e767c83484e232e10ed1c8375c4c8558a08070ec9112575f80bbd51261c75821",
+    "scripts/cochem_portal_link.py": "8becb4dec8ee9cc2d60435c4e6f22659c7301a554909fad5c6aee948d1ae1b89",
     "scripts/configure_lab_project.py": "6dd79bd06543301a597af679df5f7e4506dc6f89ee32e1770678d1ede5610387",
     "scripts/conformer_dedup_ops.py": "5f289b7737e78c63d0a04d54b74195f1e4f60e40b0defadcf6b74037f604caf4",
     "scripts/export_topos_evidence.py": "dc6ae27649f3ad93e6348565c0e6d296b88babe2e1c3f6adfaca21741f117bbb",

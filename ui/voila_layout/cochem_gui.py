@@ -2615,7 +2615,62 @@ class CoChemGUI(InputManagementMixin):
             )
         return "".join(parts)
 
-    def _refresh_course_mode_ui(self, *, persist: bool = True) -> None:
+    def _resolve_portal_repo_root(self) -> Path:
+        env_root = os.environ.get("COCHEM_PORTAL_REPO_ROOT", "").strip()
+        if env_root:
+            return Path(env_root).expanduser().resolve()
+        override = getattr(self, "_portal_repo_root", None)
+        if override is not None:
+            return Path(override).expanduser().resolve()
+        return _REPO_ROOT
+
+    def _persisted_course_dossier_fields(
+        self,
+        artifact_dir: Path,
+    ) -> tuple[str | None, str | None]:
+        """Preserve T-01 target_dossier_link and team_id across course-mode saves."""
+        active_link = getattr(self, "_active_target_dossier_link", None)
+        active_team = getattr(self, "_active_team_id", None)
+        if active_link is not None or active_team is not None:
+            return active_link, active_team
+        try:
+            from cochem_base.course_loader import load_course_mode_state
+
+            persisted = load_course_mode_state(artifact_dir=artifact_dir)
+            return persisted.get("target_dossier_link"), persisted.get("team_id")
+        except Exception:
+            return None, None
+
+    def _sync_primary_course_selector(
+        self,
+        course_id: str | None,
+        *,
+        cure_courses: Sequence[dict[str, Any]] = (),
+    ) -> None:
+        """Keep the authoritative 1-step course_selector in lockstep with active course state."""
+        from cochem_base.course_loader import CANONICAL_UI_COURSES
+
+        merged: list[tuple[str, str]] = list(CANONICAL_UI_COURSES)
+        seen_codes = {code for _, code in merged}
+        for label, code in self.course_selector.options:
+            code_str = str(code or "").strip()
+            if code_str and code_str not in seen_codes:
+                merged.append((str(label), code_str))
+                seen_codes.add(code_str)
+        for entry in cure_courses:
+            cid = str(entry.get("course_id") or "").strip()
+            if cid and cid not in seen_codes:
+                title = str(entry.get("title") or cid).strip()
+                merged.append((f"{cid} \u2014 {title}", cid))
+                seen_codes.add(cid)
+        if course_id and course_id not in seen_codes:
+            merged.append((str(course_id), str(course_id)))
+            seen_codes.add(str(course_id))
+        if list(self.course_selector.options) != merged:
+            self.course_selector.options = merged
+        self.course_selector.value = course_id if course_id else "NONE"
+
+    def _refresh_course_mode_ui(self, *, persist: bool = True, source: str = "primary") -> None:
         from cochem_base.course_loader import (
             CURE_REPOSITORY,
             is_cure_installed,
@@ -2628,30 +2683,79 @@ class CoChemGUI(InputManagementMixin):
             return
         self._course_mode_updating = True
         try:
-            mode = str(self.course_mode_selector.value or "research")
-            is_course = mode == "course"
+            self._course_loader_error = False
             artifact_dir = self._resolve_course_mode_artifact_dir()
+            if source == "primary":
+                primary_code = str(self.course_selector.value or "NONE")
+                is_course = primary_code != "NONE"
+                self.course_mode_selector.value = "course" if is_course else "research"
+                requested_course_id: str | None = None if not is_course else primary_code
+            elif source == "cure_dropdown":
+                raw_cure_val = self.cure_course_selector.value
+                cleaned_cure = str(raw_cure_val).strip() if raw_cure_val is not None else ""
+                if not cleaned_cure or cleaned_cure == "NONE":
+                    is_course = False
+                    self.course_mode_selector.value = "research"
+                    requested_course_id = None
+                else:
+                    mode = str(self.course_mode_selector.value or "research")
+                    is_course = mode == "course"
+                    requested_course_id = cleaned_cure if is_course else None
+            else:
+                mode = str(self.course_mode_selector.value or "research")
+                is_course = mode == "course"
+                primary_code = str(self.course_selector.value or "NONE")
+                requested_course_id = None if (not is_course or primary_code == "NONE") else primary_code
 
             if not is_course:
+                self._active_course_id = None
+                self._sync_primary_course_selector(None)
                 self.btn_obtain_cure.layout.display = "none"
                 self.cure_course_selector.layout.display = "none"
+                if any(val == "" for _, val in self.cure_course_selector.options):
+                    self.cure_course_selector.value = ""
+                elif any(val is None for _, val in self.cure_course_selector.options):
+                    self.cure_course_selector.value = None
                 self.cure_pathway_status.layout.display = "none"
                 self.cure_pathway_status.value = ""
+                self.chem312_dossier_panel.layout.display = "none"
+                self._active_target_dossier_link = None
+                self._active_team_id = None
                 if persist:
                     save_course_mode_state(False, None, artifact_dir=artifact_dir)
                 return
 
+            preserved_link, preserved_team = self._persisted_course_dossier_fields(artifact_dir)
+
             if not is_cure_installed():
+                self._active_course_id = requested_course_id
+                self._sync_primary_course_selector(requested_course_id)
+                show_chem312 = requested_course_id == "CHEM312"
+                self.chem312_dossier_panel.layout.display = "" if show_chem312 else "none"
                 self.btn_obtain_cure.layout.display = ""
                 self.cure_course_selector.layout.display = "none"
                 self.cure_pathway_status.layout.display = ""
-                self.cure_pathway_status.value = (
-                    "<p role='status'><b>CoChem-CURE is not installed yet.</b> "
-                    f"Click <b>Obtain CoChem-CURE course profiles</b> to install <code>{html.escape(CURE_REPOSITORY)}</code>, "
-                    "or run <code>python -m cochem_base.course_loader --is-course yes --obtain</code>.</p>"
-                )
+                if show_chem312:
+                    self.cure_pathway_status.value = (
+                        "<p role='status'><b>CHEM 312 CURE mode active.</b> "
+                        "Paste your zero-PII Target Dossier Link below to load your offline Wave 8 Research Dossier "
+                        "and open the 2D/3D Complex Editor immediately. Optional full course pathways can also be "
+                        f"installed from <code>{html.escape(CURE_REPOSITORY)}</code>.</p>"
+                    )
+                else:
+                    self.cure_pathway_status.value = (
+                        "<p role='status'><b>CoChem-CURE is not installed yet.</b> "
+                        f"Click <b>Obtain CoChem-CURE course profiles</b> to install <code>{html.escape(CURE_REPOSITORY)}</code>, "
+                        "or run <code>python -m cochem_base.course_loader --is-course yes --obtain</code>.</p>"
+                    )
                 if persist:
-                    save_course_mode_state(True, None, artifact_dir=artifact_dir)
+                    save_course_mode_state(
+                        True,
+                        requested_course_id,
+                        artifact_dir=artifact_dir,
+                        target_dossier_link=preserved_link,
+                        team_id=preserved_team,
+                    )
                 return
 
             courses = list_cure_courses()
@@ -2665,44 +2769,94 @@ class CoChemGUI(InputManagementMixin):
             ]
             self.btn_obtain_cure.layout.display = "none"
             if not course_options:
-                self.cure_course_selector.options = [("No courses published in CoChem-CURE", None)]
-                self.cure_course_selector.value = None
-                self.cure_course_selector.layout.display = ""
+                self._active_course_id = requested_course_id
+                self._sync_primary_course_selector(requested_course_id)
+                self.chem312_dossier_panel.layout.display = "" if requested_course_id == "CHEM312" else "none"
+                self.cure_course_selector.options = [("No courses published in CoChem-CURE", "")]
+                self.cure_course_selector.value = ""
+                self.cure_course_selector.layout.display = "" if source == "legacy_mode" else "none"
                 self.cure_pathway_status.layout.display = ""
                 self.cure_pathway_status.value = "<p role='status'>CoChem-CURE is installed, but no course profiles were listed.</p>"
                 if persist:
-                    save_course_mode_state(True, None, artifact_dir=artifact_dir)
+                    save_course_mode_state(
+                        True,
+                        requested_course_id,
+                        artifact_dir=artifact_dir,
+                        target_dossier_link=preserved_link,
+                        team_id=preserved_team,
+                    )
                 return
 
-            options = [("-- Select Course --", None), *course_options]
+            options = [("-- Select Course --", ""), *course_options]
             valid_ids = [cid for _, cid in course_options]
-            selected = self.cure_course_selector.value
-            if selected not in valid_ids:
-                try:
-                    persisted = load_course_mode_state(artifact_dir=artifact_dir)
-                    saved_id = persisted.get("selected_course_id")
-                except Exception:
-                    saved_id = None
-                selected = saved_id if saved_id in valid_ids else None
+            if source == "primary":
+                final_course_id = requested_course_id
+            elif source == "cure_dropdown":
+                final_course_id = requested_course_id
+            else:
+                final_course_id = requested_course_id
+                if final_course_id is None:
+                    selected_cure = self.cure_course_selector.value
+                    if selected_cure in valid_ids:
+                        final_course_id = str(selected_cure)
+                    else:
+                        try:
+                            persisted = load_course_mode_state(artifact_dir=artifact_dir)
+                            saved_id = persisted.get("selected_course_id")
+                        except Exception:
+                            saved_id = None
+                        final_course_id = str(saved_id) if saved_id in valid_ids else None
 
+            # Atomically synchronize active course, both selectors, dossier panel, and pathway status.
+            self._active_course_id = final_course_id
+            self._sync_primary_course_selector(final_course_id, cure_courses=courses)
             self.cure_course_selector.options = options
-            self.cure_course_selector.value = selected
-            self.cure_course_selector.layout.display = ""
+            self.cure_course_selector.value = final_course_id if final_course_id in valid_ids else ""
+            # Keep course_selector as the single visible 1-step course dropdown across primary & dropdown syncs.
+            self.cure_course_selector.layout.display = "" if source == "legacy_mode" else "none"
+            show_chem312 = final_course_id == "CHEM312"
+            self.chem312_dossier_panel.layout.display = "" if show_chem312 else "none"
             self.cure_pathway_status.layout.display = ""
             fetch_banner = getattr(self, "_last_cure_fetch_banner", "")
-            pathway_html = self._render_cure_course_pathway(selected)
-            self.cure_pathway_status.value = (fetch_banner + pathway_html) if (fetch_banner and selected is None) else pathway_html
+            if final_course_id in valid_ids:
+                pathway_html = self._render_cure_course_pathway(final_course_id)
+                self.cure_pathway_status.value = pathway_html
+            elif show_chem312:
+                self.cure_pathway_status.value = (
+                    "<p role='status'><b>CHEM 312 CURE mode active.</b> "
+                    "Paste your zero-PII Target Dossier Link below to load your offline Wave 8 Research Dossier "
+                    "and open the 2D/3D Complex Editor.</p>"
+                )
+            else:
+                pathway_html = self._render_cure_course_pathway(None)
+                self.cure_pathway_status.value = (fetch_banner + pathway_html) if fetch_banner else pathway_html
             if persist:
-                save_course_mode_state(True, selected, artifact_dir=artifact_dir)
+                save_course_mode_state(
+                    True,
+                    final_course_id,
+                    artifact_dir=artifact_dir,
+                    target_dossier_link=preserved_link,
+                    team_id=preserved_team,
+                )
         except Exception as exc:
+            self._course_loader_error = True
+            self._active_course_id = None
+            self.chem312_dossier_panel.layout.display = "none"
+            self.cure_course_selector.layout.display = "none"
+            if str(getattr(self.course_selector, "value", "NONE") or "NONE") != "NONE":
+                self.course_mode_selector.value = "course"
             self.cure_pathway_status.layout.display = ""
             self.cure_pathway_status.value = (
-                f"<p role='status'><b>Course loader error:</b> {html.escape(str(exc))}</p>"
+                "<p role='alert'><b>Course loader error:</b> "
+                f"{html.escape(type(exc).__name__)} — licensed engines are disabled fail-closed "
+                "until course selection succeeds.</p>"
             )
         finally:
             self._course_mode_updating = False
-        if hasattr(self, "matrix_engine"):
-            self._refresh_engine_choices()
+            if hasattr(self, "_invalidate_actions_job"):
+                self._invalidate_actions_job()
+            if hasattr(self, "matrix_engine"):
+                self._refresh_engine_choices()
 
     def _on_license_mode_changed(self, change: Any = None) -> None:
         new_val = change.get("new") if isinstance(change, dict) else getattr(self.license_mode, "value", "none")
@@ -2753,10 +2907,27 @@ class CoChemGUI(InputManagementMixin):
                 frozenset(),
                 "Licensed engines (ORCA, CFOUR) are disabled by COCHEM_NO_LICENSED_ENGINES; use open-source engines (xTB, PySCF, CREST).",
             )
+        if getattr(self, "_course_loader_error", False):
+            return (
+                frozenset(),
+                "Course loader failed; licensed engines (ORCA, CFOUR) are disabled fail-closed until course selection succeeds.",
+            )
         course_mode = getattr(self, "course_mode_selector", None)
         course_sel = getattr(self, "cure_course_selector", None)
-        if course_mode is not None and course_mode.value == "course" and course_sel is not None and course_sel.value:
-            course_id = str(course_sel.value)
+        primary_sel = getattr(self, "course_selector", None)
+        active_course_id: str | None = getattr(self, "_active_course_id", None)
+        if active_course_id is None:
+            if primary_sel is not None and primary_sel.value and str(primary_sel.value) != "NONE":
+                active_course_id = str(primary_sel.value)
+            elif course_sel is not None and course_sel.value:
+                active_course_id = str(course_sel.value)
+        if course_mode is not None and course_mode.value == "course":
+            if not active_course_id:
+                return (
+                    frozenset(),
+                    "Select a course before enabling course-scoped licensed engines; open-source engines (xTB, PySCF, CREST) remain available.",
+                )
+            course_id = active_course_id
             try:
                 from cochem_base.course_loader import get_cure_course_profile
 
@@ -2789,13 +2960,16 @@ class CoChemGUI(InputManagementMixin):
             )
         return (all_licensed, "")
 
+    def _on_course_selector_changed(self, _: Any = None) -> None:
+        self._refresh_course_mode_ui(persist=True, source="primary")
+
     def _on_course_mode_changed(self, _: Any = None) -> None:
-        self._refresh_course_mode_ui(persist=True)
+        self._refresh_course_mode_ui(persist=True, source="legacy_mode")
 
     def _on_cure_course_changed(self, _: Any = None) -> None:
         if self._course_mode_updating or self.course_mode_selector.value != "course":
             return
-        self._refresh_course_mode_ui(persist=True)
+        self._refresh_course_mode_ui(persist=True, source="cure_dropdown")
 
     def _on_obtain_cure_clicked(self, _: Any = None) -> None:
         from cochem_base.course_loader import obtain_cure_repository
@@ -2816,13 +2990,352 @@ class CoChemGUI(InputManagementMixin):
                 f"<p role='status' aria-live='polite'><b>Course catalog fetched ({status_tag}).</b> "
                 "Choose your course from the dropdown above.</p>"
             )
-            self._refresh_course_mode_ui(persist=True)
+            self._refresh_course_mode_ui(persist=True, source="primary")
         finally:
             self.btn_obtain_cure.disabled = False
 
+    @staticmethod
+    def _extract_dossier_overview_paragraph(markdown: str) -> str:
+        lines = markdown.splitlines()
+        capturing = False
+        collected: list[str] = []
+        for line in lines:
+            stripped = line.strip()
+            if stripped.startswith("## 1."):
+                capturing = True
+                continue
+            if capturing and stripped.startswith("## "):
+                break
+            if capturing and stripped:
+                collected.append(stripped)
+        if collected:
+            return " ".join(collected)
+        for line in lines:
+            stripped = line.strip()
+            if stripped and not stripped.startswith("#"):
+                return stripped
+        return ""
+
+    def _render_target_dossier_html(
+        self,
+        binding: Any,
+        dossier: dict[str, Any],
+    ) -> str:
+        target_card = dossier.get("target_card") if isinstance(dossier.get("target_card"), dict) else {}
+        title = str(dossier.get("title") or binding.team_id)
+        consensus_url = str(dossier.get("consensus_url") or "")
+        iupac = str(target_card.get("iupac_name") or target_card.get("target_name") or "")
+        formula = str(target_card.get("hill_formula") or target_card.get("formula") or "")
+        smiles = str(target_card.get("canonical_smiles") or "")
+        inchikey = str(target_card.get("inchikey_connectivity_14") or "")
+        n_atoms = target_card.get("n_atoms_total")
+        charge = target_card.get("charge")
+        mult = target_card.get("multiplicity")
+        family = str(target_card.get("family") or "")
+        locks = target_card.get("bench_safety_and_gcms_locks") or []
+        overview = self._extract_dossier_overview_paragraph(str(dossier.get("markdown") or ""))
+        starter_rel = str(dossier.get("starter_xyz_relative_path") or "")
+
+        parts = [
+            "<div style='border:1px solid #93c5fd;background:#f8fafc;border-radius:8px;padding:12px;margin:8px 0;'>",
+            f"<h4 style='margin:0 0 6px 0;'>{html.escape(title)}</h4>",
+            "<p style='margin:4px 0;'>"
+            f"<b>Team:</b> <code>{html.escape(binding.team_id)}</code> &middot; "
+            f"<b>Seat:</b> <code>{html.escape(binding.seat_code)}</code> "
+            f"(canonical <code>{html.escape(binding.canonical_seat_code)}</code>) &middot; "
+            f"<b>Project:</b> <code>{html.escape(binding.project_code)}</code> &middot; "
+            f"<b>Term:</b> <code>{html.escape(binding.term)}</code></p>",
+        ]
+        if consensus_url.startswith("https://consensus.app/search/"):
+            safe_url = html.escape(consensus_url, quote=True)
+            parts.append(
+                "<p style='margin:6px 0;'><b>Live Consensus Literature Thread:</b> "
+                f"<a href='{safe_url}' target='_blank' rel='noopener noreferrer'>{safe_url}</a></p>"
+            )
+        if overview:
+            parts.append(f"<p style='margin:6px 0;'><b>Wave 8 Research Summary:</b> {html.escape(overview)}</p>")
+
+        meta_items: list[str] = []
+        if iupac:
+            meta_items.append(f"<li><b>Target (IUPAC):</b> {html.escape(iupac)}</li>")
+        if family:
+            meta_items.append(f"<li><b>Family:</b> {html.escape(family)}</li>")
+        if formula:
+            meta_items.append(f"<li><b>Hill Formula:</b> <code>{html.escape(formula)}</code></li>")
+        if smiles:
+            meta_items.append(f"<li><b>Canonical SMILES:</b> <code>{html.escape(smiles)}</code></li>")
+        if inchikey:
+            meta_items.append(f"<li><b>InChIKey-14:</b> <code>{html.escape(inchikey)}</code></li>")
+        if n_atoms is not None:
+            meta_items.append(f"<li><b>Monomer Atoms (<code>monomer_a_atoms</code>):</b> {html.escape(str(n_atoms))}</li>")
+        if charge is not None or mult is not None:
+            meta_items.append(
+                f"<li><b>Monomer Charge / Multiplicity:</b> Q={html.escape(str(charge))}, M={html.escape(str(mult))}</li>"
+            )
+        if starter_rel:
+            meta_items.append(f"<li><b>Starter Monomer XYZ (read-only):</b> <code>{html.escape(starter_rel)}</code></li>")
+        if meta_items:
+            parts.append("<p style='margin:6px 0 2px 0;'><b>TargetCard.json Guardrails:</b></p><ul>" + "".join(meta_items) + "</ul>")
+
+        if locks:
+            lock_items = "".join(f"<li>{html.escape(str(lock))}</li>" for lock in locks)
+            parts.append(
+                "<div style='border:1px solid #f59e0b;background:#fffbeb;border-radius:6px;padding:8px;margin:8px 0;'>"
+                "<b>Bench Safety &amp; GC-MS Locks:</b><ul style='margin:4px 0 0 18px;'>"
+                + lock_items
+                + "</ul></div>"
+            )
+
+        full_md = str(dossier.get("markdown") or "").strip()
+        if full_md:
+            parts.append(
+                "<details style='margin-top:8px;'><summary><b>Read full offline Wave 8 Research Dossier</b></summary>"
+                f"<pre style='white-space:pre-wrap;max-height:320px;overflow:auto;background:#ffffff;"
+                f"padding:8px;border:1px solid #cbd5e1;'>{html.escape(full_md)}</pre></details>"
+            )
+        parts.append("</div>")
+        return "".join(parts)
+
+    def _on_complex_editor_export(self, receipt: dict[str, Any]) -> None:
+        """Send exported clash-free complex XYZ & fragment metadata into the calculation draft."""
+        self._last_complex_export_receipt = dict(receipt)
+        xyz_text = str(receipt.get("draft_xyz_text") or receipt.get("xyz_text") or "")
+        if xyz_text and hasattr(self, "matrix_geometry"):
+            self.matrix_geometry.value = xyz_text
+        if hasattr(self, "project_name") and receipt.get("xyz_path"):
+            stem = Path(str(receipt["xyz_path"])).stem
+            self.project_name.value = stem
+            if hasattr(self, "student_input_label"):
+                self.student_input_label.value = stem
+        mon_a = int(receipt.get("monomer_a_atoms") or 0)
+        total = int(receipt.get("total_atoms") or 0)
+        if hasattr(self, "student_fragment_atoms"):
+            if mon_a > 0 and total > mon_a:
+                frag_a = ",".join(str(i) for i in range(1, mon_a + 1))
+                frag_b = ",".join(str(i) for i in range(mon_a + 1, total + 1))
+                self.student_fragment_atoms.value = f"{frag_a};{frag_b}"
+            else:
+                self.student_fragment_atoms.value = ""
+
+    @staticmethod
+    def _redact_portal_binding_error(exc: Exception) -> tuple[str, str]:
+        """Map portal binding exceptions to safe, non-echoing messages (never echo raw user input)."""
+        detail = str(exc).lower()
+        if "empty" in detail:
+            return (
+                "EMPTY_LINK",
+                "Target Dossier Link is empty. Paste your zero-PII link from the CU Course Portal.",
+            )
+        if "whitespace" in detail or "newline" in detail:
+            return (
+                "INVALID_FORMAT",
+                "Target Dossier Link must not contain spaces or line breaks.",
+            )
+        if "query parameter" in detail or "query_secret_param" in detail or "?token" in detail:
+            return (
+                "FORBIDDEN_QUERY_PARAM",
+                "Target Dossier Link rejected: query parameters (such as ?token= or ?session=) are forbidden. "
+                "The input box has been cleared; paste only the clean zero-PII link.",
+            )
+        if "drive" in detail or "docs.google" in detail:
+            return (
+                "FORBIDDEN_HOST",
+                "Target Dossier Link rejected: Google Drive/Docs links are forbidden. "
+                "The input box has been cleared; paste only your zero-PII CU Course Portal link.",
+            )
+        if "pii" in detail or "secret" in detail or "credential" in detail or "forbidden" in detail:
+            return (
+                "FORBIDDEN_PII_OR_SECRET",
+                "Target Dossier Link rejected: potential personal information, session token, or secret was detected. "
+                "The input box has been cleared.",
+            )
+        if "profjjk-cochem" in detail or "upstream" in detail:
+            return (
+                "UPSTREAM_REPO_FORBIDDEN",
+                "Repository binding rejected: this checkout points to the instructor upstream repository "
+                "(ProfJJK-CoChem). Clone your own private template repository or personal fork first, then re-bind there.",
+            )
+        if "origin" in detail or "git" in detail or "does not match" in detail:
+            return (
+                "INVALID_GIT_ORIGIN",
+                "Repository binding rejected: open this interface inside your own GitHub private template "
+                "repository or personal fork with a valid origin remote.",
+            )
+        if "dossier" in detail or "target card" in detail:
+            return (
+                "MISSING_TEAM_DOSSIER",
+                "Target Dossier Link rejected: could not locate the matching bundled team dossier or target card "
+                "in this repository.",
+            )
+        return (
+            "INVALID_BINDING_URI",
+            "Target Dossier Link rejected: expected a valid zero-PII cochem://bind/v1/... URI or "
+            "https://...#cureBind=... link. The input box has been cleared.",
+        )
+
+    def _reject_target_dossier_link(self, exc: Exception) -> dict[str, Any]:
+        """Fail closed: clear rejected link from the text widget and show a non-echoing alert."""
+        self.target_dossier_link_input.value = ""
+        error_code, safe_message = self._redact_portal_binding_error(exc)
+        self.target_dossier_status.value = (
+            "<div role='alert' style='padding:8px;border:1px solid #dc2626;background:#fef2f2;"
+            "color:#991b1b;border-radius:6px;'>"
+            f"<b>Target Dossier Link rejected (fail-closed):</b> {html.escape(safe_message)}</div>"
+        )
+        return {
+            "ok": False,
+            "binding_written": False,
+            "error_code": error_code,
+            "message": safe_message,
+        }
+
+    def _load_target_dossier_link(
+        self,
+        raw_link: str | None = None,
+        *,
+        repo_root: Path | None = None,
+    ) -> dict[str, Any]:
+        """Validate zero-PII Target Dossier Link, bind repo fail-closed, render dossier, and load starter monomer."""
+        from cochem_base import portal_binding
+        from cochem_base.course_loader import save_course_mode_state
+        from cochem_base.interfaces.complex_editor import ComplexEditorError
+
+        candidate = self.target_dossier_link_input.value if raw_link is None else raw_link
+        try:
+            canonical_uri = portal_binding.extract_binding_uri(candidate)
+            binding = portal_binding.parse_binding_uri(canonical_uri)
+        except portal_binding.PortalBindingError as exc:
+            return self._reject_target_dossier_link(exc)
+
+        target_root = Path(repo_root).resolve() if repo_root is not None else self._resolve_portal_repo_root()
+        try:
+            dossier = portal_binding.resolve_team_dossier(target_root, binding.team_id)
+            written_path = portal_binding.write_project_binding(target_root, binding)
+        except portal_binding.PortalBindingError as exc:
+            return self._reject_target_dossier_link(exc)
+
+        artifact_dir = self._resolve_course_mode_artifact_dir()
+        self._course_loader_error = False
+        self._active_course_id = "CHEM312"
+        self._active_target_dossier_link = canonical_uri
+        self._active_team_id = binding.team_id
+        self._course_mode_updating = True
+        try:
+            self._sync_primary_course_selector("CHEM312")
+            self.course_mode_selector.value = "course"
+            self.cure_course_selector.layout.display = "none"
+            if any(val == "CHEM312" for _, val in self.cure_course_selector.options):
+                self.cure_course_selector.value = "CHEM312"
+            elif any(val == "" for _, val in self.cure_course_selector.options):
+                self.cure_course_selector.value = ""
+            elif any(val is None for _, val in self.cure_course_selector.options):
+                self.cure_course_selector.value = None
+            self.chem312_dossier_panel.layout.display = ""
+        finally:
+            self._course_mode_updating = False
+        save_course_mode_state(
+            True,
+            "CHEM312",
+            artifact_dir=artifact_dir,
+            target_dossier_link=canonical_uri,
+            team_id=binding.team_id,
+        )
+        if hasattr(self, "_invalidate_actions_job"):
+            self._invalidate_actions_job()
+        if hasattr(self, "matrix_engine"):
+            self._refresh_engine_choices()
+
+        self.target_dossier_card.value = self._render_target_dossier_html(binding, dossier)
+        self.target_dossier_card.layout.display = ""
+
+        self._last_complex_export_receipt = None
+        starter_rel = dossier.get("starter_xyz_relative_path")
+        assembled: dict[str, Any] = {}
+        starter_loaded = False
+        starter_issue = ""
+        if starter_rel:
+            candidate_starter = target_root / str(starter_rel)
+            if not candidate_starter.is_symlink():
+                starter_path = candidate_starter.resolve()
+                if starter_path.is_file() and starter_path.is_relative_to(target_root):
+                    try:
+                        starter_xyz = starter_path.read_text(encoding="utf-8")
+                        target_card = dossier.get("target_card") or {}
+                        assembled = self.complex_editor_widget.load_monomer(
+                            starter_xyz,
+                            smiles=str(target_card.get("canonical_smiles") or "") or None,
+                            label=f"{binding.team_id}_{starter_path.stem}",
+                        )
+                        starter_loaded = True
+                    except (OSError, UnicodeDecodeError, ValueError, ComplexEditorError):
+                        starter_issue = (
+                            f"Bundled starter monomer .xyz for {binding.team_id} could not be parsed; "
+                            "the 3D complex editor has been cleared."
+                        )
+        if not starter_loaded:
+            clear_notice = starter_issue or (
+                f"No bundled starter monomer .xyz was found for {binding.team_id}. "
+                "The previous team geometry has been cleared; load a monomer .xyz before building or exporting a complex."
+            )
+            self.complex_editor_widget.clear_monomer(clear_notice)
+        self.complex_editor_container.layout.display = ""
+
+        if starter_loaded:
+            self.target_dossier_status.value = (
+                "<div role='status' style='padding:8px;border:1px solid #16a34a;background:#f0fdf4;"
+                "color:#166534;border-radius:6px;'>"
+                f"<b>Loaded {html.escape(binding.team_id)} Target Dossier &amp; 3D Complex Editor.</b> "
+                "Zero-PII binding saved to <code>.cochem/project_binding.json</code> and course state persisted.</div>"
+            )
+        else:
+            self.target_dossier_status.value = (
+                "<div role='status' style='padding:8px;border:1px solid #d97706;background:#fffbeb;"
+                "color:#92400e;border-radius:6px;'>"
+                f"<b>Loaded {html.escape(binding.team_id)} Target Dossier</b> "
+                "(zero-PII binding saved to <code>.cochem/project_binding.json</code>), "
+                "but no starter monomer <code>.xyz</code> was available &mdash; "
+                "the 3D complex editor was cleared so no stale geometry remains loaded.</div>"
+            )
+
+        receipt = {
+            "ok": True,
+            "binding": binding,
+            "canonical_uri": canonical_uri,
+            "binding_written": True,
+            "binding_path": str(written_path),
+            "dossier": dossier,
+            "starter_xyz_relative_path": starter_rel,
+            "starter_loaded": starter_loaded,
+            "assembled": assembled,
+        }
+        self._last_loaded_dossier = receipt
+        return receipt
+
+    def _on_load_target_dossier_clicked(self, _: Any = None) -> None:
+        self._load_target_dossier_link()
+
     def _build_course_mode_panel(self) -> None:
+        from cochem_base.course_loader import CANONICAL_UI_COURSES
+        from cochem_base.interfaces.complex_editor import MolecularComplexEditorWidget
+
         self._course_mode_updating = False
+        self._course_loader_error: bool = False
         self._last_cure_fetch_banner = ""
+        self._active_course_id: str | None = None
+        self._active_target_dossier_link: str | None = None
+        self._active_team_id: str | None = None
+        self._last_loaded_dossier: dict[str, Any] | None = None
+        self._last_complex_export_receipt: dict[str, Any] | None = None
+
+        self.course_selector = widgets.Dropdown(
+            options=list(CANONICAL_UI_COURSES),
+            value="NONE",
+            description="Course:",
+            style={"description_width": "initial"},
+            layout=widgets.Layout(width="100%", max_width="780px"),
+        )
+        # Hidden backward-compat selector kept synced with 1-step course_selector
+        # ("research" when "NONE", "course" otherwise).
         self.course_mode_selector = widgets.RadioButtons(
             options=[
                 ("No — independent research or general calculations", "research"),
@@ -2831,7 +3344,7 @@ class CoChemGUI(InputManagementMixin):
             value="research",
             description="Is this for a course?",
             style={"description_width": "initial"},
-            layout=widgets.Layout(width="100%"),
+            layout=widgets.Layout(width="100%", display="none"),
         )
         self.btn_obtain_cure = widgets.Button(
             description="Obtain CoChem-CURE course profiles",
@@ -2839,25 +3352,72 @@ class CoChemGUI(InputManagementMixin):
             layout=widgets.Layout(width="auto", display="none"),
         )
         self.cure_course_selector = widgets.Dropdown(
-            options=[("-- Select Course --", None)],
-            value=None,
-            description="Course:",
+            options=[("-- Select Course --", "")],
+            value="",
+            description="CoChem-CURE profile:",
             style={"description_width": "initial"},
             layout=widgets.Layout(width="100%", max_width="780px", display="none"),
         )
         self.cure_pathway_status = widgets.HTML("", layout=widgets.Layout(display="none"))
+
+        self.target_dossier_link_input = widgets.Text(
+            value="",
+            description="Target Dossier Link:",
+            placeholder="Paste your Target Dossier Link from the CU Course Portal: cochem://bind/v1/...",
+            style={"description_width": "initial"},
+            layout=widgets.Layout(width="100%", max_width="780px"),
+        )
+        self.btn_load_target_dossier = widgets.Button(
+            description="Load Target Dossier & Open 3D Complex Editor",
+            button_style="primary",
+            layout=widgets.Layout(width="auto"),
+        )
+        self.target_dossier_status = widgets.HTML("")
+        self.target_dossier_card = widgets.HTML("", layout=widgets.Layout(display="none"))
+        self.complex_editor_widget = MolecularComplexEditorWidget(
+            on_send_to_calculation=self._on_complex_editor_export,
+        )
+        self.complex_editor_container = widgets.VBox(
+            [self.complex_editor_widget],
+            layout=widgets.Layout(width="100%", display="none"),
+        )
+        self.chem312_dossier_panel = widgets.VBox(
+            [
+                widgets.HTML(
+                    "<h4>CHEM 312 Target Dossier Link &amp; 2D/3D Complex Editor</h4>"
+                    "<p>Paste your zero-PII Target Dossier Link from the CU Course Portal "
+                    "(<code>cochem://bind/v1/...</code> or <code>https://...#cureBind=...</code>; "
+                    "links containing <code>?token=</code>, Drive URLs, or personal PII are rejected).</p>"
+                ),
+                self.target_dossier_link_input,
+                self.btn_load_target_dossier,
+                self.target_dossier_status,
+                self.target_dossier_card,
+                self.complex_editor_container,
+            ],
+            layout=widgets.Layout(
+                border="1px solid #bfdbfe",
+                padding="12px",
+                margin="8px 0",
+                display="none",
+            ),
+        )
+
+        self.course_selector.observe(self._on_course_selector_changed, names="value")
         self.course_mode_selector.observe(self._on_course_mode_changed, names="value")
         self.cure_course_selector.observe(self._on_cure_course_changed, names="value")
         self.btn_obtain_cure.on_click(self._on_obtain_cure_clicked)
+        self.btn_load_target_dossier.on_click(self._on_load_target_dossier_clicked)
         self.course_mode_section = widgets.VBox(
             [
                 widgets.HTML(
-                    "<h3>Is this for a course?</h3>"
-                    "<p>Leave <b>No</b> selected for standalone independent research or general calculations. "
-                    "Choose <b>Yes</b> to load course profiles, milestones, and local WSL2 / workstation pathways "
-                    "dynamically from <code>ProfJJK-CoChem/CoChem-CURE</code>.</p>"
+                    "<h3>Course selection</h3>"
+                    "<p>Choose your course below, or leave <b>No course</b> selected for standalone "
+                    "independent research or general calculations.</p>"
                 ),
+                self.course_selector,
                 self.course_mode_selector,
+                self.chem312_dossier_panel,
                 self.btn_obtain_cure,
                 self.cure_course_selector,
                 self.cure_pathway_status,
@@ -4145,10 +4705,12 @@ class CoChemGUI(InputManagementMixin):
         remote = self.calc_env_dropdown.value == 'github-actions'
         self._local_engine_options = tuple(self._local_engine_choices())
         selected = self.matrix_engine.value
+        authorized_licensed, policy_reason = self._licensed_engines_policy()
         options = (
             tuple([("Choose a calculation engine", None)]
                   + [(engine.upper() + " (verified archive access)", engine.upper())
-                     for engine, item in self._remote_engine_availability.items() if item.get("provisionable") is True]
+                     for engine, item in self._remote_engine_availability.items()
+                     if item.get("provisionable") is True and engine.lower() in authorized_licensed]
                   + [("xTB (free Actions optimization)", "XTB")])
             if remote else self._local_engine_options
         )
@@ -4156,10 +4718,12 @@ class CoChemGUI(InputManagementMixin):
         self.matrix_engine.options = options
         self.matrix_engine.value = selected if selected in values else None
         if remote:
+            policy_html = f"<p role='status'>{html.escape(policy_reason)}</p>" if policy_reason else ""
             self.licensed_engine_status.value = (
                 "<p>ORCA and CFOUR are optional and strongly recommended. A genuine Actions check must verify archive access before each dependent choice is enabled. "
                 "Archive access does not establish installation or scientific acceptance; the calculation worker verifies its actual runtime before executing. "
                 "Local engine availability does not establish GitHub Actions availability.</p>"
+                + policy_html
             )
         if hasattr(self, "slurm_panel"):
             self.slurm_panel.layout.display = "" if self.calc_env_dropdown.value == "hpc" else "none"
@@ -5099,8 +5663,11 @@ class CoChemGUI(InputManagementMixin):
             if remote and self._actions_admission_checked != (self.gh_repo_input.value.strip(), self.gh_branch_input.value.strip() or "main") else "")
         if remote:
             self.btn_execute.description = "Run on GitHub Actions"
+            authorized_licensed, policy_reason = self._licensed_engines_policy()
             if self.matrix_engine.value not in {"ORCA", "CFOUR", "XTB"}:
                 reason = "Choose xTB for free screening or verify remote ORCA/CFOUR access before selecting a licensed engine."
+            elif self.matrix_engine.value in {"ORCA", "CFOUR"} and self.matrix_engine.value.lower() not in authorized_licensed:
+                reason = policy_reason or f"{self.matrix_engine.value} is disabled by the active course engine policy."
             elif self.matrix_engine.value in {"ORCA", "CFOUR"} and not self._remote_engine_availability[self.matrix_engine.value.lower()].get("provisionable"):
                 reason = "This licensed engine is unavailable until a genuine remote engine check verifies approved archive access."
             else:
@@ -6521,6 +7088,9 @@ class CoChemGUI(InputManagementMixin):
             repository = self._actions_repository()
             if self.matrix_engine.value not in {'ORCA', 'CFOUR', 'XTB'}:
                 raise ValueError("The course workflows accept molecular ORCA, CFOUR or supported free xTB jobs only.")
+            authorized_licensed, policy_reason = self._licensed_engines_policy()
+            if self.matrix_engine.value in {'ORCA', 'CFOUR'} and self.matrix_engine.value.lower() not in authorized_licensed:
+                raise ValueError(policy_reason or f"{self.matrix_engine.value} is disabled by the active course engine policy.")
             if self.matrix_engine.value in {'ORCA', 'CFOUR'} and not self._remote_engine_availability[self.matrix_engine.value.lower()].get('provisionable'):
                 raise ValueError("Licensed-engine archive access must be verified for this assignment before submission")
             if self.t9_config_path.value.strip():

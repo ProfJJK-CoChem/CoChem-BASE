@@ -11,7 +11,9 @@ import hashlib
 import json
 import os
 import uuid
+from collections.abc import Sequence
 from pathlib import Path
+from typing import Any
 from urllib.parse import urlsplit
 
 _ASSET = "cochem-base/molecule-viewer/3Dmol-2.5.5-min.js"
@@ -56,13 +58,68 @@ def renderer_url(base_url: str, *, asset: bytes) -> str:
     return base_url.rstrip("/") + "/voila/static/" + _ASSET
 
 
-def molecule_viewer_html(xyz_data: str, *, base_url: str | None = None) -> str:
+def molecule_viewer_html(
+    xyz_data: str,
+    *,
+    base_url: str | None = None,
+    fragment_split_index: int | None = None,
+    hbond_pairs: Sequence[tuple[int, int]] | None = None,
+    viewer_height_px: int = 260,
+) -> str:
     """Return an accessible preview with bounded loading and explicit failures."""
     from cochem_base.geometry.nuclide_geometry import parse_geometry_identity
 
     identity = parse_geometry_identity(xyz_data)
+    atom_count = len(identity.elements)
+    if (
+        isinstance(viewer_height_px, bool)
+        or not isinstance(viewer_height_px, int)
+        or not (120 <= viewer_height_px <= 1200)
+    ):
+        raise ValueError("viewer_height_px must be an integer between 120 and 1200.")
+
+    validated_split: int | None = None
+    if fragment_split_index is not None:
+        if (
+            isinstance(fragment_split_index, bool)
+            or not isinstance(fragment_split_index, int)
+            or not (1 <= fragment_split_index < atom_count)
+        ):
+            raise ValueError(
+                f"fragment_split_index must be an integer in [1, {atom_count - 1}], got {fragment_split_index!r}."
+            )
+        validated_split = fragment_split_index
+
+    normalized_pairs: list[list[int]] = []
+    hbond_lines: list[dict[str, Any]] = []
+    if hbond_pairs is not None:
+        for pair in hbond_pairs:
+            if not isinstance(pair, (tuple, list)) or len(pair) != 2:
+                raise ValueError(f"Each hbond pair must be a 2-tuple of atom indices, got {pair!r}.")
+            idx_a, idx_b = pair
+            if (
+                isinstance(idx_a, bool)
+                or isinstance(idx_b, bool)
+                or not isinstance(idx_a, int)
+                or not isinstance(idx_b, int)
+                or not (0 <= idx_a < atom_count)
+                or not (0 <= idx_b < atom_count)
+                or idx_a == idx_b
+            ):
+                raise ValueError(f"Invalid hbond atom index pair {pair!r} for {atom_count} atoms.")
+            coord_a = identity.coordinates_angstrom[idx_a]
+            coord_b = identity.coordinates_angstrom[idx_b]
+            normalized_pairs.append([idx_a, idx_b])
+            hbond_lines.append(
+                {
+                    "pair": [idx_a, idx_b],
+                    "start": {"x": float(coord_a[0]), "y": float(coord_a[1]), "z": float(coord_a[2])},
+                    "end": {"x": float(coord_b[0]), "y": float(coord_b[1]), "z": float(coord_b[2])},
+                }
+            )
+
     xyz = (
-        str(len(identity.elements))
+        str(atom_count)
         + "\nBASE display geometry; nuclear labels retained in input\n"
         + "\n".join(
             element + " " + " ".join(format(value, ".17g") for value in row)
@@ -73,15 +130,24 @@ def molecule_viewer_html(xyz_data: str, *, base_url: str | None = None) -> str:
     prefix = os.environ.get("VOILA_BASE_URL", "") if base_url is None else base_url
     source_url = renderer_url(prefix, asset=verify_renderer_asset())
     identifier = "cochem-molecule-" + uuid.uuid4().hex
-    config = json.dumps(
-        {"id": identifier, "xyz": xyz, "url": source_url, "integrity": _SRI, "digest": _SHA256},
-        allow_nan=False,
-    )
+    config_payload: dict[str, Any] = {
+        "id": identifier,
+        "xyz": xyz,
+        "url": source_url,
+        "integrity": _SRI,
+        "digest": _SHA256,
+    }
+    if validated_split is not None:
+        config_payload["fragment_split_index"] = validated_split
+    if normalized_pairs:
+        config_payload["hbond_pairs"] = normalized_pairs
+        config_payload["hbond_lines"] = hbond_lines
+    config = json.dumps(config_payload, allow_nan=False)
     return f"""<div class="cochem-molecule-preview" style="width:100%;max-width:100%;box-sizing:border-box;overflow:hidden;overflow-x:hidden !important;">
 <p id="{identifier}-status" role="status" aria-live="polite" style="margin:4px 0;">Loading structure preview…</p>
 <div id="{identifier}" data-cochem-viewer-state="loading" role="img"
- aria-label="Molecular structure preview of {len(identity.elements)} atoms; visual bonds are not calculated bond orders."
- style="position:relative;width:100%;max-width:100%;box-sizing:border-box;height:260px;overflow:hidden;overflow-x:hidden !important;"></div>
+ aria-label="Molecular structure preview of {atom_count} atoms; visual bonds are not calculated bond orders."
+ style="position:relative;width:100%;max-width:100%;box-sizing:border-box;height:{viewer_height_px}px;overflow:hidden;overflow-x:hidden !important;"></div>
 </div><script>
 (function() {{
   const config = {config};
@@ -127,7 +193,38 @@ def molecule_viewer_html(xyz_data: str, *, base_url: str | None = None) -> str:
     if (!container.isConnected) return;
     const viewer = library.createViewer(container, {{backgroundColor:'white'}});
     const model = viewer.addModel(config.xyz, 'xyz');
-    viewer.setStyle({{}}, {{stick:{{}},sphere:{{radius:0.4}}}});
+    const totalAtoms = model.selectedAtoms({{}}).length;
+    if (typeof config.fragment_split_index === 'number' && config.fragment_split_index > 0 && config.fragment_split_index < totalAtoms) {{
+      const monA = [];
+      const monB = [];
+      for (let idx = 0; idx < totalAtoms; idx += 1) {{
+        if (idx < config.fragment_split_index) monA.push(idx);
+        else monB.push(idx);
+      }}
+      viewer.setStyle({{index: monA}}, {{stick:{{}}, sphere:{{radius:0.4}}}});
+      viewer.setStyle({{index: monB}}, {{stick:{{colorscheme:'cyanCarbon', radius:0.18}}, sphere:{{radius:0.38, colorscheme:'cyanCarbon'}}}});
+      container.dataset.cochemFragmentSplit = String(config.fragment_split_index);
+    }} else {{
+      viewer.setStyle({{}}, {{stick:{{}},sphere:{{radius:0.4}}}});
+    }}
+    if (Array.isArray(config.hbond_lines)) {{
+      for (let k = 0; k < config.hbond_lines.length; k += 1) {{
+        const line = config.hbond_lines[k];
+        if (typeof viewer.addCylinder === 'function') {{
+          viewer.addCylinder({{
+            start: line.start,
+            end: line.end,
+            radius: 0.06,
+            dashed: true,
+            dashLength: 0.18,
+            gapLength: 0.14,
+            color: '#0284c7'
+          }});
+        }} else if (typeof viewer.addLine === 'function') {{
+          viewer.addLine({{start: line.start, end: line.end, dashed: true, color: '#0284c7'}});
+        }}
+      }}
+    }}
     viewer.zoomTo();
     viewer.rotate(25, 'y');
     viewer.rotate(15, 'x');
@@ -154,7 +251,7 @@ def molecule_viewer_html(xyz_data: str, *, base_url: str | None = None) -> str:
       ro.observe(container);
     }}
     container._cochemMoleculeViewer = viewer;
-    container.dataset.cochemAtomCount = String(model.selectedAtoms({{}}).length);
+    container.dataset.cochemAtomCount = String(totalAtoms);
     container.dataset.cochemViewerState = 'rendered';
     status.textContent = 'Structure preview ready.';
   }}).catch(unavailable);

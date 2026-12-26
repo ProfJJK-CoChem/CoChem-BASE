@@ -12,6 +12,7 @@ import importlib
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -19,8 +20,17 @@ import tarfile
 import tempfile
 from typing import Any, Mapping, Sequence
 
+from cochem_base import portal_binding
+
 SCHEMA_VERSION = "cochem.course-provider/1"
 COURSE_MODE_STATE_SCHEMA = "cochem.course-mode-state/1"
+CANONICAL_UI_COURSES: tuple[tuple[str, str], ...] = (
+    ("No course \u2014 independent research or general calculations", "NONE"),
+    ("CHEM 312 \u2014 Organic Chemistry II & CURE Lab", "CHEM312"),
+    ("CHEM 410 \u2014 Physical Chemistry I", "CHEM410"),
+    ("CHEM 411 \u2014 Physical Chemistry II", "CHEM411"),
+    ("CHEM 490 \u2014 Independent Research", "CHEM490"),
+)
 DEFAULT_FALLBACK_COURSE_IDS: tuple[str, ...] = (
     "CHEM311",
     "CHEM312",
@@ -30,6 +40,29 @@ DEFAULT_FALLBACK_COURSE_IDS: tuple[str, ...] = (
 )
 CURE_REPOSITORY = "ProfJJK-CoChem/CoChem-CURE"
 CURE_REPO_URL = "https://github.com/ProfJJK-CoChem/CoChem-CURE.git"
+
+_COURSE_ALIAS_MAP: dict[str, str | None] = {
+    "NONE": None,
+    "NOCOURSE": None,
+    "RESEARCH": None,
+    "311": "CHEM311",
+    "CHEM311": "CHEM311",
+    "312": "CHEM312",
+    "312L": "CHEM312",
+    "CHEM312": "CHEM312",
+    "CHEM312L": "CHEM312",
+    "313": "CHEM312",
+    "313L": "CHEM312",
+    "CHEM313": "CHEM312",
+    "CHEM313L": "CHEM312",
+    "410": "CHEM410",
+    "CHEM410": "CHEM410",
+    "411": "CHEM411",
+    "CHEM411": "CHEM411",
+    "490": "CHEM490",
+    "CHEM490": "CHEM490",
+}
+_GENERIC_COURSE_ID_RE = re.compile(r"^[A-Z]{2,8}\d{3}[A-Z]?$")
 
 _REQUIRED_PROVIDER_ATTRS: tuple[str, ...] = (
     "SCHEMA_VERSION",
@@ -110,9 +143,51 @@ def _default_course_mode_state() -> dict[str, Any]:
         "is_course": False,
         "mode": "research",
         "selected_course_id": None,
+        "target_dossier_link": None,
+        "team_id": None,
         "cure_repository": CURE_REPOSITORY,
         "updated_at_utc": None,
     }
+
+
+def normalize_course_selection(raw: str | None) -> str | None:
+    """Normalize a 1-step UI or CLI course selection into a canonical course ID or ``None``.
+
+    Maps ``None``, ``""``, ``"NONE"``, ``"No course"`` -> ``None``;
+    ``"312"``/``"CHEM 312"``/``"CHEM312"``/``"313"``/``"CHEM 313"``/``"CHEM313"`` -> ``"CHEM312"``;
+    ``"410"``/``"CHEM 410"`` -> ``"CHEM410"``;
+    ``"411"``/``"CHEM 411"`` -> ``"CHEM411"``;
+    ``"490"``/``"CHEM 490"`` -> ``"CHEM490"``;
+    and keeps explicit valid ``CoChem-CURE`` course IDs (such as ``"CHEM311"`` or ``"CHEM495"``) intact.
+    """
+    if raw is None:
+        return None
+    if not isinstance(raw, str):
+        raise ValueError(f"Course selection must be a string or None, got {type(raw).__name__}")
+    cleaned = raw.strip()
+    if not cleaned:
+        return None
+    if any(tok in cleaned for tok in ("/", "\\", "..", "\x00")):
+        raise ValueError(f"Invalid course selection: {raw!r}")
+
+    # Match exact UI labels (including em-dash descriptions).
+    for label, code in CANONICAL_UI_COURSES:
+        if cleaned.lower() == label.lower():
+            return None if code == "NONE" else code
+
+    compact = re.sub(r"[\s_-]+", "", cleaned).upper()
+    if compact in _COURSE_ALIAS_MAP:
+        return _COURSE_ALIAS_MAP[compact]
+    if _GENERIC_COURSE_ID_RE.fullmatch(compact):
+        return compact
+
+    provider = _import_cure_provider()
+    if provider is not None:
+        try:
+            return str(provider.validate_course_id(cleaned))
+        except (ValueError, KeyError) as exc:
+            raise ValueError(f"Unknown course selection: {raw!r}") from exc
+    raise ValueError(f"Unknown course selection: {raw!r}")
 
 
 def _validate_selected_course_id(selected_course_id: str | None) -> str | None:
@@ -125,7 +200,45 @@ def _validate_selected_course_id(selected_course_id: str | None) -> str | None:
         return None
     if any(tok in cleaned for tok in ("/", "\\", "..", "\x00")):
         raise ValueError(f"Invalid selected_course_id: {selected_course_id!r}")
-    return cleaned
+    return normalize_course_selection(cleaned)
+
+
+def _validate_target_dossier_link_and_team(
+    target_dossier_link: str | None,
+    team_id: str | None,
+) -> tuple[str | None, str | None]:
+    cleaned_link: str | None = None
+    cleaned_team_id: str | None = None
+
+    if target_dossier_link is not None:
+        if not isinstance(target_dossier_link, str):
+            raise ValueError(
+                f"target_dossier_link must be a string or None, got {type(target_dossier_link).__name__}"
+            )
+        stripped_link = target_dossier_link.strip()
+        if stripped_link:
+            parsed = portal_binding.parse_binding_uri(stripped_link)
+            # Store strictly the redacted zero-PII canonical cochem://bind/v1/... URI.
+            cleaned_link = parsed.uri
+            cleaned_team_id = parsed.team_id
+
+    if team_id is not None:
+        if not isinstance(team_id, str):
+            raise ValueError(f"team_id must be a string or None, got {type(team_id).__name__}")
+        stripped_team = team_id.strip()
+        if stripped_team:
+            portal_binding.assert_zero_pii_and_secrets({"team_id": stripped_team})
+            if not portal_binding.TEAM_ID_RE.fullmatch(stripped_team):
+                raise ValueError(
+                    f"Invalid team_id {team_id!r}. Expected TEAM_01 through TEAM_99."
+                )
+            if cleaned_team_id is not None and cleaned_team_id != stripped_team:
+                raise ValueError(
+                    f"team_id {stripped_team!r} does not match target_dossier_link team {cleaned_team_id!r}."
+                )
+            cleaned_team_id = stripped_team
+
+    return cleaned_link, cleaned_team_id
 
 
 def load_course_mode_state(artifact_dir: Path | None = None) -> dict[str, Any]:
@@ -138,15 +251,24 @@ def load_course_mode_state(artifact_dir: Path | None = None) -> dict[str, Any]:
     raw = json.loads(state_path.read_text(encoding="utf-8"))
     if not isinstance(raw, Mapping):
         raise ValueError(f"Malformed course-mode state in {state_path}: expected JSON object")
+    portal_binding.assert_zero_pii_and_secrets(raw)
     is_course = bool(raw.get("is_course", False))
     selected_course_id = _validate_selected_course_id(raw.get("selected_course_id"))
-    if not is_course:
+    raw_link = raw.get("target_dossier_link")
+    raw_team_id = raw.get("team_id")
+    if is_course:
+        target_dossier_link, team_id = _validate_target_dossier_link_and_team(raw_link, raw_team_id)
+    else:
         selected_course_id = None
+        target_dossier_link = None
+        team_id = None
     return {
         "schema": str(raw.get("schema") or COURSE_MODE_STATE_SCHEMA),
         "is_course": is_course,
         "mode": "course" if is_course else "research",
         "selected_course_id": selected_course_id,
+        "target_dossier_link": target_dossier_link,
+        "team_id": team_id,
         "cure_repository": str(raw.get("cure_repository") or CURE_REPOSITORY),
         "updated_at_utc": raw.get("updated_at_utc"),
     }
@@ -156,11 +278,23 @@ def save_course_mode_state(
     is_course: bool,
     selected_course_id: str | None = None,
     artifact_dir: Path | None = None,
+    *,
+    target_dossier_link: str | None = None,
+    team_id: str | None = None,
 ) -> Path:
     """Atomically persist course-mode selection to ``<artifact_dir>/StudentSetup/course-mode.json``."""
     if not isinstance(is_course, bool):
         raise ValueError(f"is_course must be a boolean, got {type(is_course).__name__}")
-    cleaned_course_id = _validate_selected_course_id(selected_course_id) if is_course else None
+    if is_course:
+        cleaned_course_id = _validate_selected_course_id(selected_course_id)
+        cleaned_link, cleaned_team_id = _validate_target_dossier_link_and_team(
+            target_dossier_link,
+            team_id,
+        )
+    else:
+        cleaned_course_id = None
+        cleaned_link = None
+        cleaned_team_id = None
     _, state_path = _course_mode_state_path(artifact_dir)
     setup_dir = state_path.parent
     setup_dir.mkdir(parents=True, exist_ok=True)
@@ -172,9 +306,12 @@ def save_course_mode_state(
         "is_course": is_course,
         "mode": "course" if is_course else "research",
         "selected_course_id": cleaned_course_id,
+        "target_dossier_link": cleaned_link,
+        "team_id": cleaned_team_id,
         "cure_repository": CURE_REPOSITORY,
         "updated_at_utc": _utc_now(),
     }
+    portal_binding.assert_zero_pii_and_secrets(payload)
     encoded = json.dumps(payload, indent=2, sort_keys=True) + "\n"
 
     fd, tmp_name = tempfile.mkstemp(prefix=".course-mode-", suffix=".tmp", dir=str(setup_dir))
@@ -527,6 +664,16 @@ def main(argv: Sequence[str] | None = None) -> int:
         help="Course ID to select or inspect (requires CoChem-CURE).",
     )
     parser.add_argument(
+        "--target-dossier-link",
+        default=None,
+        help="Optional zero-PII Target Dossier Link (cochem://bind/v1/... or https://...#cureBind=...).",
+    )
+    parser.add_argument(
+        "--team-id",
+        default=None,
+        help="Optional team ID (e.g. TEAM_01).",
+    )
+    parser.add_argument(
         "--obtain",
         action="store_true",
         help="Obtain and verify ProfJJK-CoChem/CoChem-CURE if not already installed.",
@@ -569,6 +716,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     interactive = (
         args.is_course is None
         and args.course is None
+        and args.target_dossier_link is None
+        and args.team_id is None
         and not args.obtain
         and not args.list_courses
         and not args.show_pathway
@@ -611,8 +760,16 @@ def main(argv: Sequence[str] | None = None) -> int:
                 if sys.stdin.isatty():
                     chosen = input("Select course ID (or press Enter to skip): ").strip()
                     if chosen:
-                        selected = _require_cure_provider().validate_course_id(chosen)
-            state_path = save_course_mode_state(True, selected, artifact_dir=args.artifact_dir)
+                        normalized_chosen = normalize_course_selection(chosen)
+                        if normalized_chosen is not None:
+                            selected = _require_cure_provider().validate_course_id(normalized_chosen)
+            state_path = save_course_mode_state(
+                True,
+                selected,
+                artifact_dir=args.artifact_dir,
+                target_dossier_link=args.target_dossier_link,
+                team_id=args.team_id,
+            )
             state = load_course_mode_state(artifact_dir=args.artifact_dir)
             result = {
                 "ok": True,
@@ -652,21 +809,45 @@ def main(argv: Sequence[str] | None = None) -> int:
             text_lines.append(f"CoChem-CURE: {obtain_info['status']} ({obtain_info['source']})")
 
         selected_course_id: str | None = None
+        cleared_course = False
         if args.course is not None:
-            provider = _require_cure_provider()
-            selected_course_id = provider.validate_course_id(args.course)
+            normalized_arg = normalize_course_selection(args.course)
+            if normalized_arg is None:
+                cleared_course = True
+            else:
+                provider = _require_cure_provider()
+                selected_course_id = provider.validate_course_id(normalized_arg)
             result["selected_course_id"] = selected_course_id
 
-        if args.is_course == "yes" or selected_course_id is not None:
+        if cleared_course:
+            state_path = save_course_mode_state(False, None, artifact_dir=args.artifact_dir)
+            result["state"] = load_course_mode_state(artifact_dir=args.artifact_dir)
+            result["state_path"] = str(state_path)
+            text_lines.append(
+                f"Standalone research mode saved (course cleared). State: {state_path}"
+            )
+        elif (
+            args.is_course == "yes"
+            or selected_course_id is not None
+            or args.target_dossier_link is not None
+            or args.team_id is not None
+        ):
+            effective_course_id = selected_course_id
+            if effective_course_id is None and args.course is None:
+                existing_state = load_course_mode_state(artifact_dir=args.artifact_dir)
+                if existing_state.get("is_course"):
+                    effective_course_id = existing_state.get("selected_course_id")
             state_path = save_course_mode_state(
                 True,
-                selected_course_id,
+                effective_course_id,
                 artifact_dir=args.artifact_dir,
+                target_dossier_link=args.target_dossier_link,
+                team_id=args.team_id,
             )
             result["state"] = load_course_mode_state(artifact_dir=args.artifact_dir)
             result["state_path"] = str(state_path)
             text_lines.append(
-                f"Course mode saved (course={selected_course_id or 'unselected'}). State: {state_path}"
+                f"Course mode saved (course={effective_course_id or 'unselected'}). State: {state_path}"
             )
 
         if args.list_courses:

@@ -420,6 +420,223 @@
       "purpose": "CHEM 312 Team 1 neutral acid-shuttle NAS (Q=0, M=1) product starting coordinates for 06_aimnet2_neb_pyscf_rxn_profile.yml.",
       "provenance_status": "repository_teaching_input",
       "provenance": "CHEM 312 Research Matrix v1.2.0 neutral Q=0 Week-10 NAS starter product coordinates. AIMNet2 and PySCF compute all energies live."
+    },
+    {
+      "path": "examples/student_inputs/chem312_team1_nas_rxn/R.xyz",
+      "sha256": "44d2d62616744125911ca484716e8abdaf482a7b88a467b8f2767f24bbf35b76",
+      "purpose": "CHEM 312 Team 1 neutral acid-shuttle NAS (propargyl formate, C5H10O6S, Q=0, M=1) reactant state R starting coordinates for 06_aimnet2_neb_pyscf_rxn_profile.yml.",
+      "provenance_status": "repository_teaching_input",
+      "provenance": "CHEM 312 Research Matrix v1.3.2 RDKit-verified neutral Q=0 Week-10 NAS starter reactant coordinates (canonical R.xyz). AIMNet2 and PySCF compute all energies live."
+    },
+    {
+      "path": "examples/student_inputs/chem312_team1_nas_rxn/Int_tet.xyz",
+      "sha256": "b87c6a191c36c310c1f5872ae9993e2a8ef952c782fa75191d1e2b246061a7ab",
+      "purpose": "CHEM 312 Team 1 neutral acid-shuttle NAS (propargyl formate, C5H10O6S, Q=0, M=1) tetrahedral intermediate Int_tet starting coordinates for 06_aimnet2_neb_pyscf_rxn_profile.yml.",
+      "provenance_status": "repository_teaching_input",
+      "provenance": "CHEM 312 Research Matrix v1.3.2 RDKit-verified neutral Q=0 Week-10 NAS starter tetrahedral intermediate coordinates. AIMNet2 and PySCF compute all energies live."
+    },
+    {
+      "path": "examples/student_inputs/chem312_team1_nas_rxn/P.xyz",
+      "sha256": "4f2a21b090c25fc50428f113363ce74cfcbff75ee9d3bef4386391f32903a4f1",
+      "purpose": "CHEM 312 Team 1 neutral acid-shuttle NAS (propargyl formate, C5H10O6S, Q=0, M=1) product state P starting coordinates for 06_aimnet2_neb_pyscf_rxn_profile.yml.",
+      "provenance_status": "repository_teaching_input",
+      "provenance": "CHEM 312 Research Matrix v1.3.2 RDKit-verified neutral Q=0 Week-10 NAS starter product coordinates (canonical P.xyz). AIMNet2 and PySCF compute all energies live."
+    },
+    {
+      "path": "examples/student_inputs/chem312_team2_nas_rxn/R.xyz",
+      "sha256": "4db7cf1962af229673fe76b777654258681e6257e6003e4d7513191688b32281",
+      "purpose": "CHEM 312 Team 2 neutral acid-shuttle NAS (2,2-difluoroethyl formate, C4H10F2O6S, Q=0, M=1) reactant state R starting coordinates for 06_aimnet2_neb_pyscf_rxn_profile.yml.",
+      "provenance_status": "repository_teaching_input",
+      "provenance": "CHEM 312 Research Matrix v1.3.2 RDKit-verified neutral Q=0 Week-10 NAS starter reactant coordinates. AIMNet2 and PySCF compute all energies live."
+    },
+    {
+      "path": "examples/student_inputs/chem312_team2_nas_rxn/Int_tet.xyz",
+      "sha256": "681becb84975843037eee6bb7a0985f6489c264d034a59031d4c398cc45e3054",
+      "purpose": "CHEM 312 Team 2 neutral acid-shuttle NAS (2,2-difluoroethyl formate, C4H10F2O6S, Q=0, M=1) tetrahedral intermediate Int_tet starting coordinates for 06_aimnet2_neb_pyscf_rxn_profile.yml.",
+      "provenance_status": "repository_teaching_input",
+      "provenance": "CHEM 312 Research Matrix v1.3.2 RDKit-verified neutral Q=0 Week-10 NAS starter tetrahedral intermediate coordinates. AIMNet2 and PySCF compute all energies live."
+    },
+    {
+      "path": "examples/student_inputs/chem312_team2_nas_rxn/P.xyz",
+      "sha256": "9c8aebb18c59007575954ecc482e1b24719f4bc283d03999b2603d3a889efbb1",
+      "purpose": "CHEM 312 Team 2 neutral acid-shuttle NAS (2,2-difluoroethyl formate, C4H10F2O6S, Q=0, M=1) product state P starting coordinates for 06_aimnet2_neb_pyscf_rxn_profile.yml.",
+      "provenance_status": "repository_teaching_input",
+      "provenance": "CHEM 312 Research Matrix v1.3.2 RDKit-verified neutral Q=0 Week-10 NAS starter product coordinates. AIMNet2 and PySCF compute all energies live."
+    },
+    {
+      "path": "examples/student_inputs/chem312_team2_nas_rxn/reactant.xyz",
+      "sha256": "4db7cf1962af229673fe76b777654258681e6257e6003e4d7513191688b32281",
+      "purpose": "CHEM 312 Team 2 neutral acid-shuttle NAS (2,2-difluoroethyl formate, C4H10F2O6S, Q=0, M=1) reactant state R (alias) starting coordinates for 06_aimnet2_neb_pyscf_rxn_profile.yml.",
+      "provenance_status": "repository_teaching_input",
+      "provenance": "CHEM 312 Research Matrix v1.3.2 RDKit-verified neutral Q=0 Week-10 NAS starter reactant alias coordinates. AIMNet2 and PySCF compute all energies live."
+    },
+    {
+      "path": "examples/student_inputs/chem312_team2_nas_rxn/product.xyz",
+      "sha256": "9c8aebb18c59007575954ecc482e1b24719f4bc283d03999b2603d3a889efbb1",
+      "purpose": "CHEM 312 Team 2 neutral acid-shuttle NAS (2,2-difluoroethyl formate, C4H10F2O6S, Q=0, M=1) product state P (alias) starting coordinates for 06_aimnet2_neb_pyscf_rxn_profile.yml.",
+      "provenance_status": "repository_teaching_input",
+      "provenance": "CHEM 312 Research Matrix v1.3.2 RDKit-verified neutral Q=0 Week-10 NAS starter product alias coordinates. AIMNet2 and PySCF compute all energies live."
+    },
+    {
+      "path": "examples/student_inputs/chem312_team3_nas_rxn/R.xyz",
+      "sha256": "af3558f8941b043707fdc3c686c6d2338769f2bb9a78c15790fa3e9d80cfe2e9",
+      "purpose": "CHEM 312 Team 3 neutral acid-shuttle NAS (2,2,2-trifluoroethyl formate, C4H9F3O6S, Q=0, M=1) reactant state R starting coordinates for 06_aimnet2_neb_pyscf_rxn_profile.yml.",
+      "provenance_status": "repository_teaching_input",
+      "provenance": "CHEM 312 Research Matrix v1.3.2 RDKit-verified neutral Q=0 Week-10 NAS starter reactant coordinates. AIMNet2 and PySCF compute all energies live."
+    },
+    {
+      "path": "examples/student_inputs/chem312_team3_nas_rxn/Int_tet.xyz",
+      "sha256": "817db6500ae4edca20f3ae827d0e52fe9201420ec9dea954cff8baff146152c4",
+      "purpose": "CHEM 312 Team 3 neutral acid-shuttle NAS (2,2,2-trifluoroethyl formate, C4H9F3O6S, Q=0, M=1) tetrahedral intermediate Int_tet starting coordinates for 06_aimnet2_neb_pyscf_rxn_profile.yml.",
+      "provenance_status": "repository_teaching_input",
+      "provenance": "CHEM 312 Research Matrix v1.3.2 RDKit-verified neutral Q=0 Week-10 NAS starter tetrahedral intermediate coordinates. AIMNet2 and PySCF compute all energies live."
+    },
+    {
+      "path": "examples/student_inputs/chem312_team3_nas_rxn/P.xyz",
+      "sha256": "010c2854c17f150360472cf7a2ebfe9f9d4f54f09d89a44925599ed113bd0d6b",
+      "purpose": "CHEM 312 Team 3 neutral acid-shuttle NAS (2,2,2-trifluoroethyl formate, C4H9F3O6S, Q=0, M=1) product state P starting coordinates for 06_aimnet2_neb_pyscf_rxn_profile.yml.",
+      "provenance_status": "repository_teaching_input",
+      "provenance": "CHEM 312 Research Matrix v1.3.2 RDKit-verified neutral Q=0 Week-10 NAS starter product coordinates. AIMNet2 and PySCF compute all energies live."
+    },
+    {
+      "path": "examples/student_inputs/chem312_team3_nas_rxn/reactant.xyz",
+      "sha256": "af3558f8941b043707fdc3c686c6d2338769f2bb9a78c15790fa3e9d80cfe2e9",
+      "purpose": "CHEM 312 Team 3 neutral acid-shuttle NAS (2,2,2-trifluoroethyl formate, C4H9F3O6S, Q=0, M=1) reactant state R (alias) starting coordinates for 06_aimnet2_neb_pyscf_rxn_profile.yml.",
+      "provenance_status": "repository_teaching_input",
+      "provenance": "CHEM 312 Research Matrix v1.3.2 RDKit-verified neutral Q=0 Week-10 NAS starter reactant alias coordinates. AIMNet2 and PySCF compute all energies live."
+    },
+    {
+      "path": "examples/student_inputs/chem312_team3_nas_rxn/product.xyz",
+      "sha256": "010c2854c17f150360472cf7a2ebfe9f9d4f54f09d89a44925599ed113bd0d6b",
+      "purpose": "CHEM 312 Team 3 neutral acid-shuttle NAS (2,2,2-trifluoroethyl formate, C4H9F3O6S, Q=0, M=1) product state P (alias) starting coordinates for 06_aimnet2_neb_pyscf_rxn_profile.yml.",
+      "provenance_status": "repository_teaching_input",
+      "provenance": "CHEM 312 Research Matrix v1.3.2 RDKit-verified neutral Q=0 Week-10 NAS starter product alias coordinates. AIMNet2 and PySCF compute all energies live."
+    },
+    {
+      "path": "examples/student_inputs/chem312_team4_nas_rxn/R.xyz",
+      "sha256": "d2e36cf3c102b03c78f0f3de90465db6158a447b8949127e05a7ff6f011093d5",
+      "purpose": "CHEM 312 Team 4 anionic cyclization (C4H7O4-, Q=-1, M=1) uniform W10 NAS directory reactant state R starting coordinates for 06_aimnet2_neb_pyscf_rxn_profile.yml.",
+      "provenance_status": "repository_teaching_input",
+      "provenance": "CHEM 312 Research Matrix v1.3.2 uniform chem312_team4_nas_rxn starter coordinates mirroring chem312_team4_rxn/R.xyz (from CoChem-KINETIC@bd83c8c5). AIMNet2 and PySCF compute all energies live."
+    },
+    {
+      "path": "examples/student_inputs/chem312_team4_nas_rxn/Int_tet.xyz",
+      "sha256": "e0f2630f699fdb6118caec4d5fd58f0a53cfbc150512ff32e62157b141ece185",
+      "purpose": "CHEM 312 Team 4 anionic cyclization (C4H7O4-, Q=-1, M=1) uniform W10 NAS directory tetrahedral intermediate Int_tet starting coordinates for 06_aimnet2_neb_pyscf_rxn_profile.yml.",
+      "provenance_status": "repository_teaching_input",
+      "provenance": "CHEM 312 Research Matrix v1.3.2 uniform chem312_team4_nas_rxn starter coordinates mirroring chem312_team4_rxn/Int_tet.xyz (from CoChem-KINETIC@bd83c8c5). AIMNet2 and PySCF compute all energies live."
+    },
+    {
+      "path": "examples/student_inputs/chem312_team4_nas_rxn/P.xyz",
+      "sha256": "2a5d34823ccfcefdb706be720e741a41b19d300ccdf82e5b48ecfd93479d9338",
+      "purpose": "CHEM 312 Team 4 anionic cyclization (C4H7O4-, Q=-1, M=1) uniform W10 NAS directory product state P starting coordinates for 06_aimnet2_neb_pyscf_rxn_profile.yml.",
+      "provenance_status": "repository_teaching_input",
+      "provenance": "CHEM 312 Research Matrix v1.3.2 uniform chem312_team4_nas_rxn starter coordinates mirroring chem312_team4_rxn/P.xyz (from CoChem-KINETIC@bd83c8c5). AIMNet2 and PySCF compute all energies live."
+    },
+    {
+      "path": "examples/student_inputs/chem312_team4_nas_rxn/TS1.xyz",
+      "sha256": "1772d337613282b198f9b0efea476e7317001bc8c9c87934df3e706a5015613f",
+      "purpose": "CHEM 312 Team 4 anionic cyclization (C4H7O4-, Q=-1, M=1) uniform W10 NAS directory transition state guess TS1 starting coordinates for 06_aimnet2_neb_pyscf_rxn_profile.yml.",
+      "provenance_status": "repository_teaching_input",
+      "provenance": "CHEM 312 Research Matrix v1.3.2 uniform chem312_team4_nas_rxn starter coordinates mirroring chem312_team4_rxn/TS1.xyz (from CoChem-KINETIC@bd83c8c5). AIMNet2 and PySCF compute all energies live."
+    },
+    {
+      "path": "examples/student_inputs/chem312_team4_nas_rxn/TS2.xyz",
+      "sha256": "35ebf081482ff8a37be0953b6a2b45e159c364de7870477e1e50b6aa7acf6ed2",
+      "purpose": "CHEM 312 Team 4 anionic cyclization (C4H7O4-, Q=-1, M=1) uniform W10 NAS directory transition state guess TS2 starting coordinates for 06_aimnet2_neb_pyscf_rxn_profile.yml.",
+      "provenance_status": "repository_teaching_input",
+      "provenance": "CHEM 312 Research Matrix v1.3.2 uniform chem312_team4_nas_rxn starter coordinates mirroring chem312_team4_rxn/TS2.xyz (from CoChem-KINETIC@bd83c8c5). AIMNet2 and PySCF compute all energies live."
+    },
+    {
+      "path": "examples/student_inputs/chem312_team4_nas_rxn/reactant.xyz",
+      "sha256": "d2e36cf3c102b03c78f0f3de90465db6158a447b8949127e05a7ff6f011093d5",
+      "purpose": "CHEM 312 Team 4 anionic cyclization (C4H7O4-, Q=-1, M=1) uniform W10 NAS directory reactant state R (alias) starting coordinates for 06_aimnet2_neb_pyscf_rxn_profile.yml.",
+      "provenance_status": "repository_teaching_input",
+      "provenance": "CHEM 312 Research Matrix v1.3.2 uniform chem312_team4_nas_rxn starter coordinates mirroring chem312_team4_rxn/reactant.xyz (from CoChem-KINETIC@bd83c8c5). AIMNet2 and PySCF compute all energies live."
+    },
+    {
+      "path": "examples/student_inputs/chem312_team4_nas_rxn/product.xyz",
+      "sha256": "2a5d34823ccfcefdb706be720e741a41b19d300ccdf82e5b48ecfd93479d9338",
+      "purpose": "CHEM 312 Team 4 anionic cyclization (C4H7O4-, Q=-1, M=1) uniform W10 NAS directory product state P (alias) starting coordinates for 06_aimnet2_neb_pyscf_rxn_profile.yml.",
+      "provenance_status": "repository_teaching_input",
+      "provenance": "CHEM 312 Research Matrix v1.3.2 uniform chem312_team4_nas_rxn starter coordinates mirroring chem312_team4_rxn/product.xyz (from CoChem-KINETIC@bd83c8c5). AIMNet2 and PySCF compute all energies live."
+    },
+    {
+      "path": "examples/student_inputs/chem312_team5_nas_rxn/R.xyz",
+      "sha256": "c09520d932e41b48f2736e785cedefe0fdddd13c86f686f2d940264b32a18418",
+      "purpose": "CHEM 312 Team 5 anionic ring-closing carbonate NAS (propylene carbonate, C5H9O4-, Q=-1, M=1) reactant state R starting coordinates for 06_aimnet2_neb_pyscf_rxn_profile.yml.",
+      "provenance_status": "repository_teaching_input",
+      "provenance": "CHEM 312 Research Matrix v1.3.2 RDKit-verified anionic Q=-1 Week-10 NAS starter reactant coordinates. AIMNet2 and PySCF compute all energies live."
+    },
+    {
+      "path": "examples/student_inputs/chem312_team5_nas_rxn/Int_tet.xyz",
+      "sha256": "6f54780924320363a583bf2b111773c589a1cedbeed0e1b253e54d72ade1404d",
+      "purpose": "CHEM 312 Team 5 anionic ring-closing carbonate NAS (propylene carbonate, C5H9O4-, Q=-1, M=1) tetrahedral intermediate Int_tet starting coordinates for 06_aimnet2_neb_pyscf_rxn_profile.yml.",
+      "provenance_status": "repository_teaching_input",
+      "provenance": "CHEM 312 Research Matrix v1.3.2 RDKit-verified anionic Q=-1 Week-10 NAS starter tetrahedral intermediate coordinates. AIMNet2 and PySCF compute all energies live."
+    },
+    {
+      "path": "examples/student_inputs/chem312_team5_nas_rxn/P.xyz",
+      "sha256": "054c609077e1702437d69ab90d7ee143e2c03d664b7079cb9236e8df11f3605f",
+      "purpose": "CHEM 312 Team 5 anionic ring-closing carbonate NAS (propylene carbonate, C5H9O4-, Q=-1, M=1) product state P starting coordinates for 06_aimnet2_neb_pyscf_rxn_profile.yml.",
+      "provenance_status": "repository_teaching_input",
+      "provenance": "CHEM 312 Research Matrix v1.3.2 RDKit-verified anionic Q=-1 Week-10 NAS starter product coordinates. AIMNet2 and PySCF compute all energies live."
+    },
+    {
+      "path": "examples/student_inputs/chem312_team5_nas_rxn/reactant.xyz",
+      "sha256": "c09520d932e41b48f2736e785cedefe0fdddd13c86f686f2d940264b32a18418",
+      "purpose": "CHEM 312 Team 5 anionic ring-closing carbonate NAS (propylene carbonate, C5H9O4-, Q=-1, M=1) reactant state R (alias) starting coordinates for 06_aimnet2_neb_pyscf_rxn_profile.yml.",
+      "provenance_status": "repository_teaching_input",
+      "provenance": "CHEM 312 Research Matrix v1.3.2 RDKit-verified anionic Q=-1 Week-10 NAS starter reactant alias coordinates. AIMNet2 and PySCF compute all energies live."
+    },
+    {
+      "path": "examples/student_inputs/chem312_team5_nas_rxn/product.xyz",
+      "sha256": "054c609077e1702437d69ab90d7ee143e2c03d664b7079cb9236e8df11f3605f",
+      "purpose": "CHEM 312 Team 5 anionic ring-closing carbonate NAS (propylene carbonate, C5H9O4-, Q=-1, M=1) product state P (alias) starting coordinates for 06_aimnet2_neb_pyscf_rxn_profile.yml.",
+      "provenance_status": "repository_teaching_input",
+      "provenance": "CHEM 312 Research Matrix v1.3.2 RDKit-verified anionic Q=-1 Week-10 NAS starter product alias coordinates. AIMNet2 and PySCF compute all energies live."
+    },
+    {
+      "path": "examples/student_inputs/chem312_team6_d4_ethylene_carbonate.xyz",
+      "sha256": "aee3995f5acee6ad8fd4155b340fa46df9e462f3701eddc66eb9b1ec5a90a0f7",
+      "purpose": "CHEM 312 Team 6 monomer (ethylene carbonate-d4 geometry starter, C3H4O3 / C3D4O3 with AME2020 masses JSON, Q=0, M=1) starting coordinates for student_conformers.yml and 05_gvpt2_6shard_anharmonic.yml.",
+      "provenance_status": "repository_teaching_input",
+      "provenance": "CHEM 312 Research Matrix v1.3.2 starter monomer input coordinates paired with chem312_team6_d4_ethylene_carbonate_isotopes.json. CREST, xTB, and PySCF compute all energies live."
+    },
+    {
+      "path": "examples/student_inputs/chem312_team6_nas_rxn/R.xyz",
+      "sha256": "c1ca3088473cb89cdd07c3288232fc779612c1b6a6eedcd7abe10f8b2665bbc4",
+      "purpose": "CHEM 312 Team 6 anionic transesterification NAS (EMC/d4-EC, C5H11O4-, Q=-1, M=1) reactant state R starting coordinates for 06_aimnet2_neb_pyscf_rxn_profile.yml.",
+      "provenance_status": "repository_teaching_input",
+      "provenance": "CHEM 312 Research Matrix v1.3.2 RDKit-verified anionic Q=-1 Week-10 NAS starter reactant coordinates. AIMNet2 and PySCF compute all energies live."
+    },
+    {
+      "path": "examples/student_inputs/chem312_team6_nas_rxn/Int_tet.xyz",
+      "sha256": "fae963efaf60af9c7d6aa16677ae7fd82f341b39cbb67a28e8d12d3634f0662d",
+      "purpose": "CHEM 312 Team 6 anionic transesterification NAS (EMC/d4-EC, C5H11O4-, Q=-1, M=1) tetrahedral intermediate Int_tet starting coordinates for 06_aimnet2_neb_pyscf_rxn_profile.yml.",
+      "provenance_status": "repository_teaching_input",
+      "provenance": "CHEM 312 Research Matrix v1.3.2 RDKit-verified anionic Q=-1 Week-10 NAS starter tetrahedral intermediate coordinates. AIMNet2 and PySCF compute all energies live."
+    },
+    {
+      "path": "examples/student_inputs/chem312_team6_nas_rxn/P.xyz",
+      "sha256": "a0fbdeba983f5ac01e97f52858dabae6d4a024988d7016502fc617df23057ced",
+      "purpose": "CHEM 312 Team 6 anionic transesterification NAS (EMC/d4-EC, C5H11O4-, Q=-1, M=1) product state P starting coordinates for 06_aimnet2_neb_pyscf_rxn_profile.yml.",
+      "provenance_status": "repository_teaching_input",
+      "provenance": "CHEM 312 Research Matrix v1.3.2 RDKit-verified anionic Q=-1 Week-10 NAS starter product coordinates. AIMNet2 and PySCF compute all energies live."
+    },
+    {
+      "path": "examples/student_inputs/chem312_team6_nas_rxn/reactant.xyz",
+      "sha256": "c1ca3088473cb89cdd07c3288232fc779612c1b6a6eedcd7abe10f8b2665bbc4",
+      "purpose": "CHEM 312 Team 6 anionic transesterification NAS (EMC/d4-EC, C5H11O4-, Q=-1, M=1) reactant state R (alias) starting coordinates for 06_aimnet2_neb_pyscf_rxn_profile.yml.",
+      "provenance_status": "repository_teaching_input",
+      "provenance": "CHEM 312 Research Matrix v1.3.2 RDKit-verified anionic Q=-1 Week-10 NAS starter reactant alias coordinates. AIMNet2 and PySCF compute all energies live."
+    },
+    {
+      "path": "examples/student_inputs/chem312_team6_nas_rxn/product.xyz",
+      "sha256": "a0fbdeba983f5ac01e97f52858dabae6d4a024988d7016502fc617df23057ced",
+      "purpose": "CHEM 312 Team 6 anionic transesterification NAS (EMC/d4-EC, C5H11O4-, Q=-1, M=1) product state P (alias) starting coordinates for 06_aimnet2_neb_pyscf_rxn_profile.yml.",
+      "provenance_status": "repository_teaching_input",
+      "provenance": "CHEM 312 Research Matrix v1.3.2 RDKit-verified anionic Q=-1 Week-10 NAS starter product alias coordinates. AIMNet2 and PySCF compute all energies live."
     }
   ]
 }

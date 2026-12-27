@@ -1,0 +1,52 @@
+{
+  "schema": "cochem.isotope-masses/1",
+  "xyz_file": "chem312_team2_difluoroethyl_formate.xyz",
+  "smiles": "[2H]C(=O)OCC(F)F",
+  "hill_formula": "C3H4F2O2",
+  "isotopic_hill_formula": "C3H3DF2O2",
+  "deuterium_count": 1,
+  "deuterium_atom_indices_0based": [
+    7
+  ],
+  "deuterium_mass_amu_source": "AME2020 (2.01410177811 u)",
+  "symbols": [
+    "O",
+    "C",
+    "O",
+    "C",
+    "C",
+    "F",
+    "F",
+    "H",
+    "H",
+    "H",
+    "H"
+  ],
+  "isotope_numbers": [
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    2,
+    0,
+    0,
+    0
+  ],
+  "masses_amu": [
+    15.99491461957,
+    12.0,
+    15.99491461957,
+    12.0,
+    12.0,
+    18.99840316273,
+    18.99840316273,
+    2.01410177811,
+    1.00782503223,
+    1.00782503223,
+    1.00782503223
+  ],
+  "masses_amu_sha256": "d5b99e9e433297a859b9dc50b0edb76753d7a75ef5ff17957e4b0e1ad973b201"
+}

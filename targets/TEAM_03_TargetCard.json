@@ -3,7 +3,7 @@
   "course_id": "CHEM312",
   "term": "2027SP",
   "team_id": "TEAM_03",
-  "family": "Family_A_Formates (Paper B1)",
+  "family": "Family_A_Formates (Paper A)",
   "iupac_name": "2,2,2-trifluoroethyl formate",
   "monomer_guardrails": {
     "canonical_smiles": "O=COCC(F)(F)F",
@@ -130,16 +130,16 @@
       "W05",
       "W06",
       "W08",
-      "W09",
       "W12",
       "W15"
     ],
     "compute_trigger_weeks": {
       "W03": "M1 Monomer CREST/PySCF -> Tier-R1 S02-S06 Monomer Benchmark",
       "W07": "M2 Isotopologue + 12-Shard GVPT2 -> Tier-R1 S04/S05 VPT2 + EFG",
-      "W10": "M3 Track-B NAS rxn_export_v1 -> 2D DLPNO-CCSD(T1) CPS(6/7) PES",
-      "W11": "M3 1:1 VdW Dimer Counterpoise BSSE (H2O & CO2) + ATR Titration Diff -> 3D F12 PES",
-      "W13": "M4 SPCAT 8-18 GHz TTU Beamtime Prediction Dossier",
+      "W09": "M3 Pre-Launch: Workflow 06 Track-B NAS (stage=mlff -> stage=all DFT+PCM)",
+      "W10": "M3 Track-B NAS rxn_export_v1 + Initial VdW Titration & Workflow 07 SPCAT Preview -> 2D DLPNO-CCSD(T1) CPS(6/7) PES",
+      "W11": "M3 Workflow 04 1:1 VdW Dimer Counterpoise BSSE (H2O & CO2) + ATR Titration Diff -> 3D F12 PES",
+      "W13": "M4 Final SPCAT 8-18 GHz TTU Beamtime Prediction Dossier + Ampoule Manifest",
       "W14": "M4 Verified FactLedger & Zenodo/Zotero FAIR SI Archive Candidate"
     }
   }

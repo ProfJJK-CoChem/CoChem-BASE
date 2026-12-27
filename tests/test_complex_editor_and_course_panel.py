@@ -751,7 +751,7 @@ def test_missing_starter_xyz_clears_stale_team_editor_geometry(tmp_path: Path) -
     """Loading Team B without a starter .xyz MUST clear Team A's loaded editor geometry & disable export."""
     student_repo = _init_student_private_repo(
         tmp_path / "student_missing_starter_repo",
-        "https://github.com/bob-chem/chem312-private-lab.git",
+        "https://github.com/bob-chem/CoChem-BASE.git",
     )
     # Remove TEAM_05 starter .xyz and corrupt TEAM_03 starter .xyz with invalid UTF-8 ONLY inside
     # the temporary repo copy (never touch repo examples/student_inputs/)
@@ -890,7 +890,11 @@ def test_cochem_gui_one_step_course_panel_dossier_link_and_3d_editor_end_to_end(
     """Exercise the real CoChemGUI 1-step Course Dropdown, CHEM 312 Target Dossier Link,
     fail-closed security guards, T-01 state preservation, and 3D Complex Editor in a fresh child process."""
     student_repo = _init_student_private_repo(
-        tmp_path / "student_private_fork",
+        tmp_path / "student_public_fork",
+        "https://github.com/alice-chem/CoChem-BASE.git",
+    )
+    renamed_private_repo = _init_student_private_repo(
+        tmp_path / "student_renamed_private",
         "https://github.com/alice-chem/chem312-private-lab.git",
     )
     upstream_repo = _init_student_private_repo(
@@ -917,6 +921,7 @@ def test_cochem_gui_one_step_course_panel_dossier_link_and_3d_editor_end_to_end(
             str(student_repo),
             str(upstream_repo),
             str(art_dir),
+            str(renamed_private_repo),
         ],
         env=env,
         capture_output=True,
@@ -928,7 +933,12 @@ def test_cochem_gui_one_step_course_panel_dossier_link_and_3d_editor_end_to_end(
     assert completed.returncode == 0, completed.stdout + completed.stderr
 
 
-def _exercise_gui_t04_e2e(student_repo: Path, upstream_repo: Path, art_dir: Path) -> None:
+def _exercise_gui_t04_e2e(
+    student_repo: Path,
+    upstream_repo: Path,
+    art_dir: Path,
+    renamed_private_repo: Path,
+) -> None:
     from cochem_base import course_loader as cl
     from cochem_base.portal_binding import BINDING_RELATIVE_PATH, load_binding_file
     from ui.voila_layout.cochem_gui import CoChemGUI
@@ -1009,7 +1019,25 @@ def _exercise_gui_t04_e2e(student_repo: Path, upstream_repo: Path, art_dir: Path
     assert saved_binding["team_id"] == "TEAM_01"
     assert saved_binding["binding_uri"] == raw_t1_uri
     assert saved_binding["repo_owner"] == "alice-chem"
-    assert saved_binding["repo_name"] == "chem312-private-lab"
+    assert saved_binding["repo_name"] == "CoChem-BASE"
+    assert saved_binding["repo_visibility"] == "public"
+    assert saved_binding["is_template_clone"] is False
+
+    # Ruling 1a: Renamed private repo fails closed for CHEM312 while CHEM490 preserves private template
+    renamed_res = gui._load_target_dossier_link(portal_link, repo_root=renamed_private_repo)
+    assert renamed_res["ok"] is False
+    assert renamed_res["binding_written"] is False
+    assert renamed_res["error_code"] == "INVALID_GIT_ORIGIN"
+    assert not (renamed_private_repo / BINDING_RELATIVE_PATH).exists()
+
+    from cochem_base.portal_binding import parse_binding_uri, write_project_binding
+    chem490_binding = parse_binding_uri("cochem://bind/v1/2027SP/CHEM490/TEAM_01/SEAT_L/PRJ-R490/1234abcd")
+    write_project_binding(renamed_private_repo, chem490_binding)
+    saved_490 = load_binding_file(renamed_private_repo)
+    assert saved_490["course"] == "CHEM490"
+    assert saved_490["repo_name"] == "chem312-private-lab"
+    assert saved_490["repo_visibility"] == "private"
+    assert saved_490["is_template_clone"] is True
 
     saved_mode = cl.load_course_mode_state(artifact_dir=art_dir)
     assert saved_mode["is_course"] is True
@@ -1904,8 +1932,8 @@ def test_t04_deliverables_pure_lf_zero_mocks_and_examples_untouched() -> None:
 
 
 if __name__ == "__main__":
-    if len(sys.argv) == 5 and sys.argv[1] == "gui_t04_e2e":
-        _exercise_gui_t04_e2e(Path(sys.argv[2]), Path(sys.argv[3]), Path(sys.argv[4]))
+    if len(sys.argv) == 6 and sys.argv[1] == "gui_t04_e2e":
+        _exercise_gui_t04_e2e(Path(sys.argv[2]), Path(sys.argv[3]), Path(sys.argv[4]), Path(sys.argv[5]))
     elif len(sys.argv) == 3 and sys.argv[1] == "gui_cure_lockstep":
         _exercise_gui_cure_lockstep(Path(sys.argv[2]))
     elif len(sys.argv) == 4 and sys.argv[1] == "gui_early_return_policy":

@@ -167,7 +167,8 @@ jobs:
           from pathlib import Path
 
           sys.path.insert(0, "student")
-          import conformers, handoff
+          sys.path.insert(0, "scripts")
+          import conformers, handoff, nci_bsse_ops
 
           raw_xyz = os.environ["XYZ"].strip()
           examples_dir = Path("examples/student_inputs")
@@ -186,17 +187,34 @@ jobs:
           qa = int(os.environ["MONOMER_A_CHARGE"])
           qb = int(os.environ["MONOMER_B_CHARGE"])
           max_k = max(1, int(os.environ.get("MAX_REFINE_CONFORMERS", "3")))
+          raw_masses = os.environ.get("MASSES_JSON", "").strip()
+          masses_path = Path(raw_masses) if raw_masses else None
 
-          original = handoff.read_input(source, charge=charge, multiplicity=mult)
+          original, raw_syms, _ = nci_bsse_ops.read_dimer_xyz_normalized(
+              source, charge=charge, multiplicity=mult
+          )
           if not (1 <= na < len(original["symbols"])):
               raise ValueError(f"monomer_a_atoms ({na}) must be between 1 and {len(original['symbols']) - 1}")
           if qa + qb != charge:
               raise ValueError(f"monomer_a_charge ({qa}) + monomer_b_charge ({qb}) must equal total dimer charge ({charge})")
+          detected_partner = nci_bsse_ops.detect_partner_id(
+              original["symbols"][na:],
+              explicit_partner_id=os.environ.get("PARTNER_ID", "auto"),
+              symbols_a=original["symbols"][:na],
+              comment_hint=str(original.get("comment") or "") + " " + source.name,
+          )
+          loaded_masses = nci_bsse_ops.load_masses_amu_from_json(masses_path) if masses_path is not None else None
+          nci_bsse_ops.validate_nci_isotope_masses(
+              symbols=raw_syms,
+              partner_id=detected_partner,
+              masses_amu=loaded_masses,
+          )
           conformers.normalize_method_and_basis(os.environ["METHOD"], os.environ["BSSE_BASIS"])
           if os.environ.get("OPT_METHOD", "r2SCAN-D4").strip().lower() != "none":
               conformers.normalize_method_and_basis(os.environ["OPT_METHOD"], os.environ["OPT_BASIS"])
           print(
-              f"Preflight OK: {source.name} ({original['formula']}, A={na} atoms, B={len(original['symbols']) - na} atoms) -> "
+              f"Preflight OK: {source.name} ({original['formula']}, A={na} atoms, B={len(original['symbols']) - na} atoms, "
+              f"partner_id={detected_partner}, masses_json={raw_masses or 'none'}) -> "
               f"K={max_k} parallel conformers | opt={os.environ['OPT_METHOD']}/{os.environ['OPT_BASIS']} | "
               f"bsse={os.environ['METHOD']}/{os.environ['BSSE_BASIS']} (gas-only CP)"
           )
@@ -213,7 +231,10 @@ jobs:
           vdw_titration_diff.validate_bsse_solvation_gate("gas")
           source = conformers.input_file(os.environ["XYZ"].strip())
           na = int(os.environ["MONOMER_A_ATOMS"])
-          original = handoff.read_input(source, charge=int(os.environ["CHARGE"]), multiplicity=int(os.environ["MULTIPLICITY"]))
+          import nci_bsse_ops
+          original, _, _ = nci_bsse_ops.read_dimer_xyz_normalized(
+              source, charge=int(os.environ["CHARGE"]), multiplicity=int(os.environ["MULTIPLICITY"])
+          )
           vdw_titration_diff.validate_dimer_fragment_states(
               original["symbols"][:na], int(os.environ["MONOMER_A_CHARGE"]), int(os.environ["MONOMER_A_MULTIPLICITY"]),
               original["symbols"][na:], int(os.environ["MONOMER_B_CHARGE"]), int(os.environ["MONOMER_B_MULTIPLICITY"]),
@@ -321,6 +342,7 @@ jobs:
       XYZ: ${{ inputs.xyz }}
       MONOMER_A_ATOMS: ${{ inputs.monomer_a_atoms }}
       PARTNER_ID: ${{ needs.plan_crest_nci.outputs.partner_id }}
+      MASSES_JSON: ${{ inputs.masses_json }}
       OPT_METHOD: ${{ inputs.opt_method }}
       OPT_BASIS: ${{ inputs.opt_basis }}
       METHOD: ${{ inputs.method }}
@@ -377,6 +399,7 @@ jobs:
             echo "| Field | Value |"
             echo "| :--- | :--- |"
             echo "| \`xyz\` / \`partner_id\` | \`$XYZ\` / \`$PARTNER_ID\` |"
+            echo "| \`masses_json\` | \`${MASSES_JSON:-none}\` |"
             echo "| \`opt_method\` / \`opt_basis\` | \`$OPT_METHOD\` / \`$OPT_BASIS\` |"
             echo "| \`bsse_method\` / \`bsse_basis\` | \`$METHOD\` / \`$BSSE_BASIS\` |"
             if [ "$OPT_METHOD" = "none" ] || [ "$OPT_BASIS" = "def2-SVP" ] || [ "$BSSE_BASIS" = "def2-SVP" ] || [ "$BSSE_BASIS" = "def2-TZVP" ] || [ "$BSSE_BASIS" = "def2-TZVPP" ]; then

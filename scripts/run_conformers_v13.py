@@ -18,7 +18,9 @@ from __future__ import annotations
 
 import argparse
 import difflib
+import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import shutil
@@ -36,6 +38,224 @@ if str(SCRIPTS_DIR) not in sys.path:
 import conformer_dedup_ops  # noqa: E402
 import conformers  # noqa: E402
 import handoff  # noqa: E402
+
+DEUTERIUM_MASS_AMU = 2.01410177811
+
+
+def _compute_masses_sha256(masses_amu: Sequence[float]) -> str:
+    canonical = json.dumps([round(float(m), 9) for m in masses_amu], separators=(",", ":")).encode("utf-8")
+    return hashlib.sha256(canonical).hexdigest()
+
+
+def _element_atomic_number(symbol: str) -> int | None:
+    sym = str(symbol).strip().capitalize()
+    if sym == "D":
+        return 1
+    z_val = getattr(handoff, "V2_ALLOWED_ELEMENTS", {}).get(sym)
+    if z_val is not None:
+        return int(z_val)
+    try:
+        from rdkit import Chem  # type: ignore[import-not-found]
+
+        z_rd = int(Chem.GetPeriodicTable().GetAtomicNumber(sym))
+        return z_rd if z_rd > 0 else None
+    except Exception:
+        return None
+
+
+def _valid_mass_bounds_for_element(raw_symbol: str) -> tuple[float, float]:
+    """Return physical nuclear mass bounds (amu) for an atomic symbol using atomic number Z (pure stdlib)."""
+    sym = str(raw_symbol).strip().capitalize()
+    if sym == "D":
+        return (1.9, 2.1)
+    z_num = _element_atomic_number(sym)
+    if z_num is None:
+        raise ValueError(f"UNSUPPORTED_ELEMENT_SYMBOL: Cannot validate isotope mass bounds for symbol {raw_symbol!r}.")
+    if z_num == 1:
+        return (0.9, 3.2)
+    if z_num == 2:
+        return (2.8, 4.5)
+    if z_num == 3:
+        return (5.5, 8.5)
+    if z_num == 4:
+        return (8.5, 10.5)
+    if z_num == 5:
+        return (9.5, 12.0)
+    if z_num == 6:
+        return (11.5, 14.5)
+    if z_num == 7:
+        return (13.5, 15.5)
+    if z_num == 8:
+        return (15.5, 18.5)
+    if z_num == 9:
+        return (18.5, 19.5)
+    if z_num == 10:
+        return (19.5, 23.0)
+    if z_num == 11:
+        return (22.0, 24.0)
+    if z_num == 12:
+        return (23.5, 27.0)
+    if z_num == 13:
+        return (26.0, 28.0)
+    if z_num == 14:
+        return (27.5, 31.0)
+    if z_num == 15:
+        return (30.0, 32.5)
+    if z_num == 16:
+        return (31.5, 37.0)
+    if z_num == 17:
+        return (34.0, 38.0)
+    if z_num == 18:
+        return (35.5, 41.0)
+    if z_num == 19:
+        return (38.0, 42.0)
+    if z_num == 20:
+        return (39.5, 49.0)
+    return (1.8 * float(z_num), 2.75 * float(z_num) + 5.0)
+
+
+def validate_masses_against_xyz_elements(
+    raw_symbols: Sequence[str],
+    masses_amu: Sequence[float],
+    *,
+    source_label: str = "masses_json",
+    json_symbols: Sequence[str] | None = None,
+) -> list[float]:
+    """Fail-closed validation that per-atom `masses_amu` aligns with XYZ element order and literal `'D'` positions."""
+    n_atoms = len(raw_symbols)
+    masses_list = [float(m) for m in masses_amu]
+    if len(masses_list) != n_atoms:
+        raise ValueError(f"masses_amu length ({len(masses_list)}) != atom count ({n_atoms}) in {source_label}.")
+    if not all(math.isfinite(m) and m > 0.0 for m in masses_list):
+        raise ValueError(f"All masses_amu values in {source_label} must be finite and strictly positive.")
+
+    if json_symbols is not None:
+        if len(json_symbols) != n_atoms:
+            raise ValueError(
+                f"ELEMENT_ORDER_MISMATCH: symbols length ({len(json_symbols)}) != XYZ atom count ({n_atoms}) in {source_label}."
+            )
+        for idx, (xyz_s, js_s) in enumerate(zip(raw_symbols, json_symbols)):
+            norm_xyz = "H" if str(xyz_s).strip().capitalize() == "D" else str(xyz_s).strip().capitalize()
+            norm_js = "H" if str(js_s).strip().capitalize() == "D" else str(js_s).strip().capitalize()
+            if norm_xyz != norm_js:
+                raise ValueError(
+                    f"ELEMENT_ORDER_MISMATCH: Atom index {idx} is {xyz_s!r} in XYZ but {js_s!r} in {source_label}."
+                )
+
+    for idx, (raw_sym, m_val) in enumerate(zip(raw_symbols, masses_list)):
+        lo, hi = _valid_mass_bounds_for_element(raw_sym)
+        if not (lo <= m_val <= hi):
+            if str(raw_sym).strip().capitalize() == "D":
+                raise ValueError(
+                    f"DEUTERIUM_MASS_MISMATCH: Atom index {idx} has literal symbol 'D' in XYZ, "
+                    f"requiring deuterium mass in [{lo:.2f}, {hi:.2f}] u, got {m_val:.6f} u in {source_label}."
+                )
+            raise ValueError(
+                f"ELEMENT_MASS_MISMATCH: Atom index {idx} ({raw_sym}) has mass {m_val:.6f} u outside "
+                f"valid element bounds [{lo:.2f}, {hi:.2f}] u in {source_label} "
+                "(possible misordered or wrong-molecule isotope JSON)."
+            )
+    return masses_list
+
+
+def load_and_normalize_deuterium_xyz(
+    src_xyz: Path,
+    *,
+    charge: int,
+    multiplicity: int,
+    masses_json: Path | str | None = None,
+) -> tuple[dict[str, Any], str, list[float] | None, str | None, list[int]]:
+    """Read XYZ, map literal `'D'` -> `'H'` for RDKit/xTB/PySCF geometry, and preserve AME2020 masses.
+
+    Returns `(frame, normalized_xyz_text, masses_amu, masses_amu_sha256, deuterium_indices_0based)`.
+    If `masses_json` is omitted, auto-discovers a sibling `<stem>_isotopes.json` or derives exact
+    AME2020 masses whenever literal `'D'` symbols are present in `src_xyz`.
+    """
+    raw_lines = src_xyz.read_text(encoding="utf-8").splitlines()
+    if len(raw_lines) < 3:
+        raise ValueError(f"XYZ file {src_xyz.name} is too short.")
+    n_atoms = int(raw_lines[0].strip())
+    comment = raw_lines[1]
+    atom_lines = raw_lines[2 : 2 + n_atoms]
+    if len(atom_lines) != n_atoms:
+        raise ValueError(f"XYZ file {src_xyz.name} declared {n_atoms} atoms but has {len(atom_lines)} coordinate lines.")
+
+    raw_symbols: list[str] = []
+    norm_lines: list[str] = [str(n_atoms), comment]
+    deut_indices: list[int] = []
+    for idx, line in enumerate(atom_lines):
+        parts = line.split()
+        if len(parts) < 4:
+            raise ValueError(f"Malformed XYZ atom line {idx + 3} in {src_xyz.name}: {line!r}")
+        sym = parts[0].strip().capitalize()
+        raw_symbols.append(sym)
+        if sym == "D":
+            deut_indices.append(idx)
+            norm_sym = "H"
+        else:
+            norm_sym = sym
+        norm_lines.append(f"{norm_sym:<2s}  {parts[1]}  {parts[2]}  {parts[3]}")
+    normalized_xyz_text = "\n".join(norm_lines) + "\n"
+
+    frames = handoff.frames(normalized_xyz_text, charge=charge, multiplicity=multiplicity)
+    if not frames:
+        raise ValueError(f"Failed to parse normalized XYZ frame from {src_xyz.name}.")
+    frame = frames[0]
+
+    masses_path: Path | None = None
+    if masses_json is not None and str(masses_json).strip():
+        cand = Path(str(masses_json).strip())
+        if not cand.is_file():
+            cand_alt = REPO_ROOT / str(masses_json).strip()
+            cand = cand_alt if cand_alt.is_file() else cand
+        if not cand.is_file():
+            raise FileNotFoundError(f"Masses JSON file not found: {masses_json}")
+        masses_path = cand.resolve()
+    else:
+        sibling = src_xyz.resolve().with_name(f"{src_xyz.stem}_isotopes.json")
+        if sibling.is_file():
+            masses_path = sibling
+
+    masses_amu: list[float] | None = None
+    if masses_path is not None:
+        raw_m = json.loads(masses_path.read_text(encoding="utf-8"))
+        json_syms: list[str] | None = None
+        if isinstance(raw_m, list):
+            masses_raw = [float(x) for x in raw_m]
+        elif isinstance(raw_m, dict) and isinstance(raw_m.get("masses_amu"), list):
+            masses_raw = [float(x) for x in raw_m["masses_amu"]]
+            if isinstance(raw_m.get("symbols"), list):
+                json_syms = [str(s) for s in raw_m["symbols"]]
+        else:
+            raise ValueError(f"Masses JSON {masses_path.name} must be a list or contain 'masses_amu'.")
+        masses_amu = validate_masses_against_xyz_elements(
+            raw_symbols,
+            masses_raw,
+            source_label=masses_path.name,
+            json_symbols=json_syms,
+        )
+        deut_indices = sorted(
+            set(deut_indices) | {i for i, m in enumerate(masses_amu) if abs(m - DEUTERIUM_MASS_AMU) < 0.01}
+        )
+    elif deut_indices:
+        import build_student_xyz  # noqa: E402
+
+        masses_amu = validate_masses_against_xyz_elements(
+            raw_symbols,
+            [
+                float(
+                    build_student_xyz._resolve_monoisotopic_mass(
+                        "H" if sym == "D" else sym,
+                        2 if sym == "D" else 0,
+                    )
+                )
+                for sym in raw_symbols
+            ],
+            source_label=src_xyz.name,
+        )
+
+    masses_sha256 = _compute_masses_sha256(masses_amu) if masses_amu is not None else None
+    return frame, normalized_xyz_text, masses_amu, masses_sha256, deut_indices
 
 
 def _write_json_lf(path: Path, payload: Any) -> None:
@@ -80,7 +300,12 @@ def preflight_validate(args: argparse.Namespace) -> dict[str, Any]:
     src = resolve_input_with_fuzzy_suggestions(args.xyz)
     k_seeds = conformers.validate_crest_seeds(int(args.crest_seeds))
     conformers.validate_refinement_bounds(float(args.energy_window), int(args.max_refine))
-    frame = handoff.read_input(src, charge=int(args.charge), multiplicity=int(args.multiplicity))
+    frame, _, masses_amu, masses_sha256, deut_indices = load_and_normalize_deuterium_xyz(
+        src,
+        charge=int(args.charge),
+        multiplicity=int(args.multiplicity),
+        masses_json=getattr(args, "masses_json", None),
+    )
     method_spec, basis_label = conformers.normalize_method_and_basis(args.method, args.basis)
     pcm_v = conformers.normalize_pcm_variant(args.pcm_variant)
     return {
@@ -91,6 +316,10 @@ def preflight_validate(args: argparse.Namespace) -> dict[str, Any]:
         "n_atoms": int(frame["n_atoms"]),
         "charge": int(args.charge),
         "multiplicity": int(args.multiplicity),
+        "deuterium_count": len(deut_indices),
+        "deuterium_atom_indices_0based": deut_indices,
+        "masses_amu": masses_amu,
+        "masses_amu_sha256": masses_sha256,
         "crest_seeds": k_seeds,
         "method": method_spec["label"],
         "basis": basis_label,
@@ -130,8 +359,13 @@ def run_conformers_v13(args: argparse.Namespace) -> tuple[Path, Path, str, dict[
     rot_rel_tol = float(args.rot_const_rel_tol)
     run_freqs = bool(args.frequencies)
 
-    shutil.copyfile(src, bundle / "input.xyz")
-    original = handoff.read_input(src, charge=charge, multiplicity=mult)
+    original, norm_xyz_text, masses_amu, masses_sha256, deut_indices = load_and_normalize_deuterium_xyz(
+        src,
+        charge=charge,
+        multiplicity=mult,
+        masses_json=getattr(args, "masses_json", None),
+    )
+    (bundle / "input.xyz").write_text(norm_xyz_text, encoding="utf-8", newline="\n")
 
     print(
         f"[v13-conformers] Preflight OK: {src.name} ({original['formula']}, Q={charge}, M={mult}) "
@@ -172,6 +406,7 @@ def run_conformers_v13(args: argparse.Namespace) -> tuple[Path, Path, str, dict[
         raw_candidates,
         rot_const_rel_tol=rot_rel_tol,
         check_enantiomer_reflection=True,
+        masses_amu=masses_amu,
     )
     chao_jost = conformers.compute_chao_jost_coverage(
         dedup_xtb["seed_incidence_counts"],
@@ -239,7 +474,20 @@ def run_conformers_v13(args: argparse.Namespace) -> tuple[Path, Path, str, dict[
         ref_frame = handoff.read_input(cdir / "refined.xyz", charge=charge, multiplicity=mult)
         shutil.copyfile(cdir / "refined.xyz", isomers_dir / f"crest-{idx:03d}.xyz")
 
-        # Compute real dipole-derivative IR intensities when frequencies are enabled (UX-68)
+        # Always propagate explicit isotope masses into rotational constants (even when run_freqs=False)
+        if masses_amu is not None:
+            summary["rotational_constants_mhz"] = conformer_dedup_ops.compute_rotational_constants_mhz_from_masses(
+                ref_frame["symbols"],
+                ref_frame["coords"],
+                masses_amu,
+            )
+            summary["atomic_masses_amu"] = [float(m) for m in masses_amu]
+            summary["mass_convention"] = "explicit_isotope_masses_amu"
+            summary["isotope_masses_applied_to_physics"] = True
+        else:
+            summary["isotope_masses_applied_to_physics"] = False
+
+        # Compute real dipole-derivative IR intensities & isotope-mass-weighted harmonic/RRHO physics (UX-68)
         ir_intensities: list[float] | None = None
         ir_method: str | None = None
         freqs_list = summary.get("frequencies_cm1")
@@ -262,16 +510,43 @@ def run_conformers_v13(args: argparse.Namespace) -> tuple[Path, Path, str, dict[
                 pcm_variant=pcm_v,
             )
             mf_ir.kernel()
-            if mf_ir.converged:
-                ir_out = conformer_dedup_ops.compute_ir_intensities_km_mol(mol_ir, mf_ir)
+            if not mf_ir.converged:
+                if masses_amu is not None:
+                    raise RuntimeError(
+                        f"ISOTOPE_PHYSICS_SCF_UNCONVERGED: PySCF SCF did not converge on conformer {idx}; "
+                        "refusing to emit 1H harmonic/thermo/IR physics paired with explicit isotope masses_amu."
+                    )
+            else:
+                ir_out = conformer_dedup_ops.compute_ir_intensities_km_mol(
+                    mol_ir,
+                    mf_ir,
+                    masses_amu=masses_amu,
+                )
                 ir_intensities = ir_out["ir_intensities_km_mol"]
                 ir_method = ir_out["ir_intensity_method"]
                 summary["ir_intensities_km_mol"] = ir_intensities
                 summary["ir_intensity_method"] = ir_method
-                summary["ir_modes"] = [
-                    {"wavenumber_cm1": float(w), "intensity_km_mol": float(inten)}
-                    for w, inten in zip(freqs_list, ir_intensities)
-                ]
+                summary["ir_modes"] = ir_out["ir_modes"]
+                if masses_amu is not None:
+                    summary["frequencies_cm1"] = ir_out["frequencies_cm1"]
+                    summary["n_imaginary_modes"] = int(ir_out["n_imaginary_modes"])
+                    summary["n_imaginary"] = int(ir_out["n_imaginary"])
+                    summary["zpe_hartree"] = float(ir_out["zpe_hartree"])
+                    summary["e0_hartree"] = float(ir_out["e0_hartree"])
+                    summary["enthalpy_298_hartree"] = float(ir_out["enthalpy_298_hartree"])
+                    summary["entropy_298_hartree_per_k"] = float(ir_out["entropy_298_hartree_per_k"])
+                    summary["gibbs_298_hartree"] = float(ir_out["gibbs_298_hartree"])
+                    summary["g_298_hartree"] = float(ir_out["gibbs_298_hartree"])
+                    summary["delta_g_298_hartree"] = float(ir_out["gibbs_298_hartree"])
+                    summary["rotational_constants_mhz"] = ir_out["rotational_constants_mhz"]
+                    if ir_out.get("dipole_principal_axes_debye") is not None:
+                        summary["dipole_principal_axes_debye"] = ir_out["dipole_principal_axes_debye"]
+                    summary["atomic_masses_amu"] = list(ir_out["masses_amu"])
+                    summary["mass_convention"] = "explicit_isotope_masses_amu"
+                    summary["isotope_masses_applied_to_physics"] = True
+                else:
+                    summary.setdefault("enthalpy_298_hartree", float(ir_out["enthalpy_298_hartree"]))
+                    summary.setdefault("gibbs_298_hartree", float(ir_out["gibbs_298_hartree"]))
 
         rec: dict[str, Any] = {
             **summary,
@@ -286,7 +561,10 @@ def run_conformers_v13(args: argparse.Namespace) -> tuple[Path, Path, str, dict[
         per_conf_tuples.append((idx - 1, cdir, rec))
 
     # Post-DFT deduplication preserving chiral enantiomer degeneracy g=2 for C_1 conformers (UX-51)
-    post_dft = conformer_dedup_ops.deduplicate_conformers_post_dft(per_conf_records)
+    post_dft = conformer_dedup_ops.deduplicate_conformers_post_dft(
+        per_conf_records,
+        masses_amu=masses_amu,
+    )
     unique_dft_records = post_dft["unique_records"]
     boltzmann = conformer_dedup_ops.compute_boltzmann_ensemble_with_degeneracy(
         unique_dft_records,
@@ -313,6 +591,8 @@ def run_conformers_v13(args: argparse.Namespace) -> tuple[Path, Path, str, dict[
         "stage_b_dedup": {k: v for k, v in dedup_xtb.items() if k != "unique_conformers"},
         "chao_jost_coverage": chao_jost,
         "post_dft_dedup": {k: v for k, v in post_dft.items() if k != "unique_records"},
+        "isotope_masses_applied_to_physics": bool(masses_amu is not None),
+        "masses_amu_sha256": masses_sha256,
         "wave2_gpu_mlff_note": w2_note,
     }
     _write_json_lf(bundle / "crest_multiseed_summary.json", multiseed_doc)
@@ -334,6 +614,10 @@ def run_conformers_v13(args: argparse.Namespace) -> tuple[Path, Path, str, dict[
         "winner_selected": str(best_rec["selected_relpath"]),
         "boltzmann_energy_basis": boltzmann["boltzmann_energy_basis"],
         "degeneracy_weighted": True,
+        "deuterium_count": len(deut_indices),
+        "masses_amu": masses_amu,
+        "masses_amu_sha256": masses_sha256,
+        "isotope_masses_applied_to_physics": bool(masses_amu is not None),
         "post_dft_dedup_summary": {
             "input_count": post_dft["input_count"],
             "unique_count": post_dft["unique_count"],
@@ -357,8 +641,15 @@ def run_conformers_v13(args: argparse.Namespace) -> tuple[Path, Path, str, dict[
             "ir_intensity_method": best_rec.get("ir_intensity_method"),
             "ir_modes": best_rec.get("ir_modes"),
             "n_imaginary_modes": best_rec.get("n_imaginary_modes"),
+            "zpe_hartree": best_rec.get("zpe_hartree"),
+            "enthalpy_298_hartree": best_rec.get("enthalpy_298_hartree"),
+            "gibbs_298_hartree": best_rec.get("gibbs_298_hartree", best_rec.get("g_298_hartree")),
             "rotational_constants_mhz": best_rec.get("rotational_constants_mhz"),
             "dipole_principal_axes_debye": best_rec.get("dipole_principal_axes_debye"),
+            "deuterium_count": len(deut_indices),
+            "masses_amu": masses_amu,
+            "masses_amu_sha256": masses_sha256,
+            "isotope_masses_applied_to_physics": bool(best_rec.get("isotope_masses_applied_to_physics", False)),
         }
         _write_json_lf(bundle / "harmonic_ir.json", harmonic_ir_doc)
 
@@ -395,6 +686,10 @@ def run_conformers_v13(args: argparse.Namespace) -> tuple[Path, Path, str, dict[
             "chao_jost_status": chao_jost["status"],
             "rot_const_rel_tol": rot_rel_tol,
             "ir_intensities_computed": bool(best_rec.get("ir_intensities_km_mol")),
+            "deuterium_count": len(deut_indices),
+            "masses_amu": masses_amu,
+            "masses_amu_sha256": masses_sha256,
+            "isotope_masses_applied_to_physics": bool(masses_amu is not None),
             "wave2_gpu_mlff_note": w2_note,
             "wall_seconds": round(time.monotonic() - t0, 2),
         },
@@ -428,6 +723,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--energy-window", type=float, default=4.0)
     p.add_argument("--max-refine", type=int, default=5)
     p.add_argument("--rot-const-rel-tol", type=float, default=conformer_dedup_ops.DEFAULT_XTB_ROT_CONST_REL_TOL)
+    p.add_argument("--masses-json", type=Path, default=None, help="Optional per-atom AME2020 masses JSON (e.g. for d4-EC / DCOOR).")
     p.add_argument("--course-id", default="CHEM312")
     p.add_argument("--target-continuation", choices=("workstation", "colab_gpu"), default="workstation")
     p.add_argument("--cores", type=int, default=4)

@@ -26,7 +26,10 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 
-import numpy as np
+try:
+    import numpy as np
+except ImportError:  # pragma: no cover - stdlib-only preflight environments
+    np = None  # type: ignore[assignment]
 
 HARTREE_TO_KCAL_MOL = 627.5094740631
 HARTREE_TO_KJ_MOL = 2625.4996394799

@@ -4,9 +4,9 @@ on:
   workflow_dispatch:
     inputs:
       input_dir:
-        description: Reaction folder name or path under examples/student_inputs/
+        description: Reaction folder name or path under examples/student_inputs/ (default Team 1 neutral Q=0)
         required: true
-        default: examples/student_inputs/chem312_team4_rxn
+        default: examples/student_inputs/chem312_team1_nas_rxn
         type: string
       input_name:
         description: Output stem (auto derives from input_dir folder name)
@@ -180,7 +180,7 @@ jobs:
             'aimnet>=0.2.0' 'ase>=3.22.0' 'sella>=2.3.0'
           # Pinned to merged ProfJJK-CoChem/CoChem-KINETIC main SHA (v1.3 + Phase-C V-A6 PASS)
           "$py" -m pip install -c "$RUNNER_TEMP/cpu-constraints.txt" --extra-index-url https://download.pytorch.org/whl/cpu \
-            'git+https://github.com/ProfJJK-CoChem/CoChem-KINETIC.git@962270972895e8fa7c1d563b80bc74586223721a'
+            'git+https://github.com/ProfJJK-CoChem/CoChem-KINETIC.git@ba990cab70f7df27b472103ba539838468785ce7'
           "$py" -c 'import torch; assert torch.version.cuda is None'
           "$py" - <<'PY'
           from cochem_kinetic import rxn_profile
@@ -304,7 +304,7 @@ jobs:
           "$py" -m pip install --upgrade pip
           "$py" -m pip install 'pyscf==2.14.0' 'pyscf-dispersion>=1.0.0' 'numpy>=1.26' 'scipy>=1.11' 'ase>=3.22.0'
           # Pinned to merged ProfJJK-CoChem/CoChem-KINETIC main SHA (v1.3 + Phase-C V-A6 PASS)
-          "$py" -m pip install --no-deps 'git+https://github.com/ProfJJK-CoChem/CoChem-KINETIC.git@962270972895e8fa7c1d563b80bc74586223721a'
+          "$py" -m pip install --no-deps 'git+https://github.com/ProfJJK-CoChem/CoChem-KINETIC.git@ba990cab70f7df27b472103ba539838468785ce7'
       - name: Run PySCF DF-wB97M-V/PCM single-point shard for ${{ matrix.state_name }}
         run: |
           "$RUNNER_TEMP/kinetic_dft/bin/cochem-kinetic" rxn-profile \
@@ -378,7 +378,7 @@ jobs:
           "$py" -m pip install --upgrade pip
           "$py" -m pip install 'numpy>=1.26' 'scipy>=1.11' 'ase>=3.22.0' 'h5py>=3.10'
           # Pinned to merged ProfJJK-CoChem/CoChem-KINETIC main SHA (v1.3 + Phase-C V-A6 PASS)
-          "$py" -m pip install --no-deps 'git+https://github.com/ProfJJK-CoChem/CoChem-KINETIC.git@962270972895e8fa7c1d563b80bc74586223721a'
+          "$py" -m pip install --no-deps 'git+https://github.com/ProfJJK-CoChem/CoChem-KINETIC.git@ba990cab70f7df27b472103ba539838468785ce7'
           extra_flags=""
           if [ "$ALLOW_UNCONVERGED_DFT" = "true" ]; then
             extra_flags="--allow-unconverged-dft"
@@ -771,7 +771,7 @@ jobs:
                   or "PENDING"
               )
               method_label = f"AIMNet2 + {dft_reported}"
-              basis_label = os.environ["DFT_BASIS"]
+              basis_label = effective_dft_basis
               solv_label = "pcm"
               solvent_label = os.environ["SOLVENT_NAME"]
           elif run_stage in ("mlff", "all"):
@@ -796,8 +796,9 @@ jobs:
               "pathway_mode": pathway_mode,
               "input_mode": input_mode,
               "primary_ts_state": ts_state,
-              "dft_basis": os.environ["DFT_BASIS"],
-              "kinetic_revision": "962270972895e8fa7c1d563b80bc74586223721a",
+              "dft_basis": effective_dft_basis,
+              "requested_dft_basis": requested_dft_basis,
+              "kinetic_revision": "ba990cab70f7df27b472103ba539838468785ce7",
               "home_institution": "Cumberland University",
               "rxn_export_schema": "cochem.rxn-export/1",
               **traj_meta,

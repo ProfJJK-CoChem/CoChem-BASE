@@ -77,6 +77,11 @@ on:
         required: false
         default: '5'
         type: string
+      masses_json:
+        description: Optional path to per-atom AME2020 isotope masses JSON (e.g. for d4-EC / DCOOR)
+        required: false
+        default: ''
+        type: string
       course_id:
         description: Course ID (Cumberland University / Tennessee Tech University)
         required: true
@@ -110,6 +115,7 @@ jobs:
       RUN_FREQUENCIES: ${{ inputs.frequencies }}
       ENERGY_WINDOW_KCAL: ${{ inputs.energy_window_kcal }}
       MAX_REFINE: ${{ inputs.max_refine }}
+      MASSES_JSON: ${{ inputs.masses_json }}
       COURSE_ID: ${{ inputs.course_id }}
       TARGET_CONTINUATION: ${{ inputs.target_continuation }}
       OMP_NUM_THREADS: '4'
@@ -144,42 +150,36 @@ jobs:
             echo "| \`frequencies\` | \`$RUN_FREQUENCIES\` |"
             echo "| \`energy_window_kcal\` | \`$ENERGY_WINDOW_KCAL\` |"
             echo "| \`max_refine\` | \`$MAX_REFINE\` |"
+            echo "| \`masses_json\` | \`${MASSES_JSON:-none}\` |"
             echo "| \`course_id\` | \`$COURSE_ID\` |"
             echo "| \`target_continuation\` | \`$TARGET_CONTINUATION\` |"
             echo ""
           } >> "$GITHUB_STEP_SUMMARY"
-      - name: Preflight validate XYZ filename, multi-seed bounds, and PySCF method before engine install
+      - name: Preflight validate XYZ filename, multi-seed bounds, isotope masses, and PySCF method before engine install
         run: |
-          python - <<'PY'
-          import difflib, os, sys
-          from pathlib import Path
-
-          sys.path.insert(0, "student")
-          import conformers, handoff
-
-          raw_xyz = os.environ["XYZ"].strip()
-          examples_dir = Path("examples/student_inputs")
-          candidates = sorted(p.name for p in examples_dir.glob("*.xyz")) if examples_dir.is_dir() else []
-          try:
-              src = conformers.input_file(raw_xyz)
-          except Exception as exc:
-              suggestions = difflib.get_close_matches(Path(raw_xyz).name, candidates, n=5, cutoff=0.3)
-              hint = f" Did you mean: {', '.join(suggestions)}?" if suggestions else ""
-              avail = f" Available files in examples/student_inputs/: {', '.join(candidates)}" if candidates else ""
-              raise FileNotFoundError(f"XYZ input {raw_xyz!r} not found.{hint}{avail}") from exc
-
-          charge = int(os.environ["CHARGE"])
-          mult = int(os.environ["MULTIPLICITY"])
-          k_seeds = conformers.validate_crest_seeds(int(os.environ["CREST_SEEDS"]))
-          frame = handoff.read_input(src, charge=charge, multiplicity=mult)
-          conformers.normalize_method_and_basis(os.environ["METHOD"], os.environ["BASIS"])
-          pcm_v = conformers.normalize_pcm_variant(os.environ.get("PCM_VARIANT", "C-PCM"))
-          print(
-              f"Validated {src.name} ({frame['formula']}, Q={charge}, mult={mult}) -> "
-              f"K={k_seeds} CREST seeds + direct {os.environ['METHOD']}/{os.environ['BASIS']} "
-              f"(solvation={os.environ['SOLVATION']}, PCM={pcm_v}, frequencies={os.environ['RUN_FREQUENCIES']})"
-          )
-          PY
+          mass_args=()
+          if [ -n "${MASSES_JSON:-}" ]; then
+            mass_args=(--masses-json "$MASSES_JSON")
+          fi
+          freq_flag=""
+          if [ "$RUN_FREQUENCIES" = "true" ]; then
+            freq_flag="--frequencies"
+          fi
+          python scripts/run_conformers_v13.py \
+            "$XYZ" \
+            --charge "$CHARGE" \
+            --multiplicity "$MULTIPLICITY" \
+            --crest-seeds "$CREST_SEEDS" \
+            --method "$METHOD" \
+            --basis "$BASIS" \
+            --solvation "$SOLVATION" \
+            --solvent-name "$SOLVENT_NAME" \
+            --pcm-variant "$PCM_VARIANT" \
+            --energy-window "$ENERGY_WINDOW_KCAL" \
+            --max-refine "$MAX_REFINE" \
+            $freq_flag \
+            "${mass_args[@]}" \
+            --preflight-only
       - name: Install pinned native CREST 3.0.2 and xTB
         run: |
           python scripts/install_free_engines.py --engines crest xtb --root "$RUNNER_TEMP/free" --output "$RUNNER_TEMP/free/engines.json"
@@ -197,6 +197,10 @@ jobs:
           if [ "$RUN_FREQUENCIES" = "true" ]; then
             freq_flag="--frequencies"
           fi
+          mass_args=()
+          if [ -n "${MASSES_JSON:-}" ]; then
+            mass_args=(--masses-json "$MASSES_JSON")
+          fi
           "$RUNNER_TEMP/chem/bin/python" scripts/run_conformers_v13.py \
             "$XYZ" "$RUNNER_TEMP/student-calc" "$RUNNER_TEMP/handoff" \
             --charge "$CHARGE" \
@@ -213,6 +217,7 @@ jobs:
             --cores 4 \
             --energy-window "$ENERGY_WINDOW_KCAL" \
             --max-refine "$MAX_REFINE" \
+            "${mass_args[@]}" \
             $freq_flag
       - name: Verify sealed cochem.student-handoff/2 archive with pure stdlib CLI
         run: |

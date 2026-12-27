@@ -2,7 +2,7 @@
 """One-command student CLI to bind a personal CoChem-BASE repository to the course portal.
 
 Usage:
-    python scripts/cochem_portal_link.py bind "<URI or #cureBind= link>" [--repo-root .] [--github-user <user>] [--repo-visibility private|public] [--fork] [--course COURSE] [--allow-upstream] [--json]
+    python scripts/cochem_portal_link.py bind "<URI or #cureBind= link>" [--repo-root .] [--github-user <user>] [--repo-visibility private|public] [--fork | --template-clone] [--course COURSE] [--allow-upstream] [--json]
     python scripts/cochem_portal_link.py status [--repo-root .] [--json]
     python scripts/cochem_portal_link.py verify [--repo-root .] [--allow-upstream] [--hmac-secret-env VAR] [--json]
     python scripts/cochem_portal_link.py target-card [--repo-root .] [--team-id TEAM_XX] [--json]
@@ -24,6 +24,7 @@ if str(_SRC_DIR) not in sys.path:
 from cochem_base.course_loader import normalize_course_selection
 from cochem_base.portal_binding import (
     PortalBindingError,
+    course_repo_policy,
     load_and_verify_binding,
     load_binding_file,
     parse_binding_uri,
@@ -76,26 +77,38 @@ def _cmd_bind(args: argparse.Namespace) -> int:
                 f"Course option {args.course!r} (normalized: {normalized_course!r}) "
                 f"does not match binding URI course {binding.course!r} (normalized: {binding_course_norm!r})."
             )
+    is_template_clone: bool | None = None
+    if args.fork:
+        is_template_clone = False
+    elif args.template_clone:
+        is_template_clone = True
     path = write_project_binding(
         args.repo_root,
         binding,
         github_username=args.github_user,
         allow_upstream=args.allow_upstream,
         repo_visibility=args.repo_visibility,
-        is_template_clone=not bool(args.fork),
+        is_template_clone=is_template_clone,
     )
     saved = load_binding_file(args.repo_root)
+    policy = course_repo_policy(str(saved["course"]))
     if args.json:
-        payload: dict[str, Any] = {"ok": True, "binding_path": str(path), "binding": saved}
+        payload: dict[str, Any] = {
+            "ok": True,
+            "binding_path": str(path),
+            "binding": saved,
+            "repo_policy": policy.to_dict(),
+        }
         if normalized_course is not None:
             payload["course_selection"] = normalized_course
         _emit_json(payload)
         return 0
+    vis = saved.get("repo_visibility", policy.default_visibility)
     _safe_print("Your CoChem-BASE repository is now linked to your course assignment!")
     _safe_print(f"  Term / Course : {saved['term']} / {saved['course']}")
     _safe_print(f"  Team / Seat   : {saved['team_id']} / {saved['seat_code']} (engine seat: {saved['canonical_seat_code']})")
     _safe_print(f"  Project Code  : {saved['project_code']}")
-    _safe_print(f"  GitHub Repo   : {saved['fork_url']} ({saved.get('repo_visibility', 'private')})")
+    _safe_print(f"  GitHub Repo   : {saved['fork_url']} ({vis})")
     if saved.get("target_name"):
         formula = f" ({saved['target_formula']})" if saved.get("target_formula") else ""
         _safe_print(f"  Target        : {saved['target_name']}{formula}")
@@ -108,14 +121,16 @@ def _cmd_bind(args: argparse.Namespace) -> int:
 
 def _cmd_status(args: argparse.Namespace) -> int:
     saved = load_binding_file(args.repo_root)
+    policy = course_repo_policy(str(saved["course"]))
     if args.json:
-        _emit_json({"ok": True, "linked": True, "binding": saved})
+        _emit_json({"ok": True, "linked": True, "binding": saved, "repo_policy": policy.to_dict()})
         return 0
+    vis = saved.get("repo_visibility", policy.default_visibility)
     _safe_print("Portal Link Status: LINKED")
     _safe_print(f"  Term / Course : {saved['term']} / {saved['course']}")
     _safe_print(f"  Team / Seat   : {saved['team_id']} / {saved['seat_code']} (engine seat: {saved['canonical_seat_code']})")
     _safe_print(f"  Project Code  : {saved['project_code']}")
-    _safe_print(f"  GitHub Repo   : {saved['fork_url']} ({saved.get('repo_visibility', 'private')})")
+    _safe_print(f"  GitHub Repo   : {saved['fork_url']} ({vis})")
     _safe_print(f"  Target Card   : {saved['target_card_path']}")
     if saved.get("dossier_path"):
         _safe_print(f"  Dossier       : {saved['dossier_path']}")
@@ -146,6 +161,7 @@ def _cmd_verify(args: argparse.Namespace) -> int:
             "hmac_verified": result["hmac_verified"],
             "git_origin": result["git_origin"],
             "binding": saved,
+            "repo_policy": result["repo_policy"],
             "target_card": {
                 key: value
                 for key, value in result["target_card"].items()
@@ -235,13 +251,22 @@ def build_parser() -> argparse.ArgumentParser:
     bind_parser.add_argument(
         "--repo-visibility",
         choices=("private", "public"),
-        default="private",
-        help="Repository visibility (default: private)",
+        default=None,
+        help=(
+            "Repository visibility (defaults by course: 'public' for CHEM312/CHEM312L "
+            "Personal Public Fork; 'private' for CHEM490 Private Template)"
+        ),
     )
-    bind_parser.add_argument(
+    topology_group = bind_parser.add_mutually_exclusive_group()
+    topology_group.add_argument(
         "--fork",
         action="store_true",
-        help="Mark repository as a fork instead of a private template clone",
+        help="Mark repository as a personal fork (default and required for CHEM312/CHEM312L)",
+    )
+    topology_group.add_argument(
+        "--template-clone",
+        action="store_true",
+        help="Mark repository as a private template clone (default for CHEM490; rejected for CHEM312/CHEM312L)",
     )
     bind_parser.add_argument(
         "--course",

@@ -226,6 +226,38 @@ def _resolve_input_xyz(xyz_arg: str) -> Path:
     raise FileNotFoundError(f"Dimer XYZ input not found: {xyz_arg!r}.{hint}")
 
 
+def read_dimer_xyz_normalized(
+    src: Path,
+    *,
+    charge: int,
+    multiplicity: int,
+) -> tuple[dict[str, Any], list[str], str]:
+    """Read dimer XYZ mapping literal `'D'` -> `'H'` for RDKit/xTB/CREST/PySCF while returning raw symbols."""
+    raw_lines = src.read_text(encoding="utf-8").splitlines()
+    if len(raw_lines) < 3:
+        raise ValueError(f"XYZ file {src.name} is too short.")
+    n_atoms = int(raw_lines[0].strip())
+    comment = raw_lines[1]
+    atom_lines = raw_lines[2 : 2 + n_atoms]
+    if len(atom_lines) != n_atoms:
+        raise ValueError(f"XYZ file {src.name} declared {n_atoms} atoms but has {len(atom_lines)} lines.")
+    raw_syms: list[str] = []
+    norm_lines: list[str] = [str(n_atoms), comment]
+    for idx, line in enumerate(atom_lines):
+        parts = line.split()
+        if len(parts) < 4:
+            raise ValueError(f"Malformed XYZ atom line {idx + 3} in {src.name}: {line!r}")
+        sym = parts[0].strip().capitalize()
+        raw_syms.append(sym)
+        norm_sym = "H" if sym == "D" else sym
+        norm_lines.append(f"{norm_sym:<2s}  {parts[1]}  {parts[2]}  {parts[3]}")
+    norm_text = "\n".join(norm_lines) + "\n"
+    frames = handoff.frames(norm_text, charge=int(charge), multiplicity=int(multiplicity))
+    if not frames:
+        raise ValueError(f"Failed to parse dimer XYZ frame from {src.name}.")
+    return frames[0], raw_syms, norm_text
+
+
 def plan_crest_nci(
     *,
     xyz: str,
@@ -249,7 +281,9 @@ def plan_crest_nci(
 ) -> dict[str, Any]:
     """Validate dimer stoichiometry/spin parity, detect `partner_id`, enforce isotope masses, and run CREST `--nci` planning."""
     src = _resolve_input_xyz(xyz)
-    original = handoff.read_input(src, charge=int(charge), multiplicity=int(multiplicity))
+    original, raw_syms, norm_xyz_text = read_dimer_xyz_normalized(
+        src, charge=int(charge), multiplicity=int(multiplicity)
+    )
     n_total = len(original["symbols"])
     na = int(monomer_a_atoms)
     if not (1 <= na < n_total):
@@ -279,7 +313,7 @@ def plan_crest_nci(
         load_masses_amu_from_json(masses_json) if masses_json is not None else None
     )
     validated_masses, masses_sha256 = validate_nci_isotope_masses(
-        symbols=original["symbols"],
+        symbols=raw_syms,
         partner_id=detected_partner,
         deuterium_count=int(deuterium_count),
         masses_amu=resolved_masses_raw,
@@ -313,8 +347,8 @@ def plan_crest_nci(
     native = work / "native"
     native.mkdir(parents=True, exist_ok=True)
     out.mkdir(parents=True, exist_ok=True)
-    shutil.copyfile(src, native / "input.xyz")
-    shutil.copyfile(src, out / "input.xyz")
+    (native / "input.xyz").write_text(norm_xyz_text, encoding="utf-8", newline="\n")
+    (out / "input.xyz").write_text(norm_xyz_text, encoding="utf-8", newline="\n")
 
     from verify_free_engines import execute  # noqa: E402
 

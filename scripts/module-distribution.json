@@ -21,7 +21,7 @@
     },
     "cure": {
       "repository": "ProfJJK-CoChem/CoChem-CURE",
-      "revision": "b6e7770a804eabfc25caf2f303815394e3774ab0",
+      "revision": "12e121c82eafc025f7be69f9c29199c49292f039",
       "distribution": "cochem-cure",
       "adapter": "cure_provider",
       "entry_point": "cochem_cure.provider:cure_provider",
@@ -71,7 +71,7 @@
     },
     "kinetic": {
       "repository": "ProfJJK-CoChem/CoChem-KINETIC",
-      "revision": "962270972895e8fa7c1d563b80bc74586223721a",
+      "revision": "ba990cab70f7df27b472103ba539838468785ce7",
       "distribution": "cochem-kinetic",
       "adapter": "kinetic_provider",
       "entry_point": "cochem_kinetic.provider:kinetic_provider",
@@ -106,7 +106,7 @@
     },
     "mage": {
       "repository": "ProfJJK-CoChem/CoChem-MAGE",
-      "revision": "3e3cee33f6242d02f5a44854a3c55c130e6fa06a",
+      "revision": "456621bf2932b57893658c627259174e8a566097",
       "distribution": "cochem-mage",
       "adapter": null,
       "adapter_requirements": [],

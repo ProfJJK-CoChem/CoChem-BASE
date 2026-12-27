@@ -2,12 +2,7 @@
 
 [![License](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
 
-CoChem helps you study molecular shapes, energies, vibrational spectra, and
-rotational spectroscopy using open quantum chemistry calculations. **CoChem-BASE
-is the one repository you start with.** Its browser interface (**GitHub Codespaces**)
-and **GitHub Actions** workflows prepare `PySCF 2.14.0`, `xTB`, `CREST 3.0.2`,
-`AIMNet2`, `TOPOS`, `BENCH`, `TORQ`, `GEOM`, `SCRIBE`, and `SPCAT`/`SPFIT`
-without any local installation.
+You can use CoChem to study molecular shapes, energies, vibrational spectra, and rotational spectroscopy through open quantum chemistry calculations. **CoChem-BASE is the one repository you start with.** There is no need for local installation. The browser interface (**GitHub Codespaces**) and **GitHub Actions** workflows prepare `PySCF 2.14.0`, `xTB`, `CREST 3.0.2`, `AIMNet2`, `TOPOS`, `BENCH`, `TORQ`, `GEOM`, `SCRIBE`, and `SPCAT`/`SPFIT` for you.
 
 ---
 
@@ -18,7 +13,7 @@ without any local installation.
 | **CHEM 312L Organic Chemistry II Lab (Cumberland University)** | Click **Fork** near the top right | Keep visibility **Public** · Keep name **`CoChem-BASE`** *(gives unlimited free GitHub Actions minutes; required by M1 Rubric C4)* | **[`student/CHEM312L_STEP_BY_STEP_GUIDE.md`](student/CHEM312L_STEP_BY_STEP_GUIDE.md)** |
 | **CHEM 490 Directed Research (Cumberland University)** | Click **Use this template → Create a new repository** | **Private** · Name `CoChem-[target-molecule]` | **[`student/CHEM490_STEP_BY_STEP_GUIDE.md`](student/CHEM490_STEP_BY_STEP_GUIDE.md)** |
 
-> **Course Rule (CHEM 312L & CHEM 490):** **Students do NOT install local Python/WSL, do NOT use Google Colab directly, Classroom50, or personal ORCA Forum licenses, and never enter API tokens.** Open-source engines (`PySCF 2.14.0`, `xTB`, `CREST 3.0.2`, `AIMNet2`, `TOPOS`, `BENCH`, `TORQ`, `GEOM`, `SCRIBE`, `spfit`/`spcat`, plus optional `CoChem-SPYFY`) run in your **GitHub Codespace** and **GitHub Actions** using validated **Method Matrix v4** defaults (`B3LYP-D3BJ`, `r2SCAN-D4`, `wB97M-V`, `wB97X-V`; Guard G7 blocks VV10 + D3/D4 double-counting). Optional `ORCA 7.0.0 (CUDA 13)` / canonical `CCSD`/`CCSD(T)` / `VPT2` jobs (`DLPNO-CCSD(T)` is banned on VdW conformers/surfaces under Pipeline 6.0.0 EXIT 408; Ruling 3b permits `DLPNO-CCSD(T1) TightPNO/2026 + CPS(6/7)` strictly on 20-40 atom Track-B covalent NAS surfaces) are run by Dr. Klaassen on Cumberland University's department research computers via the Student ↔ Professor Handoff. `CoChem-ORACLE` is the zero-LLM Student Data Auditing Model.
+> **Course Rule (CHEM 312L & CHEM 490):** **Students do NOT install local Python/WSL, do NOT use Google Colab directly, Classroom50, or personal ORCA Forum licenses, and never enter API tokens.** Open-source engines (`PySCF 2.14.0`, `xTB`, `CREST 3.0.2`, `TOPOS`, `BENCH`, `TORQ`, `GEOM`, `SCRIBE`, `spfit`/`spcat`, plus optional `CoChem-SPYFY`) run in your **GitHub Codespace** (`2-core` default) and **GitHub Actions** using validated defaults (`r2SCAN-D4`, `B3LYP-D3BJ`, `wB97M-V`, `wB97X-V`; Guard G7 blocks VV10 + D3/D4 double-counting). Optional `ORCA 7.0.0 (CUDA 13)` / canonical `CCSD(T)-F12/RI` / `revDSD-PBEP86-D4/2021` / `VPT2` benchmarks (`DLPNO-CCSD(T)` is strictly banned on noncovalent van der Waals complexes; scoped `DLPNO-CCSD(T1) TightPNO/2026 + CPS(6/7)` applies only to covalent Week-10 nucleophilic acyl substitution surfaces) are run by Dr. Klaassen on Cumberland University's department research computers via the Student ↔ Professor Handoff. `CoChem-ORACLE` is the zero-LLM Student Data Auditing Model.
 
 ---
 
@@ -78,41 +73,31 @@ cleanly on CPU.
 Open **Explain…** beside a setting, or **Scientific terms** in the sidebar,
 whenever a word is unfamiliar. You can read the help without losing your draft.
 
-**Save your work:** keep your original input files on your own computer and
-use **Download calculation bundle** after retrieving a result. Follow the guide's
-[save and submit steps](.docs/GET_STARTED.md#9-save-and-submit-your-work), then
-[stop your Codespace](.docs/GET_STARTED.md#10-stop-and-reopen-your-workspace)
-when finished.
+Do not lose your progress. Keep your original input files on your own computer. After a calculation has been run and you get the result, use Download calculation bundle. Follow the guide's [save and submit steps](.docs/GET_STARTED.md#9-save-and-submit-your-work), then [stop your Codespace](.docs/GET_STARTED.md#10-stop-and-reopen-your-workspace) when finished.
 
 ---
 
-## Public-Fork CURE Route (`XYZ -> CREST -> MLFF -> CPU PySCF`)
+## Public-Fork CURE Route (4-Fork Team Protocol: `XYZ -> Multi-Seed CREST 3.0.2 -> Direct CPU PySCF`)
 
-**Cumberland University** (`CHEM 312 / 312L` Organic Chemistry II Lab) partnering
-with **Tennessee Tech University** (external CP-FTMW microwave spectroscopy
-collaborator) supports an open-engine public-fork CURE route covering
-`H, B, C, N, O, F, Si, P, S, Cl, Br`, charges `-2..+2`, multiplicities `1..3`, up
-to 64 atoms, and 256 conformer/trajectory frames. (Separate private/template
-research projects for CHEM 490 also support optional ORCA 7.0.0 (CUDA 13), CFOUR, SPFIT,
-and SPCAT workflows via the Student ↔ Professor Handoff.)
+In this CHEM 312 / 312L Organic Chemistry II Lab at Cumberland University, we work alongside Tennessee Tech University, our external CP-FTMW microwave spectroscopy collaborator. We use an open-engine 4-Fork public CURE route. This method covers H, B, C, N, O, F, Si, P, S, Cl, Br, charges -2..+2, and multiplicities 1..3. You can model up to 64 atoms and 256 conformer/trajectory frames. For students working on separate private/template research projects for CHEM 490, we also provide access to ORCA 7.0.0 (CUDA 13), CFOUR, SPFIT, and SPCAT workflows through the Student ↔ Professor Handoff.
 
 ### How to Submit to Your Professor (Plain-English Organic Chemistry 2 Handoff)
 
-- **What you submit to your professor:** Upload your Milestone PDF (with your clickable public-fork GitHub Actions Run URL, Commit SHA, `FactLedger` SHA-256, and `AI_Usage_Log.md`) to your **Canvas assignment**. For calculation bundles, your team's **Project Lead (`Seat L`)** runs `python scripts/lead_preflight_signoff.py` and uploads your verified zero-PII `cochem.student-handoff/2` `.zip` + `.zip.sha256` bundle by **Friday 17:00 CT** to your **Seat-L Linked Weekly Google Drive Folder (`TEAM_0X/W01..W15`)**.
-- **What CoChem Pipeline 6.0.0 + your professor does with it (in Organic Chemistry 2 terms):** Verifies your SHA-256 hashes (with `CoChem-ORACLE` zero-LLM Student Data Auditing Model checks), grades your rubric, and runs high-precision `ORCA 7.0.0 (CUDA 13)` coupled-cluster calculations on Cumberland's department and cloud research compute using your verified 3D structures (Track-A gas-phase FTMW VdW surfaces use canonical `CCSD(T)-F12/RI`, where `DLPNO-CCSD(T)` is strictly banned under Pipeline 6.0.0 EXIT 408; Track-B 20–40 atom covalent Week-10 NAS surfaces use Ruling `3b` `DLPNO-CCSD(T1)/TightPNO/2026 + CPS(6/7) + SMD`).
+- **What you submit to your professor:** Upload your Milestone PDF (with your clickable public-fork GitHub Actions Run URL, Commit SHA, `FactLedger` SHA-256, and `AI_Usage_Log.md`) to your **Canvas assignment**. Teammate cross-fork PRs & `staging/` files are due **Friday 5:00 PM CT** (automated reminder **Friday 8:00 PM CT**). Your team's **Project Lead (`Seat L`)** merges cross-fork PRs strictly with **Create a merge commit**, runs `python scripts/lead_preflight_signoff.py --team-forks`, and promotes your verified zero-PII `cochem.student-handoff/2` `.zip` + `.zip.sha256` bundle (`staging/` → `checked/`) by **Saturday 11:59 PM CT** (`→ Sunday 6:00 AM CT` sweep) in your **Seat-L Linked Weekly Google Drive Folder (`TEAM_0X/W01..W15`)**.
+- **What CoChem Pipeline 6.0.0 + your professor does with it (in Organic Chemistry 2 terms):** Verifies your SHA-256 hashes (with `CoChem-ORACLE` zero-LLM Student Data Auditing Model checks), grades your rubric, and runs high-precision `ORCA 7.0.0 (CUDA 13)` coupled-cluster calculations on Cumberland's department research compute using your verified 3D structures on compute-trigger weeks (`W03, W07, W09, W10, W11, W13, W14`): Track-A gas-phase FTMW VdW surfaces use canonical `CCSD(T)-F12/RI` (`DLPNO-CCSD(T)` is strictly banned on noncovalent van der Waals complexes), while Track-B covalent Week-10 NAS surfaces use scoped `DLPNO-CCSD(T1)/TightPNO/2026 + CPS(6/7) + SMD`.
 - **What your professor hands back to you:** Graded Canvas rubric feedback, your `CoChem-ORACLE` verified return package in **Seat-L Linked Weekly Google Drive Folder (`TEAM_0X/W01..W15`)**, the unblinded Week 12 research-grade reference key (so you can compare your DFT energies, carbonyl shifts, and barriers against high-accuracy theory), and the Tennessee Tech University CP-FTMW spectroscopy collaborator's experimental rotational comparison for your M3/M4 report and poster.
 
 ### Course Workflows & Codespace CLI Tools
 
 1. **Full CHEM 312L Walkthrough:** Read **[`student/CHEM312L_STEP_BY_STEP_GUIDE.md`](student/CHEM312L_STEP_BY_STEP_GUIDE.md)** for click-by-click `.xyz` upload instructions, exact `workflow_dispatch` inputs, and copy-pasteable Codespace CLI commands.
-2. **Manual GitHub Actions Workflows (`workflow_dispatch` only — zero automatic `push:` or `schedule:` triggers, 4-thread Method Matrix v4 defaults):**
+2. **Manual GitHub Actions Workflows (`workflow_dispatch` only — zero automatic `push:` or `schedule:` triggers, 4-thread CPU defaults):**
    - **[Day-1 Optional Setup Check](.github/workflows/student_project_setup.yml):** Private-track setup diagnostic (skipped on public forks; CHEM 312L Day-1 smoke test uses `student_conformers.yml` with `ethanol.xyz`).
-   - **[Student conformers](.github/workflows/student_conformers.yml):** M1 multi-conformer `XYZ -> CREST 3.0.2 -> charge-aware AIMNet2 / MACE -> CPU PySCF` (`B3LYP-D3BJ`, `r2SCAN-D4`, `wB97M-V`, `wB97X-V`, `RHF`) with `frequencies: true`, saddle-excluded Boltzmann weighting (`298.15 K` / `2.0 K`), $A_e/B_e/C_e$, and dipole.
-   - **[CHEM 312 NCI Dimer & BSSE](.github/workflows/04_crest_nci_dimer_bsse.yml):** M3 `CREST --nci` + `r2SCAN-D4` dimer optimization + `wB97M-V` 3-leg Boys–Bernardi counterpoise BSSE (`xyz`, `monomer_a_atoms`).
-   - **[CHEM 312 6-Shard GVPT2](.github/workflows/05_gvpt2_6shard_anharmonic.yml):** M3 6-shard Barone GVPT2 anharmonic IR (`B3LYP-D3BJ` / `r2SCAN-D4`, `300 min/shard`, `4` threads) + Mills/Barone $\Delta B_{\text{vib}}$, $A_0/B_0/C_0$, and Watson A/S quartic distortion.
-   - **[CHEM 312 Reaction Profile](.github/workflows/06_aimnet2_neb_pyscf_rxn_profile.yml):** Week 10 NAS reaction profile (M3 draft → M4 synthesis) via charge-aware `AIMNet2` CI-NEB + Sella TS + IRC + PySCF `DF-wB97M-V/def2-TZVPP` (VV10, Guard G7) + PCM.
-   - **[CHEM 312 SPCAT 8–18 GHz](.github/workflows/07_spcat_8_18ghz_prediction.yml):** M4 8–18 GHz CP-FTMW prediction at `T_rot = 2.0 K` with exact quantum asymmetric-top $Q_{\text{rot}}(T)$.
-3. **Codespace Analysis Scripts (`scripts/`):** `scripts/kk_atr_correct.py` (M2 `0.5 cm^-1` diamond ATR Kramers–Kronig), `scripts/fermi_deperturb.py` (M3 Fermi dyad), `scripts/vdw_titration_diff.py` (M3 1:1 complexation & BSSE), `scripts/gvpt2_shard_runner.py` (M3 6-shard GVPT2), `scripts/kraitchman_rs.py` (M4 Kraitchman $|r_s|$ coordinates), and `scripts/fact_ledger.py` (M4 L1–L3 SHA-256 `FactLedger`).
+   - **[Student conformers](.github/workflows/student_conformers.yml):** M1 multi-seed randomized `CREST 3.0.2` (`crest_seeds=4`, zero CPU PyTorch/MLFF) -> reflection-safe Hungarian dedup -> direct CPU `PySCF` (`r2SCAN-D4/def2-TZVP` default, `def2-SVP` smoke; optional `B3LYP-D3BJ`, `wB97M-V`, `wB97X-V`, `RHF`) with `frequencies: true`, IR intensities, exact monoisotopic masses (`masses_json` supported for `d4-EC`/`DCOOR`), saddle-excluded ZPE/$\Delta G$ Boltzmann weighting (`298.15 K` / `2.0 K`), $A_e/B_e/C_e$, and dipole.
+   - **[CHEM 312 NCI Dimer & BSSE](.github/workflows/04_crest_nci_dimer_bsse.yml):** M3 parallel `K=3` `CREST --nci` + `r2SCAN-D4/def2-TZVP` dimer optimization + gas-only `wB97M-V/def2-TZVPD` 5-leg Boys–Bernardi counterpoise BSSE + monomer deformation (`xyz`, `monomer_a_atoms`, `partner_id` for `H2O`, `CO2`, `D2O`, `EC_EMC_heterodimer`, `EC_homodimer`, and `masses_json`).
+   - **[CHEM 312 12-Shard GVPT2](.github/workflows/05_gvpt2_6shard_anharmonic.yml):** M3 12-shard variational Fermi-polyad GVPT2 + deperturbed DVPT2 anharmonic IR (`r2SCAN-D4/def2-TZVP` default, `step_size=0.04`, `grids.level=5`, `4` threads, `masses_json` for deuterated runs, LAM `< 120 cm^-1` diagnostics) + Mills/Barone $\Delta B_{\text{vib}}$, $A_0/B_0/C_0$, and all 5 Watson A-reduction quartics (`DJ, DJK, DK, dJ, dK`).
+   - **[CHEM 312 Reaction Profile](.github/workflows/06_aimnet2_neb_pyscf_rxn_profile.yml):** Week 10 NAS reaction profile (M3 draft → M4 synthesis) via 2-stage charge-aware `AIMNet2` CI-NEB + Sella TS + IRC (`stage=mlff` pre-check gating 5-job parallel `stage=all` `DF-wB97M-V/def2-TZVPP(D)+PCM` with `--auto-diffuse-anions` upgrading `Q=-1` anions to `def2-TZVPPD`, Guard G7, canonical 1a tiered G3 saddle gate, and `1 atm -> 1 M` standard state).
+   - **[CHEM 312 SPCAT 8–18 GHz](.github/workflows/07_spcat_8_18ghz_prediction.yml):** Initial W10/W11 (B4/B5 before M3) and optional W12/M4 8–18 GHz CP-FTMW prediction at `T_rot = 2.0 K` with Watson A-reduction (`gvpt2_json` + `pyscf_json` auto-import) and exact quantum asymmetric-top $Q_{\text{rot}}(T)$.
+3. **Codespace Analysis Scripts (`scripts/`):** `scripts/build_student_xyz.py` (3D monomer/dimer builder & `check-nas`), `scripts/kk_atr_correct.py` (M2 `0.5 cm^-1` diamond ATR Kramers–Kronig), `scripts/fermi_deperturb.py` (M3 Fermi dyad), `scripts/vdw_titration_diff.py` (M3 1:1 complexation & BSSE), `scripts/gvpt2_shard_runner.py` (M3 12-shard GVPT2), `scripts/kraitchman_rs.py` (M4 singly-substituted Kraitchman $|r_s|$), `scripts/purity_efactor_card.py`, `scripts/ampoule_manifest.py`, `scripts/lead_preflight_signoff.py`, and `scripts/fact_ledger.py` (M4 L1–L3 SHA-256 `FactLedger`).
 4. **Verify your `cochem.student-handoff/2` ZIP bundle locally (pure Python stdlib):**
 
    ```bash
@@ -176,10 +161,10 @@ and open qualifications. The [1.0.1](.docs/Release_1_0_1.md) and
 
 ## Expert local and developer setup
 
-The commands below prepare local department workstations and development checkouts.
-Use Python 3.12 for the pinned Stage 0 environments. **Students do not use local
-WSL2 or local Python setups**—students follow the GitHub Codespaces & GitHub Actions
-guides above.
+The following commands set up a local department developer checkout and the workstation.
+For the pinned Stage 0 environments, use Python 3.12. Students do not use local Python
+or local WSL2. For students, see the GitHub Codespaces & GitHub Actions guides
+above.
 
 The [private-project expert alternatives](.docs/Private_Student_Projects.md#expert-alternatives-for-authorized-repository-owners)
 retain manual GitHub CLI and licensed local-provisioning procedures for experienced
@@ -201,9 +186,7 @@ PowerShell, use `.\Launch_CoChem_Windows.bat --native`. The launchers prepare th
 python3 scripts/bootstrap_environment.py
 ```
 
-Interaction and calculation environments are separate choices. BASE submits
-Actions requests and retrieves their verified results through the interface.
-Native execution requires the selected host's audited setup.
+Interaction and calculation environment are two different things; they must be set separately. BASE submits Actions requests and retrieves their verified results through the interface. To run this natively, you must use the audited setup of your selected host.
 
 ## Python installation and CLI
 
@@ -221,8 +204,8 @@ cochem-cli --version
 cochem-cli --help
 ```
 
-The installed module form is `python -m cochem_base.cli`; source users can run
-`python cli.py`. For a prepared host:
+It is called as `python -m cochem_base.cli` in the installed module form and
+`python cli.py` in the source form. For a prepared host:
 
 ```bash
 cochem-cli setup --all --artifact-dir /path/outside/checkout/artifacts

@@ -1,5 +1,6 @@
-"""Zero-mock v2 verification suite for private template binding, #cureBind=,
-unified 1-step course catalog, offline TEAM_01..06 dossiers, and CLI helpers."""
+"""Zero-mock v2 verification suite for Ruling 1a course-scoped binding (CHEM312/312L
+Personal Public 4-Fork vs CHEM490 Private Template), #cureBind=, unified 1-step course
+catalog, offline TEAM_01..06 dossiers, and CLI helpers."""
 from __future__ import annotations
 
 import base64
@@ -188,10 +189,10 @@ def test_rejects_tokens_sessions_drive_docs_and_pii_links(bad_link: str) -> None
 @pytest.mark.parametrize(
     ("origin_url", "expected_owner", "expected_repo"),
     [
-        ("https://github.com/alice-chem/my-chem312-private.git", "alice-chem", "my-chem312-private"),
-        ("https://github.com/alice-chem/org2-cure-2027", "alice-chem", "org2-cure-2027"),
+        ("https://github.com/alice-chem/my-chem490-private.git", "alice-chem", "my-chem490-private"),
+        ("https://github.com/alice-chem/org2-research-2027", "alice-chem", "org2-research-2027"),
         ("git@github.com:bob-lab/private_template_clone.git", "bob-lab", "private_template_clone"),
-        ("ssh://git@github.com/carol99/chem312.team05.git", "carol99", "chem312.team05"),
+        ("ssh://git@github.com/carol99/chem490.team05.git", "carol99", "chem490.team05"),
     ],
 )
 def test_private_template_arbitrary_repo_names_bind_and_verify(
@@ -200,15 +201,16 @@ def test_private_template_arbitrary_repo_names_bind_and_verify(
     expected_owner: str,
     expected_repo: str,
 ) -> None:
+    """Ruling 1a: CHEM490 preserves Private Template + cochem-cure-mirror App with arbitrary repo names."""
     repo = _init_private_template_repo(tmp_path / expected_repo, origin_url, team_ids=("TEAM_03",))
     origin = detect_git_origin_owner_and_repo(repo)
     assert (origin.owner, origin.repo) == (expected_owner, expected_repo)
 
     secret = "v2-template-clone-secret"
     tag = compute_binding_hmac8(
-        secret, "2027SP", "CHEM312", "TEAM_03", "SEAT_A", "PRJ-TFE03", expected_owner
+        secret, "2027SP", "CHEM490", "TEAM_03", "SEAT_A", "PRJ-TFE03", expected_owner
     )
-    raw_uri = _sample_uri(team_id="TEAM_03", hmac8=tag)
+    raw_uri = _sample_uri(course="CHEM490", team_id="TEAM_03", hmac8=tag)
     portal_link = _encode_cure_bind_link(raw_uri)
 
     binding = parse_binding_uri(portal_link)
@@ -221,6 +223,7 @@ def test_private_template_arbitrary_repo_names_bind_and_verify(
     assert set(saved).issubset(ALLOWED_BINDING_KEYS)
     assert saved["schema"] == SCHEMA_PROJECT_BINDING_V1
     assert saved["binding_uri"] == raw_uri
+    assert saved["course"] == "CHEM490"
     assert saved["repo_owner"] == expected_owner
     assert saved["repo_name"] == expected_repo
     assert saved["fork_url"] == f"https://github.com/{expected_owner}/{expected_repo}"
@@ -231,11 +234,64 @@ def test_private_template_arbitrary_repo_names_bind_and_verify(
     verified = load_and_verify_binding(repo, expected_hmac_secret=secret)
     assert verified["ok"] is True
     assert verified["hmac_verified"] is True
+    assert verified["repo_policy"]["mode"] == "private_template"
+    assert verified["repo_policy"]["requires_mirror_app"] is True
     assert verified["dossier"] is not None
     assert verified["dossier"]["relative_path"] == "dossiers/TEAM_03_Research_Dossier.md"
     assert verified["dossier"]["starter_xyz_relative_path"] == (
         "examples/student_inputs/chem312_team3_trifluoroethyl_formate.xyz"
     )
+
+
+@pytest.mark.parametrize("course_code", ["CHEM312", "CHEM312L"])
+def test_chem312_and_312l_public_4fork_bind_verify_and_private_rejection(
+    tmp_path: Path,
+    course_code: str,
+) -> None:
+    """Ruling 1a: CHEM312/CHEM312L default to and enforce Personal Public Fork (CoChem-BASE)."""
+    public_fork = _init_private_template_repo(
+        tmp_path / f"{course_code}_CoChem_BASE",
+        "https://github.com/alice-chem/CoChem-BASE.git",
+        team_ids=("TEAM_03",),
+    )
+    secret = "v2-public-fork-secret"
+    tag = compute_binding_hmac8(
+        secret, "2027SP", course_code, "TEAM_03", "SEAT_A", "PRJ-TFE03", "alice-chem"
+    )
+    raw_uri = _sample_uri(course=course_code, team_id="TEAM_03", hmac8=tag)
+    portal_link = _encode_cure_bind_link(raw_uri)
+    binding = parse_binding_uri(portal_link)
+
+    # Private repo and template clone explicitly rejected for CHEM312 / CHEM312L
+    with pytest.raises(PortalBindingError, match="Personal Public Fork"):
+        write_project_binding(public_fork, binding, repo_visibility="private")
+    with pytest.raises(PortalBindingError, match="is_template_clone=False"):
+        write_project_binding(public_fork, binding, is_template_clone=True)
+
+    # Renamed non-CoChem-BASE repo rejected for CHEM312 / CHEM312L
+    renamed = _init_private_template_repo(
+        tmp_path / f"{course_code}_renamed",
+        "https://github.com/alice-chem/chem312-private-lab.git",
+        team_ids=("TEAM_03",),
+    )
+    with pytest.raises(PortalBindingError, match="CoChem-BASE"):
+        write_project_binding(renamed, binding)
+
+    # Valid Personal Public Fork binds and verifies cleanly
+    out_path = write_project_binding(public_fork, binding)
+    assert b"\r" not in out_path.read_bytes()
+    saved = load_binding_file(public_fork)
+    assert saved["course"] == course_code
+    assert saved["repo_name"] == "CoChem-BASE"
+    assert saved["repo_visibility"] == "public"
+    assert saved["is_template_clone"] is False
+    assert saved["dossier_path"] == "dossiers/TEAM_03_Research_Dossier.md"
+
+    verified = load_and_verify_binding(public_fork, expected_hmac_secret=secret)
+    assert verified["ok"] is True
+    assert verified["hmac_verified"] is True
+    assert verified["repo_policy"]["mode"] == "public_fork"
+    assert verified["repo_policy"]["requires_mirror_app"] is False
 
 
 def test_upstream_profjjk_still_hard_rejected_for_arbitrary_repo_name(tmp_path: Path) -> None:
@@ -443,12 +499,26 @@ def test_all_six_bundled_dossiers_manifest_consensus_and_starter_xyz() -> None:
 
 def test_cli_bind_cure_bind_dossier_subcommand_and_313_alias(tmp_path: Path) -> None:
     repo = _init_private_template_repo(
-        tmp_path / "private_clone",
-        "https://github.com/alice-chem/chem312-private-lab.git",
+        tmp_path / "public_4fork",
+        "https://github.com/alice-chem/CoChem-BASE.git",
         team_ids=("TEAM_01", "TEAM_03", "TEAM_05"),
     )
     raw_uri = _sample_uri(team_id="TEAM_03", seat_code="SEAT_B3", project_code="PRJ-TFE03")
     portal_link = _encode_cure_bind_link(raw_uri)
+
+    # Ruling 1a: CHEM312 rejects --repo-visibility private on CLI
+    priv_reject = _run_cli([
+        "bind",
+        portal_link,
+        "--repo-root",
+        str(repo),
+        "--repo-visibility",
+        "private",
+        "--json",
+    ])
+    assert priv_reject.returncode == 1
+    assert json.loads(priv_reject.stdout)["ok"] is False
+    assert "Personal Public Fork" in json.loads(priv_reject.stdout)["error"]
 
     bind_res = _run_cli([
         "bind",
@@ -464,10 +534,38 @@ def test_cli_bind_cure_bind_dossier_subcommand_and_313_alias(tmp_path: Path) -> 
     assert bind_payload["ok"] is True
     assert bind_payload["course_selection"] == "CHEM312"
     assert bind_payload["binding"]["binding_uri"] == raw_uri
-    assert bind_payload["binding"]["repo_name"] == "chem312-private-lab"
-    assert bind_payload["binding"]["repo_visibility"] == "private"
-    assert bind_payload["binding"]["is_template_clone"] is True
+    assert bind_payload["binding"]["repo_name"] == "CoChem-BASE"
+    assert bind_payload["binding"]["repo_visibility"] == "public"
+    assert bind_payload["binding"]["is_template_clone"] is False
+    assert bind_payload["repo_policy"]["mode"] == "public_fork"
+    assert bind_payload["repo_policy"]["requires_mirror_app"] is False
     assert bind_payload["binding"]["dossier_path"] == "dossiers/TEAM_03_Research_Dossier.md"
+
+    # Ruling 1a: CHEM490 CLI bind preserves Private Template + arbitrary repo name
+    repo_490 = _init_private_template_repo(
+        tmp_path / "chem490_private_clone",
+        "https://github.com/alice-chem/chem490-private-lab.git",
+        team_ids=("TEAM_03",),
+    )
+    uri_490 = _sample_uri(course="CHEM490", team_id="TEAM_03", seat_code="SEAT_L", project_code="PRJ-R490")
+    bind_490 = _run_cli([
+        "bind",
+        _encode_cure_bind_link(uri_490),
+        "--repo-root",
+        str(repo_490),
+        "--course",
+        "CHEM 490",
+        "--json",
+    ])
+    assert bind_490.returncode == 0, bind_490.stderr
+    payload_490 = json.loads(bind_490.stdout)
+    assert payload_490["ok"] is True
+    assert payload_490["course_selection"] == "CHEM490"
+    assert payload_490["binding"]["repo_name"] == "chem490-private-lab"
+    assert payload_490["binding"]["repo_visibility"] == "private"
+    assert payload_490["binding"]["is_template_clone"] is True
+    assert payload_490["repo_policy"]["mode"] == "private_template"
+    assert payload_490["repo_policy"]["requires_mirror_app"] is True
 
     # dossier subcommand uses bound TEAM_03 by default
     dossier_res = _run_cli(["dossier", "--repo-root", str(repo), "--course", "CHEM 313", "--json"])
@@ -652,7 +750,7 @@ def test_va6_round1_regressions_course_cli_underscore_pii_and_malformed_url(tmp_
     # 4. scripts/cochem_portal_link.py bind validates --course against binding URI course
     repo = _init_private_template_repo(
         tmp_path / "course_mismatch_repo",
-        "https://github.com/alice-chem/chem312-private-lab.git",
+        "https://github.com/alice-chem/CoChem-BASE.git",
         team_ids=("TEAM_03",),
     )
     mismatch = _run_cli([

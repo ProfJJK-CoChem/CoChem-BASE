@@ -147,12 +147,12 @@ An App is GitHub's way to grant the lab's setup service permission to configure
 selected projects. Team membership alone does not copy an organization's
 credentials into a personal repository.
 
-Run this [single-student pilot](.docs/Student_Deployment_Pilot.md) prior to rolling out the class
-support. This **1.1 release candidate** is not a guarantee for the
-class support or a student use of all the scientific methods. See the
-[SRS conformance record](.docs/SRS_Student_1_1_Conformance_Trace.md) for the evidences and some open questions. There are
-records of the earlier releases [1.0.1](.docs/Release_1_0_1.md) and
-[1.0.0](.docs/Release_1_0_0.md).
+Run the [single-student pilot](.docs/Student_Deployment_Pilot.md) before a class
+rollout. The current **1.1 release candidate** is not a blanket certification
+of every scientific method or student deployment. See the
+[SRS conformance record](.docs/SRS_Student_1_1_Conformance_Trace.md) for evidence
+and open qualifications. The [1.0.1](.docs/Release_1_0_1.md) and
+[1.0.0](.docs/Release_1_0_0.md) records describe earlier releases.
 
 </details>
 

@@ -502,6 +502,33 @@ def test_hard_clash_guard_and_workflow_04_05_exports(tmp_path: Path) -> None:
     assert same_dest.read_bytes() == sentinel_bytes
     assert [p for p in same_dir.iterdir() if p.suffix == ".tmp"] == []
 
+    # 7b. Existing directory at default sidecar path OR explicit masses_json_path fails closed
+    sidecar_dir_guard = tmp_path / "sidecar_dir_guard"
+    sidecar_dir_guard.mkdir(parents=True, exist_ok=True)
+    guarded_xyz = sidecar_dir_guard / "guarded.xyz"
+    guarded_xyz.write_bytes(sentinel_bytes)
+    default_sidecar_dir = sidecar_dir_guard / "guarded_isotopes.json"
+    default_sidecar_dir.mkdir()
+    for state_variant in (labeled_monomer_state, natural_monomer_state):
+        with pytest.raises(ComplexEditorError, match="not a directory"):
+            export_complex_xyz_and_masses(state_variant, guarded_xyz)
+    assert default_sidecar_dir.is_dir()
+    assert guarded_xyz.read_bytes() == sentinel_bytes
+    assert [p for p in sidecar_dir_guard.iterdir() if p.suffix == ".tmp"] == []
+
+    explicit_dir_guard = tmp_path / "explicit_masses_dir_guard"
+    explicit_dir_guard.mkdir(parents=True, exist_ok=True)
+    explicit_xyz = explicit_dir_guard / "explicit_target.xyz"
+    explicit_xyz.write_bytes(sentinel_bytes)
+    explicit_masses_dir = explicit_dir_guard / "custom_masses_dir"
+    explicit_masses_dir.mkdir()
+    for state_variant in (labeled_monomer_state, natural_monomer_state):
+        with pytest.raises(ComplexEditorError, match="not a directory"):
+            export_complex_xyz_and_masses(state_variant, explicit_xyz, masses_json_path=explicit_masses_dir)
+    assert explicit_masses_dir.is_dir()
+    assert explicit_xyz.read_bytes() == sentinel_bytes
+    assert [p for p in explicit_dir_guard.iterdir() if p.suffix == ".tmp"] == []
+
 
 def test_molecule_viewer_html_fragment_split_and_hbond_extension() -> None:
     st = ComplexEditorState.from_xyz(_starter_xyz_text("TEAM_01"), smiles="C#CCOC=O", label="TEAM_01")
@@ -1622,6 +1649,227 @@ def _exercise_gui_course_exception_fail_closed(fault_kind: str, mode_file: Path,
     assert "ORCA" in {val for _, val in gui.matrix_engine.options}
 
 
+def test_topos_and_orbital_tabs_enforce_licensed_engines_policy(tmp_path: Path) -> None:
+    """Verify _licensed_engines_policy() uniformly gates TOPOS and orbital research tabs & provider dispatch."""
+    cure_src = tmp_path / "cure_topos_policy"
+    pkg_dir = cure_src / "cochem_cure"
+    pkg_dir.mkdir(parents=True, exist_ok=True)
+    (pkg_dir / "__init__.py").write_text(
+        'from cochem_cure import provider\n__all__ = ["provider"]\n',
+        encoding="utf-8",
+        newline="\n",
+    )
+    (pkg_dir / "provider.py").write_text(
+        '''"""Real temporary cochem.course-provider/1 fixture with CHEM312 (no licensed) and CHEM410 (ORCA)."""
+SCHEMA_VERSION = "cochem.course-provider/1"
+
+_COURSES = {
+    "CHEM312": {
+        "course_id": "CHEM312",
+        "title": "Organic Chemistry II CURE",
+        "institution": "Cumberland University",
+        "summary": "Open-source CURE track.",
+        "engines": ["xTB", "PySCF", "CREST"],
+        "licensed_engines_allowed": False,
+        "milestones": [{"id": "M1", "title": "Monomer"}],
+    },
+    "CHEM410": {
+        "course_id": "CHEM410",
+        "title": "Physical Chemistry I",
+        "institution": "Cumberland University",
+        "summary": "Quantum mechanics track authorizing ORCA.",
+        "engines": ["ORCA 6.1.1"],
+        "licensed_engines_allowed": ["orca"],
+        "milestones": [{"id": "P1", "title": "Thermochemistry"}],
+    },
+}
+
+def get_allowed_course_ids():
+    return tuple(_COURSES.keys())
+
+def validate_course_id(course_id):
+    cleaned = str(course_id or "").strip().upper()
+    if cleaned in _COURSES:
+        return cleaned
+    raise ValueError(f"Unknown course_id: {course_id!r}")
+
+def list_courses():
+    return [dict(v) for v in _COURSES.values()]
+
+def get_course_profile(course_id):
+    return dict(_COURSES[validate_course_id(course_id)])
+
+def get_course_milestones(course_id):
+    return list(_COURSES[validate_course_id(course_id)]["milestones"])
+
+def get_course_pathway(course_id):
+    cid = validate_course_id(course_id)
+    return {"course_id": cid, "profile": get_course_profile(cid), "milestones": get_course_milestones(cid)}
+''',
+        encoding="utf-8",
+        newline="\n",
+    )
+
+    art_dir = tmp_path / "topos_policy_artifacts"
+    env = dict(
+        os.environ,
+        PYTHONPATH=os.pathsep.join([str(cure_src), *source_paths(REPO_ROOT)]),
+        PYTHONDONTWRITEBYTECODE="1",
+        COCHEM_ARTIFACT_DIR=str(art_dir),
+        COCHEM_CONFIG=str(tmp_path / "absent-registry.json"),
+        COCHEM_STUDENT_AUTO_SETUP="0",
+        COCHEM_STUDENT_AUTO_REMOTE_CHECK="0",
+    )
+    completed = subprocess.run(
+        [sys.executable, "-B", str(Path(__file__).resolve()), "gui_topos_orbital_policy", str(art_dir)],
+        env=env,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        timeout=90,
+        check=False,
+    )
+    assert completed.returncode == 0, completed.stdout + completed.stderr
+
+
+def _exercise_gui_topos_orbital_policy(art_dir: Path) -> None:
+    from cochem_base.interfaces.student_research import SCHEMA, build_topos_request
+    from ui.voila_layout.cochem_gui import CoChemGUI
+
+    gui = CoChemGUI()
+    for worker_name in ("_student_setup_initial_worker", "_research_capability_worker"):
+        worker = getattr(gui, worker_name, None)
+        if worker is not None:
+            worker.join(timeout=15)
+            assert not worker.is_alive()
+
+    # Synthetic prior widget state tests local UI policy controls only (matching
+    # tests/ui/test_optional_licensed_engines.py:77-112); not a live GitHub check or external readiness claim.
+    target = ("course-organization/student-topos-policy", "main")
+    geom = _starter_xyz_text("TEAM_01")
+    gui.matrix_geometry.value = geom
+    gui.calc_env_dropdown.value = "github-actions"
+    gui.gh_repo_input.value = target[0]
+    gui.gh_branch_input.value = target[1]
+    gui._remote_engine_target = target
+    gui._remote_engine_availability = {
+        "orca": {"status": "available", "provisionable": True, "reason": "Synthetic prior state for policy control regression; no external readiness claim."},
+        "cfour": {"status": "available", "provisionable": True, "reason": "Synthetic prior state for policy control regression; no external readiness claim."},
+    }
+    gui._actions_admission_checked = target
+    gui._research_capability_observations = {
+        "topos": {"module_id": "topos", "operations": ["energy", "matrix"]},
+        "torq": {
+            "module_id": "torq",
+            "operations": ["nbo_analysis", "wiberg_nao"],
+            "provider_capabilities": {
+                "scientific_apis": {
+                    "nbo_analysis": {"available": True, "supported_engines": ["orca", "pyscf"]},
+                    "wiberg_nao": {"available": True, "supported_engines": ["orca", "pyscf"]},
+                }
+            },
+        },
+    }
+    gui.research_topos_operation.options = [
+        ("Energy", "energy"),
+        ("Matrix recipe", "matrix"),
+    ]
+    gui.research_topos_operation.value = "energy"
+
+    # 1. Under CHEM410 (ORCA authorized): ORCA is available & enabled in both TOPOS and orbital tabs
+    gui.course_selector.value = "CHEM410"
+    assert "orca" in dict(gui.research_topos_engine.options).values()
+    assert "orca" in dict(gui.research_orbital_backend.options).values()
+    gui.research_topos_engine.value = "orca"
+    gui.research_orbital_backend.value = "orca"
+    assert not gui.btn_research_topos.disabled
+    assert not gui.btn_research_nbo.disabled
+    assert not gui.btn_research_wiberg_nao.disabled
+
+    # 2. Switch to CHEM312 (open-source only): ORCA stripped from TOPOS & orbital tabs & matrix recipes,
+    #    selections cleared to None, and buttons disabled fail-closed even while archive provisionable=True
+    gui.course_selector.value = "CHEM312"
+    assert "orca" not in dict(gui.research_topos_engine.options).values()
+    assert "orca" not in dict(gui.research_orbital_backend.options).values()
+    assert all(item["engine"] not in {"orca", "cfour"} for item in gui._student_matrix_recipes.values())
+    assert gui.research_topos_engine.value is None
+    assert gui.research_orbital_backend.value is None
+    assert gui.btn_research_topos.disabled
+    assert gui.btn_research_nbo.disabled
+    assert gui.btn_research_wiberg_nao.disabled
+
+    # Direct provider dispatch via _submit_student_actions, _run_student_provider, and _submit_student_hpc
+    # MUST fail closed on ORCA TOPOS and ORCA orbital providers under CHEM312
+    geom_sha = hashlib.sha256(geom.encode("utf-8")).hexdigest()
+    orca_topos_provider = {
+        "schema_version": SCHEMA,
+        "module": "topos",
+        "operation": "energy",
+        "artifact": "inputs/starting-geometry.xyz",
+        "artifact_sha256": geom_sha,
+        "options": {
+            "topos_request": build_topos_request(
+                geom, operation="energy", charge=0, multiplicity=1, engine="orca", method="r2SCAN-3c"
+            )
+        },
+    }
+    orca_nbo_provider = {
+        "schema_version": SCHEMA,
+        "module": "torq",
+        "operation": "nbo_analysis",
+        "artifact": "inputs/starting-geometry.xyz",
+        "artifact_sha256": geom_sha,
+        "options": {
+            "method": {"name": "hf", "basis": "sto-3g"},
+            "charge": 0,
+            "multiplicity": 1,
+            "cores": 1,
+            "memory_mb": 512,
+            "engine": "orca",
+        },
+    }
+    for blocked_provider in (orca_topos_provider, orca_nbo_provider):
+        gui._submit_student_actions(provider=blocked_provider)
+        assert not gui._actions_running
+        assert "CHEM312" in gui.state.error_message
+        assert "CHEM312" in gui.actions_status.value
+
+        with pytest.raises(ValueError, match="CHEM312"):
+            gui._run_student_provider(blocked_provider, geom)
+
+        gui._submit_student_hpc(provider=blocked_provider, geometry=geom)
+        assert not gui._hpc_running
+        assert "CHEM312" in gui.slurm_status_output.value
+
+    # Open-source engines (xtb for TOPOS, pyscf for orbital) remain selectable & enabled under CHEM312
+    gui.research_topos_engine.value = "xtb"
+    gui.research_orbital_backend.value = "pyscf"
+    assert not gui.btn_research_topos.disabled
+    assert not gui.btn_research_nbo.disabled
+    assert not gui.btn_research_wiberg_nao.disabled
+
+    # 3. Switching back to CHEM410 restores ORCA in TOPOS & orbital tabs; free-engines mode disables it again
+    gui.course_selector.value = "CHEM410"
+    assert "orca" in dict(gui.research_topos_engine.options).values()
+    assert "orca" in dict(gui.research_orbital_backend.options).values()
+    gui.research_topos_engine.value = "orca"
+    gui.research_orbital_backend.value = "orca"
+    assert not gui.btn_research_topos.disabled
+    assert not gui.btn_research_nbo.disabled
+
+    gui.license_mode.value = "orca"
+    assert "orca" in dict(gui.research_topos_engine.options).values()
+    assert "orca" in dict(gui.research_orbital_backend.options).values()
+    gui.license_mode.value = "none"
+    assert "orca" not in dict(gui.research_topos_engine.options).values()
+    assert "orca" not in dict(gui.research_orbital_backend.options).values()
+    assert gui.research_topos_engine.value is None
+    assert gui.research_orbital_backend.value is None
+    assert gui.btn_research_topos.disabled
+    assert gui.btn_research_nbo.disabled
+    assert gui.btn_research_wiberg_nao.disabled
+
+
 def test_t04_deliverables_pure_lf_zero_mocks_and_examples_untouched() -> None:
     deliverables = [
         REPO_ROOT / "src" / "cochem_base" / "interfaces" / "complex_editor.py",
@@ -1666,8 +1914,11 @@ if __name__ == "__main__":
         _exercise_gui_course_exception_fail_closed(sys.argv[2], Path(sys.argv[3]), Path(sys.argv[4]))
     elif len(sys.argv) == 5 and sys.argv[1] == "gui_missing_starter_clears_editor":
         _exercise_gui_missing_starter_clears_editor(Path(sys.argv[2]), Path(sys.argv[3]), Path(sys.argv[4]))
+    elif len(sys.argv) == 3 and sys.argv[1] == "gui_topos_orbital_policy":
+        _exercise_gui_topos_orbital_policy(Path(sys.argv[2]))
     else:
         raise SystemExit(
             "Pass: gui_t04_e2e | gui_cure_lockstep | gui_early_return_policy | "
-            "gui_course_exception_fail_closed | gui_missing_starter_clears_editor"
+            "gui_course_exception_fail_closed | gui_missing_starter_clears_editor | "
+            "gui_topos_orbital_policy"
         )

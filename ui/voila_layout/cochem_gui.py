@@ -4299,12 +4299,37 @@ class CoChemGUI(InputManagementMixin):
         self._research_capability_worker = threading.Thread(target=refresh, daemon=True)
         self._research_capability_worker.start()
 
+    def _enforce_provider_licensed_engine_policy(self, provider: dict[str, Any]) -> None:
+        """Fail closed if a provider request requires a licensed engine disallowed by _licensed_engines_policy()."""
+        from cochem_base.interfaces.student_research import required_provider_engines
+
+        authorized_licensed, policy_reason = self._licensed_engines_policy()
+        for eng in required_provider_engines(provider):
+            eng_lower = str(eng).strip().lower()
+            if eng_lower in {"orca", "cfour"} and eng_lower not in authorized_licensed:
+                raise ValueError(
+                    policy_reason or f"{eng_lower.upper()} is disabled by the active course engine policy."
+                )
+
     def _refresh_research_engine_choices(self) -> None:
         if not hasattr(self, "research_topos_engine"):
             return
+        authorized_licensed, _ = self._licensed_engines_policy()
         remote = self.calc_env_dropdown.value == "github-actions"
-        orca_ready = (self._remote_engine_availability['orca'].get('provisionable', False)
-                      if remote else licensed_engine_availability()['orca']['available'])
+        orca_ready = (
+            "orca" in authorized_licensed
+            and (
+                self._remote_engine_availability['orca'].get('provisionable', False)
+                if remote else licensed_engine_availability()['orca']['available']
+            )
+        )
+        cfour_ready = (
+            "cfour" in authorized_licensed
+            and (
+                self._remote_engine_availability['cfour'].get('provisionable', False)
+                if remote else licensed_engine_availability()['cfour']['available']
+            )
+        )
         options = [("xTB GFN2 screening", "xtb")]
         if orca_ready:
             options.append(("ORCA r2SCAN-3c", "orca"))
@@ -4314,8 +4339,16 @@ class CoChemGUI(InputManagementMixin):
         self.research_topos_engine.options = options
         self.research_topos_engine.value = previous if previous in dict(options).values() else None
         from cochem_base.interfaces.student_research import student_matrix_recipes
-        recipes = student_matrix_recipes(capabilities=list(self._research_capability_observations.values()))
-        self._student_matrix_recipes = {item['row_id']: item for item in recipes if item['engine'] != 'orca' or orca_ready}
+        recipes = student_matrix_recipes(capabilities=list(getattr(self, "_research_capability_observations", {}).values()))
+        self._student_matrix_recipes = {
+            item['row_id']: item
+            for item in recipes
+            if (
+                item['engine'] not in {'orca', 'cfour'}
+                or (item['engine'] == 'orca' and orca_ready)
+                or (item['engine'] == 'cfour' and cfour_ready)
+            )
+        }
         choices = [(f"{row}: {item['method']} / {item['basis'] or 'built in'}", row)
                    for row, item in self._student_matrix_recipes.items()]
         current = self.research_matrix_recipe.value
@@ -4328,16 +4361,22 @@ class CoChemGUI(InputManagementMixin):
     def _refresh_orbital_backend_choices(self) -> None:
         if not hasattr(self, 'research_orbital_backend'):
             return
-        torq = self._research_capability_observations.get('torq', {})
+        torq = getattr(self, '_research_capability_observations', {}).get('torq', {})
         definitions = torq.get('provider_capabilities', {}).get('scientific_apis', {})
         engines = set()
         for operation in ('nbo_analysis', 'wiberg_nao'):
             record = definitions.get(operation, {})
             if operation in torq.get('operations', []) and record.get('available') is True:
                 engines.update(engine for engine in record.get('supported_engines', []) if engine in {'orca', 'pyscf'})
+        authorized_licensed, _ = self._licensed_engines_policy()
         remote = self.calc_env_dropdown.value == 'github-actions'
-        orca_ready = (self._remote_engine_availability['orca'].get('provisionable', False)
-                      if remote else licensed_engine_availability()['orca']['available'])
+        orca_ready = (
+            'orca' in authorized_licensed
+            and (
+                self._remote_engine_availability['orca'].get('provisionable', False)
+                if remote else licensed_engine_availability()['orca']['available']
+            )
+        )
         if not orca_ready:
             engines.discard('orca')
         choices = [(engine.upper(), engine) for engine in sorted(engines)]
@@ -4393,8 +4432,11 @@ class CoChemGUI(InputManagementMixin):
             if operation not in self._research_capability_observations.get("topos", {}).get("operations", []):
                 raise ValueError("This TOPOS calculation is unavailable. Open Start here and check the module installation")
             engine = self.research_topos_engine.value
+            authorized_licensed, policy_reason = self._licensed_engines_policy()
             if operation != "matrix" and engine not in {"xtb", "orca"}:
                 raise ValueError("Choose an available research method before starting this calculation")
+            if operation != "matrix" and engine in {"orca", "cfour"} and engine not in authorized_licensed:
+                raise ValueError(policy_reason or f"{engine.upper()} is disabled by the active course engine policy.")
             fragments, states = None, None
             if operation == "association":
                 fragments = self._student_fragment_groups()
@@ -4409,6 +4451,9 @@ class CoChemGUI(InputManagementMixin):
                 row = self.research_matrix_recipe.value
                 if row not in getattr(self, '_student_matrix_recipes', {}):
                     raise ValueError("Choose an available predefined optimization method. If none is listed, open Start here and check TOPOS setup")
+                recipe_engine = str(self._student_matrix_recipes[row].get('engine', '')).strip().lower()
+                if recipe_engine in {'orca', 'cfour'} and recipe_engine not in authorized_licensed:
+                    raise ValueError(policy_reason or f"{recipe_engine.upper()} is disabled by the active course engine policy.")
                 request = build_topos_matrix_request(geometry, row_id=row,
                     charge=self.charge_input.value, multiplicity=self.multiplicity_input.value,
                     capabilities=list(self._research_capability_observations.values()), options={
@@ -4455,6 +4500,7 @@ class CoChemGUI(InputManagementMixin):
             self.research_status.value = f"<p role='alert'>TORQ scan was not started: {html.escape(str(exc))}</p>"
 
     def _run_student_provider(self, provider: dict[str, Any], geometry: str) -> None:
+        self._enforce_provider_licensed_engine_policy(provider)
         if self.calc_env_dropdown.value == "hpc":
             self._submit_student_hpc(provider=provider, geometry=geometry)
             self.research_status.value = "<p role='status'>Submitting the calculation to your HPC cluster. Track it and collect its results in the HPC panel.</p>"
@@ -4527,6 +4573,9 @@ class CoChemGUI(InputManagementMixin):
                 engine = self.research_orbital_backend.value
                 if declaration.get('available') is not True or engine not in declaration.get('supported_engines', []):
                     raise ValueError('Select an available program for this analysis. If none is listed, open Start here and check setup')
+                authorized_licensed, policy_reason = self._licensed_engines_policy()
+                if engine in {'orca', 'cfour'} and engine not in authorized_licensed:
+                    raise ValueError(policy_reason or f"{engine.upper()} is disabled by the active course engine policy.")
                 provider['options']['engine'] = engine
             self._run_student_provider(provider, geometry)
         except (ValueError, RuntimeError, OSError, ImportError) as exc:
@@ -4727,6 +4776,8 @@ class CoChemGUI(InputManagementMixin):
             )
         if hasattr(self, "slurm_panel"):
             self.slurm_panel.layout.display = "" if self.calc_env_dropdown.value == "hpc" else "none"
+        self._refresh_research_engine_choices()
+        self._refresh_orbital_backend_choices()
         if hasattr(self, 'btn_execute'):
             self._refresh_execution_gate()
 
@@ -5767,12 +5818,23 @@ class CoChemGUI(InputManagementMixin):
             self.btn_topos_submit.disabled = bool(hpc_reason or not self.topos_heuristic.value or self._topos_running
                                                 or self._pipeline_running or self._hpc_running or self._actions_running or self._actions_state_operation is not None or self._installation_running)
         if hasattr(self, 'btn_research_topos'):
+            authorized_licensed, _ = self._licensed_engines_policy()
             busy = bool(hpc_reason or admission_reason) or self._pipeline_running or self._hpc_running or self._hpc_retrieving or self._actions_running or self._actions_state_operation is not None or self._topos_running or self._student_setup_busy
             top_ops = self._research_capability_observations.get('topos', {}).get('operations', [])
             torq_ops = self._research_capability_observations.get('torq', {}).get('operations', [])
-            selected_research = (self.research_matrix_recipe.value in getattr(self, '_student_matrix_recipes', {})
-                                if self.research_topos_operation.value == 'matrix'
-                                else self.research_topos_engine.value in {'xtb', 'orca'})
+            if self.research_topos_operation.value == 'matrix':
+                recipe = getattr(self, '_student_matrix_recipes', {}).get(self.research_matrix_recipe.value)
+                recipe_engine = str(recipe.get('engine', '')).strip().lower() if isinstance(recipe, dict) else ''
+                selected_research = (
+                    recipe is not None
+                    and (recipe_engine not in {'orca', 'cfour'} or recipe_engine in authorized_licensed)
+                )
+            else:
+                topos_engine = self.research_topos_engine.value
+                selected_research = (
+                    topos_engine in {'xtb', 'orca'}
+                    and (topos_engine not in {'orca', 'cfour'} or topos_engine in authorized_licensed)
+                )
             self.btn_research_topos.disabled = busy or not selected_research or not bool(top_ops and self.research_topos_operation.value in top_ops)
             for button, operation in ((self.btn_research_torq, 'research_scan'),
                                       (self.btn_research_wiberg, 'wiberg_lowdin'),
@@ -5781,7 +5843,14 @@ class CoChemGUI(InputManagementMixin):
                 button.disabled = busy or operation not in torq_ops
                 if operation in {'nbo_analysis', 'wiberg_nao'}:
                     declaration = self._research_capability_observations.get('torq', {}).get('provider_capabilities', {}).get('scientific_apis', {}).get(operation, {})
-                    button.disabled = button.disabled or declaration.get('available') is not True or self.research_orbital_backend.value not in declaration.get('supported_engines', [])
+                    orbital_engine = self.research_orbital_backend.value
+                    orbital_allowed = orbital_engine not in {'orca', 'cfour'} or orbital_engine in authorized_licensed
+                    button.disabled = (
+                        button.disabled
+                        or declaration.get('available') is not True
+                        or orbital_engine not in declaration.get('supported_engines', [])
+                        or not orbital_allowed
+                    )
 
     def _on_detect_fragments_clicked(self, b: Any) -> None:
         geom = self.matrix_geometry.value
@@ -6813,6 +6882,8 @@ class CoChemGUI(InputManagementMixin):
             self.slurm_status_output.value = "<p role='alert'>Wait for or cancel the active calculation before submitting another scheduler job.</p>"
             return
         try:
+            if provider is not None:
+                self._enforce_provider_licensed_engine_policy(provider)
             resources = self._hpc_resources()
             calculation = (calculation_override if calculation_override is not None else
                 self._collect_run_config() if provider is None and native_search is None else None)
@@ -7400,6 +7471,7 @@ class CoChemGUI(InputManagementMixin):
             else:
                 from cochem_base.interfaces.student_research import validate_provider_request
                 validate_provider_request(provider)
+                self._enforce_provider_licensed_engine_policy(provider)
                 configuration = None
                 scientific_input = None
                 t9_request = None

@@ -478,7 +478,8 @@ def test_p8_student_qualification_fixes_devcontainer_workflows_and_examples() ->
     wf06_inputs = wf06.get("on", wf06.get(True))["workflow_dispatch"]["inputs"]
     assert "962270972895e8fa7c1d563b80bc74586223721a" in wf06_raw
     assert "6eade693af" not in wf06_raw
-    assert wf06_inputs["input_dir"]["default"] == "examples/student_inputs/chem312_team4_rxn"
+    assert wf06_inputs["input_dir"]["default"] == "examples/student_inputs/chem312_team1_nas_rxn"
+    assert wf06_inputs["charge"]["default"] == "0"
     assert wf06_inputs["dft_basis"]["default"] == "def2-TZVPP"
     assert wf06_inputs["stage"]["default"] == "mlff"
     assert wf06_inputs["target_continuation"]["default"] == "workstation"

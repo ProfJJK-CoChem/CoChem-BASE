@@ -8,7 +8,7 @@
       "dossier_rel_path": "dossiers/TEAM_01_Research_Dossier.md",
       "hill_formula": "C4H4O2",
       "iupac_name": "prop-2-yn-1-yl formate (propargyl formate)",
-      "sha256": "930339738c9e05ebee9de4ce0661bef2284bd2fa00a32a7906e881445d5934b2",
+      "sha256": "9e65907b6d684d867dc453d1322d7c01906eb894ba246d894539096b45d2c572",
       "starter_xyz_rel_path": "examples/student_inputs/chem312_team1_propargyl_formate.xyz",
       "target_card_rel_path": "targets/TEAM_01_TargetCard.json",
       "team_id": "TEAM_01"
@@ -19,7 +19,7 @@
       "dossier_rel_path": "dossiers/TEAM_02_Research_Dossier.md",
       "hill_formula": "C3H4F2O2",
       "iupac_name": "2,2-difluoroethyl formate",
-      "sha256": "fa0fec542a6bf8ea75211f01ae0386e25bb93da5f062a13db5de844761013310",
+      "sha256": "2d163eb73a31ab9af146c2608eef23bdaef2a4bab597c08b725547fcf85539bf",
       "starter_xyz_rel_path": "examples/student_inputs/chem312_team2_difluoroethyl_formate.xyz",
       "target_card_rel_path": "targets/TEAM_02_TargetCard.json",
       "team_id": "TEAM_02"
@@ -30,7 +30,7 @@
       "dossier_rel_path": "dossiers/TEAM_03_Research_Dossier.md",
       "hill_formula": "C3H3F3O2",
       "iupac_name": "2,2,2-trifluoroethyl formate",
-      "sha256": "0dca429520ae6c1bddb514ea230181d5338bbace711f57d191c601093b80e688",
+      "sha256": "cdc35886d731eb6c4edcc6d1d2bf293405b130404aa15d32ec5c4e0b9101a233",
       "starter_xyz_rel_path": "examples/student_inputs/chem312_team3_trifluoroethyl_formate.xyz",
       "target_card_rel_path": "targets/TEAM_03_TargetCard.json",
       "team_id": "TEAM_03"
@@ -41,7 +41,7 @@
       "dossier_rel_path": "dossiers/TEAM_04_Research_Dossier.md",
       "hill_formula": "C3H4O3",
       "iupac_name": "1,3-dioxolan-2-one (ethylene carbonate, EC)",
-      "sha256": "ed431a51d3f52b5128133e1333d80b18a15ce47f310d9b35cfcd71e5258e69a1",
+      "sha256": "7bddfd11e1fff64d822411f160737c878132d2754da996bd8220c10137430038",
       "starter_xyz_rel_path": "examples/student_inputs/chem312_team4_ethylene_carbonate.xyz",
       "target_card_rel_path": "targets/TEAM_04_TargetCard.json",
       "team_id": "TEAM_04"
@@ -52,7 +52,7 @@
       "dossier_rel_path": "dossiers/TEAM_05_Research_Dossier.md",
       "hill_formula": "C4H6O3",
       "iupac_name": "4-methyl-1,3-dioxolan-2-one (propylene carbonate, PC)",
-      "sha256": "3b493bcffdc2c0c91ce45cbdbf6b2b3af7defa3d5d542e6b5ca6eeb01f1f28e5",
+      "sha256": "03ae29684d50298b7468f2b8a3428b111dbf3d59c92004f5cce98b36af6f350f",
       "starter_xyz_rel_path": "examples/student_inputs/chem312_team5_propylene_carbonate.xyz",
       "target_card_rel_path": "targets/TEAM_05_TargetCard.json",
       "team_id": "TEAM_05"
@@ -63,7 +63,7 @@
       "dossier_rel_path": "dossiers/TEAM_06_Research_Dossier.md",
       "hill_formula": "C3H4O3",
       "iupac_name": "1,3-dioxolan-2-one-4,4,5,5-d4 (ethylene carbonate-d4) & ethyl methyl carbonate (EMC) cross-transesterification pair",
-      "sha256": "9e82af502b5cdc459568e873fd1e5cfeacd89c8380b3b6e63e5344759c957f0f",
+      "sha256": "dc08bbae19afaba3db1500178e5a7920c159f70f285f1389277e3e3eca74d792",
       "starter_xyz_rel_path": "examples/student_inputs/chem312_team6_ethyl_methyl_carbonate.xyz",
       "target_card_rel_path": "targets/TEAM_06_TargetCard.json",
       "team_id": "TEAM_06"

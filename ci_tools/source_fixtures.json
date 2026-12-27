@@ -598,7 +598,7 @@
     },
     {
       "path": "examples/student_inputs/chem312_team6_d4_ethylene_carbonate.xyz",
-      "sha256": "aee3995f5acee6ad8fd4155b340fa46df9e462f3701eddc66eb9b1ec5a90a0f7",
+      "sha256": "6517079da9191dd5353db69f5dc5232f2c0deb261561752360372098827d852e",
       "purpose": "CHEM 312 Team 6 monomer (ethylene carbonate-d4 geometry starter, C3H4O3 / C3D4O3 with AME2020 masses JSON, Q=0, M=1) starting coordinates for student_conformers.yml and 05_gvpt2_6shard_anharmonic.yml.",
       "provenance_status": "repository_teaching_input",
       "provenance": "CHEM 312 Research Matrix v1.3.2 starter monomer input coordinates paired with chem312_team6_d4_ethylene_carbonate_isotopes.json. CREST, xTB, and PySCF compute all energies live."

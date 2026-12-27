@@ -43,7 +43,7 @@ import handoff  # noqa: E402
 
 HEX40_RE = re.compile(r"^[0-9a-f]{40}$")
 REPO_SLUG_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
-WEEK_TOKEN_PATTERN = r"(?:W01_Onboarding|W15_Closure|W(?:0[1-9]|1[0-5]))"
+WEEK_TOKEN_PATTERN = r"(?:W01_Onboarding|W08_Catchup|W15_Closure|W(?:0[1-9]|1[0-5]))"
 WEEK_RE = re.compile(rf"^{WEEK_TOKEN_PATTERN}$")
 PARITY_CASE_REL_RE = re.compile(
     rf"^results/seat_([A-Za-z0-9]+)/parity/({WEEK_TOKEN_PATTERN})_for_seat_([A-Za-z0-9]+)/parity_case\.json$"
@@ -368,18 +368,20 @@ def parse_pillar_commit_spec(
 
 
 def _normalize_week_id(raw: str) -> str:
-    """Normalize canonical CHEM 312 week token: W01..W15, W01_Onboarding, or W15_Closure."""
+    """Normalize canonical CHEM 312 week token: W01..W15, W01_Onboarding, W08_Catchup, or W15_Closure."""
     tok = str(raw or "").strip()
     low = tok.lower()
     if low == "w01_onboarding":
         return "W01_Onboarding"
+    if low == "w08_catchup":
+        return "W08_Catchup"
     if low == "w15_closure":
         return "W15_Closure"
     up = tok.upper()
     if WEEK_RE.match(up):
         return up
     raise ValueError(
-        f"Invalid week_id {raw!r}; expected W01..W15, W01_Onboarding, or W15_Closure."
+        f"Invalid week_id {raw!r}; expected W01..W15, W01_Onboarding, W08_Catchup, or W15_Closure."
     )
 
 
@@ -427,6 +429,47 @@ def normalize_missing_seats(missing_seats: Sequence[str] | str | None) -> list[s
     return sorted(normalized)
 
 
+def _validate_active_seat_floor(
+    *,
+    roster_seats: Sequence[str],
+    active_seats: Sequence[str],
+    norm_missing: Sequence[str],
+    emergency_pause_2_to_1: bool = False,
+) -> bool:
+    """Enforce Ruling 3b active-seat floor while allowing permanent 2-seat single-survivor emergency pause.
+
+    Returns True iff permanent 2-seat single-survivor emergency_pause_2_to_1 is active
+    (len(roster_seats) == 2, len(active_seats) == 1, active_seats == ['SEAT_L']).
+    Never weakens INVALID_MISSING_SEAT_SELF_L or 3/4-seat < 2 active-seat guards.
+    """
+    if not norm_missing:
+        if emergency_pause_2_to_1:
+            raise ValueError(
+                "INVALID_EMERGENCY_PAUSE_2_TO_1: --emergency-pause-2-to-1 requires a permanent 2-seat "
+                "roster (SEAT_L/SEAT_L2 + SEAT_A/SEAT_A2) with SEAT_A/SEAT_A2 declared in --missing-seat."
+            )
+        return False
+
+    roster_unique = sorted(set(roster_seats))
+    active_unique = sorted(set(active_seats))
+    is_permanent_two_seat = len(roster_unique) == 2 and set(roster_unique) == {"SEAT_A", "SEAT_L"}
+    is_two_to_one = is_permanent_two_seat and active_unique == ["SEAT_L"]
+    if is_two_to_one:
+        return True
+
+    if emergency_pause_2_to_1:
+        raise ValueError(
+            "INVALID_EMERGENCY_PAUSE_2_TO_1: --emergency-pause-2-to-1 applies only to a permanent 2-seat "
+            f"roster (SEAT_L/SEAT_A) with 1 surviving active SEAT_L; got roster={roster_unique}, active={active_unique}."
+        )
+    if len(active_unique) < 2:
+        raise ValueError(
+            f"TOO_FEW_ACTIVE_SEATS: Only {len(active_unique)} compliant active seat(s) remain "
+            f"({active_unique}) after excluding {list(norm_missing)}; at least 2 active seats are required (Ruling 3b)."
+        )
+    return False
+
+
 def validate_four_fork_g1_rules(
     *,
     parsed_forks: dict[str, str],
@@ -435,18 +478,18 @@ def validate_four_fork_g1_rules(
     seat_l_exemption: bool = False,
     missing_seats: Sequence[str] | None = None,
     active_fork_set: set[str] | None = None,
-) -> None:
+    emergency_pause_2_to_1: bool = False,
+) -> bool:
     """Mirror G1 4-fork provenance rules before sealing (POD6-03, POD6-15, Ruling 3b)."""
     norm_missing = normalize_missing_seats(missing_seats)
     if not parsed_forks:
-        if norm_missing:
-            active_default = [s for s in DEFAULT_FOUR_SEAT_ROSTER if s not in norm_missing]
-            if len(active_default) < 2:
-                raise ValueError(
-                    f"TOO_FEW_ACTIVE_SEATS: Only {len(active_default)} compliant active seat(s) remain "
-                    f"({active_default}) after excluding {norm_missing}; at least 2 active seats are required (Ruling 3b)."
-                )
-        return
+        active_default = [s for s in DEFAULT_FOUR_SEAT_ROSTER if s not in norm_missing]
+        return _validate_active_seat_floor(
+            roster_seats=DEFAULT_FOUR_SEAT_ROSTER,
+            active_seats=active_default,
+            norm_missing=norm_missing,
+            emergency_pause_2_to_1=emergency_pause_2_to_1,
+        )
 
     declared_lower: dict[str, str] = {k: v.lower() for k, v in parsed_forks.items()}
     for seat_k, repo_low in declared_lower.items():
@@ -460,12 +503,14 @@ def validate_four_fork_g1_rules(
     seat_to_fork_low: dict[str, str] = {
         _fork_key_to_seat_code(k): v.lower() for k, v in parsed_forks.items()
     }
-    active_seats = [s for s in sorted(seat_to_fork_low) if s not in norm_missing]
-    if norm_missing and len(active_seats) < 2:
-        raise ValueError(
-            f"TOO_FEW_ACTIVE_SEATS: Only {len(active_seats)} compliant active seat(s) remain "
-            f"({active_seats}) after excluding {norm_missing}; at least 2 active seats are required (Ruling 3b)."
-        )
+    roster_seats = sorted(seat_to_fork_low)
+    active_seats = [s for s in roster_seats if s not in norm_missing]
+    is_emergency_2_to_1 = _validate_active_seat_floor(
+        roster_seats=roster_seats,
+        active_seats=active_seats,
+        norm_missing=norm_missing,
+        emergency_pause_2_to_1=emergency_pause_2_to_1,
+    )
 
     missing_seat_forks_low = {
         seat_to_fork_low[s] for s in norm_missing if s in seat_to_fork_low
@@ -520,6 +565,7 @@ def validate_four_fork_g1_rules(
                 f"at least one pillar commit must originate from Seat L's declared personal fork ({seat_l_fork!r}) "
                 "unless --seat-l-exemption is authorized."
             )
+    return is_emergency_2_to_1
 
 
 def _strip_yaml_inline_comment(raw: str) -> str:
@@ -723,9 +769,11 @@ def _validate_parity_log_frontmatter_doc(
         if s_clean not in seen_conf:
             seen_conf.add(s_clean)
             conf_seats.append(s_clean)
-    if len(conf_seats) < 2:
+    parity_mode_norm = str(fm.get("parity_mode") or "").strip().lower()
+    min_conf_seats = 1 if parity_mode_norm == "single_click_4b" else 2
+    if len(conf_seats) < min_conf_seats:
         raise ValueError(
-            f"INVALID_PARITY_LOG_FRONTMATTER: {rel} requires >= 2 distinct confirming_seats, got {conf_seats}."
+            f"INVALID_PARITY_LOG_FRONTMATTER: {rel} requires >= {min_conf_seats} distinct confirming_seats, got {conf_seats}."
         )
 
     return {
@@ -966,6 +1014,7 @@ def signoff_weekly_bundle(
     parity_root: Path | None = None,
     missing_seats: Sequence[str] | None = None,
     ampoule_manifest_path: Path | None = None,
+    emergency_pause_2_to_1: bool = False,
 ) -> tuple[Path, Path, str]:
     week_norm = _normalize_week_id(week_id)
     if not pillar_commits:
@@ -992,11 +1041,12 @@ def signoff_weekly_bundle(
         active_fork_set = set()
 
     active_seats = [s for s in roster_seats if s not in norm_missing_seats]
-    if norm_missing_seats and len(active_seats) < 2:
-        raise ValueError(
-            f"TOO_FEW_ACTIVE_SEATS: Only {len(active_seats)} compliant active seat(s) remain "
-            f"({active_seats}) after excluding {norm_missing_seats}; at least 2 active seats are required (Ruling 3b)."
-        )
+    is_emergency_2_to_1 = _validate_active_seat_floor(
+        roster_seats=roster_seats,
+        active_seats=active_seats,
+        norm_missing=norm_missing_seats,
+        emergency_pause_2_to_1=emergency_pause_2_to_1,
+    )
 
     card = json.loads(target_card_path.read_text(encoding="utf-8"))
     if card.get("team_id") != team_id.upper():
@@ -1061,6 +1111,7 @@ def signoff_weekly_bundle(
             seat_l_exemption=seat_l_exemption,
             missing_seats=norm_missing_seats,
             active_fork_set=active_fork_set if parsed_forks else None,
+            emergency_pause_2_to_1=emergency_pause_2_to_1,
         )
 
         # POD6-12: Never silently copy repo-root AI_Usage_Log.md into bundle
@@ -1151,6 +1202,15 @@ def signoff_weekly_bundle(
                 "missing_seat_forks": missing_seat_forks_orig,
                 "compliant_team_penalty_waived": True,
                 "signed_off_by_seat": "SEAT_L",
+                **(
+                    {
+                        "emergency_pause_2_to_1": True,
+                        "wet_synthesis_paused": True,
+                        "instructor_escalation_required": True,
+                    }
+                    if is_emergency_2_to_1
+                    else {}
+                ),
                 "note": (
                     "Non-punitive Ruling 3b compliance record: compliant active seats met the "
                     "Friday 5:00 PM CT (17:00 CT) staging/PR deadline and Friday 8:00 PM CT "
@@ -1391,6 +1451,14 @@ def main() -> int:
             "to validate and embed into the signed bundle."
         ),
     )
+    ap.add_argument(
+        "--emergency-pause-2-to-1",
+        action="store_true",
+        help=(
+            "Explicitly assert permanent 2-seat single-survivor emergency pause "
+            "(SEAT_L/SEAT_L2 surviving after SEAT_A/SEAT_A2 delinquency; wet_synthesis_paused=true)."
+        ),
+    )
     ap.add_argument("--seat-l-exemption", action="store_true", help="Explicitly authorize identical pillar SHAs (e.g. approved makeup/solo exemption).")
     ap.add_argument("--output-dir", type=Path, required=True)
     args = ap.parse_args()
@@ -1418,6 +1486,7 @@ def main() -> int:
         parity_root=args.parity_root,
         missing_seats=args.missing_seat,
         ampoule_manifest_path=args.ampoule_manifest,
+        emergency_pause_2_to_1=bool(args.emergency_pause_2_to_1),
     )
     out_payload: dict[str, str] = {
         "signed_zip": str(z_out),

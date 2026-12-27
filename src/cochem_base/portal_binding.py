@@ -30,6 +30,7 @@ PORTAL_FRAGMENT_KEY = "cureBind"
 BINDING_RELATIVE_PATH = Path(".cochem") / "project_binding.json"
 DOSSIERS_DIR_NAME = "dossiers"
 UPSTREAM_OWNERS: frozenset[str] = frozenset({"profjjk-cochem"})
+CANONICAL_PUBLIC_FORK_REPO_NAME = "CoChem-BASE"
 VALID_REPO_VISIBILITIES: frozenset[str] = frozenset({"private", "public"})
 
 TERM_RE = re.compile(r"^\d{4}(?:SP|SU|FA)$")
@@ -162,6 +163,113 @@ class GitOrigin(NamedTuple):
 
     owner: str
     repo: str
+
+
+@dataclass(frozen=True)
+class CourseRepoPolicy:
+    """Course-scoped GitHub repository visibility and topology policy (Ruling 1a)."""
+
+    course: str
+    mode: str
+    default_visibility: str
+    default_is_template_clone: bool
+    require_public_fork: bool
+    required_repo_name: str | None
+    requires_mirror_app: bool
+
+    def to_dict(self) -> dict[str, Any]:
+        """Return a JSON-serializable summary of this course policy."""
+        return {
+            "course": self.course,
+            "mode": self.mode,
+            "default_visibility": self.default_visibility,
+            "default_is_template_clone": self.default_is_template_clone,
+            "require_public_fork": self.require_public_fork,
+            "required_repo_name": self.required_repo_name,
+            "requires_mirror_app": self.requires_mirror_app,
+        }
+
+
+def course_repo_policy(course: str) -> CourseRepoPolicy:
+    """Return the Ruling 1a repository visibility and topology policy for ``course``.
+
+    - ``CHEM312`` / ``CHEM312L`` (any ``course`` containing ``CHEM312``):
+      Personal Public Fork (``repo_visibility="public"``,
+      ``is_template_clone=False``, repository named ``CoChem-BASE``, zero
+      ``cochem-cure-mirror`` GitHub App required) for unlimited ``$0`` public
+      GitHub Actions minutes.
+    - ``CHEM490`` and other explicit private research courses:
+      Private Template + ``cochem-cure-mirror`` App
+      (``repo_visibility="private"``, ``is_template_clone=True``, arbitrary
+      personal repository names allowed).
+    """
+    if not isinstance(course, str) or not COURSE_RE.fullmatch(course):
+        raise PortalBindingError(
+            f"Invalid course code {course!r}. Expected format like CHEM312L, CHEM312, or CHEM490."
+        )
+    if "CHEM312" in course.upper():
+        return CourseRepoPolicy(
+            course=course,
+            mode="public_fork",
+            default_visibility="public",
+            default_is_template_clone=False,
+            require_public_fork=True,
+            required_repo_name=CANONICAL_PUBLIC_FORK_REPO_NAME,
+            requires_mirror_app=False,
+        )
+    return CourseRepoPolicy(
+        course=course,
+        mode="private_template",
+        default_visibility="private",
+        default_is_template_clone=True,
+        require_public_fork=False,
+        required_repo_name=None,
+        requires_mirror_app=True,
+    )
+
+
+def validate_course_repo_policy(
+    course: str,
+    *,
+    repo_visibility: str,
+    is_template_clone: bool,
+    repo_name: str,
+) -> CourseRepoPolicy:
+    """Validate repository visibility, topology, and name against Ruling 1a."""
+    policy = course_repo_policy(course)
+    if not isinstance(repo_visibility, str) or repo_visibility not in VALID_REPO_VISIBILITIES:
+        raise PortalBindingError(
+            f"Invalid repo_visibility {repo_visibility!r}. Expected one of: "
+            + ", ".join(sorted(VALID_REPO_VISIBILITIES))
+        )
+    if not isinstance(is_template_clone, bool):
+        raise PortalBindingError("is_template_clone must be a boolean.")
+    if policy.require_public_fork:
+        if repo_visibility != "public":
+            raise PortalBindingError(
+                f"Course {course} requires a Personal Public Fork of {CANONICAL_PUBLIC_FORK_REPO_NAME} "
+                "(repo_visibility='public', is_template_clone=False, zero cochem-cure-mirror App required) "
+                "for unlimited $0 public GitHub Actions minutes. Private repositories are reserved for "
+                "CHEM490; fork CoChem-BASE publicly to your personal GitHub account and re-run bind."
+            )
+        if is_template_clone:
+            raise PortalBindingError(
+                f"Course {course} requires a Personal Public Fork of {CANONICAL_PUBLIC_FORK_REPO_NAME} "
+                "(is_template_clone=False), not a private template clone (reserved for CHEM490). "
+                "Fork CoChem-BASE publicly to your personal GitHub account (no cochem-cure-mirror App "
+                "needed) for unlimited $0 public GitHub Actions minutes."
+            )
+        if (
+            policy.required_repo_name is not None
+            and repo_name.lower() != policy.required_repo_name.lower()
+        ):
+            raise PortalBindingError(
+                f"Course {course} requires your Personal Public Fork Git origin repository to be named "
+                f"{policy.required_repo_name!r} (got {repo_name!r}). Fork {CANONICAL_PUBLIC_FORK_REPO_NAME} "
+                "publicly without renaming it (zero cochem-cure-mirror App required) for unlimited "
+                "$0 public GitHub Actions minutes."
+            )
+    return policy
 
 
 @dataclass(frozen=True)
@@ -518,8 +626,9 @@ def detect_git_origin_owner_and_repo(
     if not allow_upstream and origin.owner.lower() in UPSTREAM_OWNERS:
         raise PortalBindingError(
             f"This repository points to the instructor upstream ({origin.owner}/{origin.repo}). "
-            "Please create your own private template repo or fork CoChem-BASE to your own GitHub account first, "
-            "clone your repository, and re-run the bind command there."
+            "Please fork CoChem-BASE publicly to your own GitHub account (CHEM312/CHEM312L) or "
+            "create your own private template repo (CHEM490), clone your repository, and re-run "
+            "the bind command there."
         )
     return origin
 
@@ -741,8 +850,8 @@ def write_project_binding(
     fork_url: str | None = None,
     *,
     allow_upstream: bool = False,
-    repo_visibility: str = "private",
-    is_template_clone: bool = True,
+    repo_visibility: str | None = None,
+    is_template_clone: bool | None = None,
 ) -> Path:
     """Validate and atomically write pure-LF ``.cochem/project_binding.json``."""
     if not isinstance(binding, ProjectBinding):
@@ -750,23 +859,28 @@ def write_project_binding(
     reparsed = parse_binding_uri(binding.uri)
     if reparsed != binding:
         raise PortalBindingError("ProjectBinding fields do not match its binding URI.")
-    if not isinstance(repo_visibility, str) or repo_visibility not in VALID_REPO_VISIBILITIES:
-        raise PortalBindingError(
-            f"Invalid repo_visibility {repo_visibility!r}. Expected one of: "
-            + ", ".join(sorted(VALID_REPO_VISIBILITIES))
-        )
-    if not isinstance(is_template_clone, bool):
-        raise PortalBindingError("is_template_clone must be a boolean.")
+    policy = course_repo_policy(reparsed.course)
+    resolved_visibility = policy.default_visibility if repo_visibility is None else repo_visibility
+    resolved_is_template = (
+        policy.default_is_template_clone if is_template_clone is None else is_template_clone
+    )
 
     root = Path(repo_root).resolve()
     origin = detect_git_origin_owner_and_repo(root, allow_upstream=allow_upstream)
+    validate_course_repo_policy(
+        reparsed.course,
+        repo_visibility=resolved_visibility,
+        is_template_clone=resolved_is_template,
+        repo_name=origin.repo,
+    )
     resolved_user = _validate_github_username(
         origin.owner if github_username is None else github_username
     )
     if not allow_upstream and resolved_user.lower() != origin.owner.lower():
         raise PortalBindingError(
             f"GitHub username {resolved_user!r} does not match this repository's owner {origin.owner!r}. "
-            "Clone your own private template repository or fork of CoChem-BASE and try again."
+            "Clone your own personal public fork of CoChem-BASE (CHEM312/CHEM312L) or private template "
+            "repository (CHEM490) and try again."
         )
 
     if fork_url is None:
@@ -796,8 +910,8 @@ def write_project_binding(
         "repo_owner": origin.owner,
         "repo_name": origin.repo,
         "fork_url": resolved_fork_url,
-        "repo_visibility": repo_visibility,
-        "is_template_clone": is_template_clone,
+        "repo_visibility": resolved_visibility,
+        "is_template_clone": resolved_is_template,
         "dossier_path": dossier_path,
         "target_card_path": target["relative_path"],
         "target_name": target["target_name"],
@@ -888,6 +1002,19 @@ def load_and_verify_binding(
             f"Bound GitHub username {gh_user!r} does not match repository owner {origin.owner!r}."
         )
     _normalize_and_verify_fork_url(str(data["fork_url"]), origin)
+    policy = course_repo_policy(binding.course)
+    effective_visibility = str(data.get("repo_visibility", policy.default_visibility))
+    effective_is_template = (
+        bool(data["is_template_clone"])
+        if "is_template_clone" in data
+        else policy.default_is_template_clone
+    )
+    validate_course_repo_policy(
+        binding.course,
+        repo_visibility=effective_visibility,
+        is_template_clone=effective_is_template,
+        repo_name=origin.repo,
+    )
     target = resolve_team_target_card(root, binding.team_id)
     if data["target_card_path"] != target["relative_path"]:
         raise PortalBindingError(
@@ -915,6 +1042,7 @@ def load_and_verify_binding(
         "schema": SCHEMA_PROJECT_BINDING_V1,
         "binding": data,
         "parsed": binding,
+        "repo_policy": policy.to_dict(),
         "target_card": target,
         "dossier": dossier_info,
         "git_origin": {"owner": origin.owner, "repo": origin.repo},
@@ -926,9 +1054,11 @@ __all__ = [
     "ALLOWED_BINDING_KEYS",
     "BINDING_RELATIVE_PATH",
     "BINDING_URI_PREFIX",
+    "CANONICAL_PUBLIC_FORK_REPO_NAME",
     "CANONICAL_SEAT_MAP",
     "CONSENSUS_URL_RE",
     "COURSE_RE",
+    "CourseRepoPolicy",
     "DOSSIERS_DIR_NAME",
     "GITHUB_USERNAME_RE",
     "HMAC8_RE",
@@ -948,6 +1078,7 @@ __all__ = [
     "canonical_cochem_base_seat",
     "canonical_github_url",
     "compute_binding_hmac8",
+    "course_repo_policy",
     "detect_git_origin_owner_and_repo",
     "extract_binding_uri",
     "load_and_verify_binding",
@@ -955,6 +1086,7 @@ __all__ = [
     "parse_binding_uri",
     "resolve_team_dossier",
     "resolve_team_target_card",
+    "validate_course_repo_policy",
     "verify_binding_hmac8",
     "write_project_binding",
 ]

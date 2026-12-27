@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import shutil
@@ -25,6 +26,7 @@ import sys
 import zipfile
 from typing import Any
 
+import numpy as np
 import pytest
 import yaml
 
@@ -35,6 +37,7 @@ for _p in (SCRIPTS_DIR, STUDENT_DIR):
     if str(_p) not in sys.path:
         sys.path.insert(0, str(_p))
 
+import conformer_dedup_ops  # noqa: E402
 import handoff  # noqa: E402
 import lead_preflight_signoff  # noqa: E402
 import nci_bsse_ops  # noqa: E402
@@ -413,3 +416,350 @@ def test_dossiers_manifest_sha256_and_banned_method_purge() -> None:
     assert "Friday 17:00 CT" not in readme
     assert "3-leg Boys" not in readme
     assert "6-shard Barone" not in readme
+
+
+# ---------------------------------------------------------------------------
+# Wave 6D Round-1 Repair: Isotope-Mass-Aware Harmonic, RRHO Thermo, IR & Rot
+# ---------------------------------------------------------------------------
+
+
+def _bond_grad_bohr(coords_bohr: np.ndarray, i: int, j: int) -> np.ndarray:
+    """Exact analytical gradient of interatomic distance r_ij w.r.t. Cartesian coordinates (Bohr)."""
+    n_at = coords_bohr.shape[0]
+    grad = np.zeros((n_at, 3), dtype=np.float64)
+    vec = coords_bohr[j] - coords_bohr[i]
+    u = vec / float(np.linalg.norm(vec))
+    grad[i] = -u
+    grad[j] = u
+    return grad.reshape(3 * n_at)
+
+
+def _angle_grad_bohr(coords_bohr: np.ndarray, i: int, j: int, k: int) -> np.ndarray:
+    """Exact analytical Wilson B-vector for bond angle theta(i-j-k) (radians / Bohr)."""
+    n_at = coords_bohr.shape[0]
+    grad = np.zeros((n_at, 3), dtype=np.float64)
+    v1 = coords_bohr[i] - coords_bohr[j]
+    v2 = coords_bohr[k] - coords_bohr[j]
+    r1 = float(np.linalg.norm(v1))
+    r2 = float(np.linalg.norm(v2))
+    u1 = v1 / r1
+    u2 = v2 / r2
+    cos_t = max(-0.999999, min(0.999999, float(np.dot(u1, u2))))
+    sin_t = math.sqrt(max(1e-12, 1.0 - cos_t * cos_t))
+    gi = (cos_t * u1 - u2) / (r1 * sin_t)
+    gk = (cos_t * u2 - u1) / (r2 * sin_t)
+    grad[i] = gi
+    grad[k] = gk
+    grad[j] = -(gi + gk)
+    return grad.reshape(3 * n_at)
+
+
+def _dihedral_grad_bohr(coords_bohr: np.ndarray, i: int, j: int, k: int, l_idx: int) -> np.ndarray:
+    """Exact analytical Wilson B-vector for proper dihedral phi(i-j-k-l) (radians / Bohr)."""
+    n_at = coords_bohr.shape[0]
+    grad = np.zeros((n_at, 3), dtype=np.float64)
+    b1 = coords_bohr[j] - coords_bohr[i]
+    b2 = coords_bohr[k] - coords_bohr[j]
+    b3 = coords_bohr[l_idx] - coords_bohr[k]
+    n1 = np.cross(b1, b2)
+    n2 = np.cross(b2, b3)
+    n1_sq = float(np.dot(n1, n1))
+    n2_sq = float(np.dot(n2, n2))
+    b2_len = float(np.linalg.norm(b2))
+    if n1_sq < 1e-12 or n2_sq < 1e-12 or b2_len < 1e-12:
+        return grad.reshape(3 * n_at)
+    gi = -(b2_len / n1_sq) * n1
+    gl = (b2_len / n2_sq) * n2
+    c1 = float(np.dot(b1, b2)) / (b2_len * b2_len)
+    c2 = float(np.dot(b3, b2)) / (b2_len * b2_len)
+    gj = (-1.0 - c1) * gi + c2 * gl
+    gk = (-1.0 - c2) * gl + c1 * gi
+    grad[i] = gi
+    grad[j] = gj
+    grad[k] = gk
+    grad[l_idx] = gl
+    return grad.reshape(3 * n_at)
+
+
+def _build_internal_forcefield_hessian_eh_bohr2(
+    coords_ang: np.ndarray,
+    bonds: list[tuple[int, int, float]],
+    angles: list[tuple[int, int, int, float]],
+    dihedrals: list[tuple[int, int, int, int, float]] | None = None,
+) -> np.ndarray:
+    """Build exact translationally/rotationally invariant analytic Cartesian Hessian (Hartree / Bohr^2)."""
+    coords_bohr = np.asarray(coords_ang, dtype=np.float64) / conformer_dedup_ops.BOHR_TO_ANGSTROM
+    n_dim = 3 * coords_bohr.shape[0]
+    hess = np.zeros((n_dim, n_dim), dtype=np.float64)
+    for i, j, k_r in bonds:
+        b = _bond_grad_bohr(coords_bohr, i, j)
+        hess += float(k_r) * np.outer(b, b)
+    for i, j, k, k_theta in angles:
+        b = _angle_grad_bohr(coords_bohr, i, j, k)
+        hess += float(k_theta) * np.outer(b, b)
+    for i, j, k, l_idx, k_phi in (dihedrals or []):
+        b = _dihedral_grad_bohr(coords_bohr, i, j, k, l_idx)
+        hess += float(k_phi) * np.outer(b, b)
+    return 0.5 * (hess + hess.T)
+
+
+def test_wave6d_isotope_harmonic_thermo_ir_rot_physics_h2o_d2o_and_ec_d4_ec() -> None:
+    """Zero-mock physical verification of Eckart harmonic frequencies, Teller-Redlich rule, ZPE, G(298), IR, and rot constants."""
+    # ------------------------------------------------------------------
+    # Part A: Real analytical harmonic H2O vs D2O
+    # Equilibrium geometry: r_OH = 0.9572 A, theta_HOH = 104.52 deg
+    # ------------------------------------------------------------------
+    r_oh = 0.9572
+    half_angle = math.radians(104.52 / 2.0)
+    coords_h2o = np.array(
+        [
+            [0.0, 0.0, 0.0],
+            [0.0, r_oh * math.sin(half_angle), r_oh * math.cos(half_angle)],
+            [0.0, -r_oh * math.sin(half_angle), r_oh * math.cos(half_angle)],
+        ],
+        dtype=np.float64,
+    )
+    # Physical water harmonic force constants in atomic units (Eh/a0^2 and Eh/rad^2)
+    hess_h2o = _build_internal_forcefield_hessian_eh_bohr2(
+        coords_h2o,
+        bonds=[(0, 1, 0.5427), (0, 2, 0.5427)],
+        angles=[(1, 0, 2, 0.1740)],
+    )
+    # Charge-neutral partial-charge dipole derivative tensor d(mu_alpha)/d(R_{i,beta}) = q_i * delta_{alpha,beta} (a.u.)
+    dipder_h2o = np.zeros((3, 3, 3), dtype=np.float64)
+    for atom_i, q_i in enumerate((-0.82, 0.41, 0.41)):
+        for cart_c in range(3):
+            dipder_h2o[atom_i, cart_c, cart_c] = q_i
+
+    m_o16 = 15.99491461957
+    m_h1 = 1.00782503223
+    m_d2 = 2.01410177811
+    e_elec_h2o = -76.432100
+
+    res_h2o = conformer_dedup_ops.recompute_isotope_harmonic_and_thermo(
+        ["O", "H", "H"],
+        coords_h2o,
+        hess_h2o,
+        e_elec_h2o,
+        [m_o16, m_h1, m_h1],
+        dipole_deriv_au_bohr=dipder_h2o,
+        symmetry_number=2,
+    )
+    res_d2o = conformer_dedup_ops.recompute_isotope_harmonic_and_thermo(
+        ["O", "H", "H"],
+        coords_h2o,
+        hess_h2o,
+        e_elec_h2o,
+        [m_o16, m_d2, m_d2],
+        dipole_deriv_au_bohr=dipder_h2o,
+        symmetry_number=2,
+    )
+
+    assert res_h2o["n_imaginary"] == 0 and res_d2o["n_imaginary"] == 0
+    assert len(res_h2o["frequencies_cm1"]) == 3 and len(res_d2o["frequencies_cm1"]) == 3
+    assert res_h2o["isotope_masses_applied_to_physics"] is True
+    assert res_d2o["isotope_masses_applied_to_physics"] is True
+
+    # 1. Rotational constants (A, B, C) strictly decrease for D2O vs H2O
+    for key in ("A", "B", "C"):
+        assert res_d2o["rotational_constants_mhz"][key] < res_h2o["rotational_constants_mhz"][key]
+    assert res_h2o["rotational_constants_mhz"]["A"] == pytest.approx(822000.0, rel=0.03)
+    assert res_d2o["rotational_constants_mhz"]["A"] == pytest.approx(461000.0, rel=0.03)
+
+    # 2. All 3 harmonic frequencies strictly decrease and follow ~sqrt(m_H/m_D) + EXACT Teller-Redlich product rule
+    sqrt_ratio = math.sqrt(m_h1 / m_d2)  # ~0.707379
+    for nu_h, nu_d in zip(res_h2o["frequencies_cm1"], res_d2o["frequencies_cm1"]):
+        assert nu_d < nu_h
+        assert abs((nu_d / nu_h) - sqrt_ratio) < 0.04  # finite O-mass coupling gives 0.720..0.733
+
+    prod_freq_ratio = math.prod(res_d2o["frequencies_cm1"]) / math.prod(res_h2o["frequencies_cm1"])
+    i_prod_ratio = math.prod(res_d2o["moments_of_inertia_amu_a2"]) / math.prod(res_h2o["moments_of_inertia_amu_a2"])
+    m_tot_ratio = res_d2o["total_mass_amu"] / res_h2o["total_mass_amu"]
+    # 2 H -> 2 D: prod_i (m_i / m_i')^(3/2) = (m_H / m_D)^3
+    teller_redlich_exact = ((m_h1 / m_d2) ** 3.0) * (m_tot_ratio ** 1.5) * math.sqrt(i_prod_ratio)
+    assert prod_freq_ratio == pytest.approx(teller_redlich_exact, rel=1e-10)
+
+    # 3. ZPE, H(298), G(298), and IR intensities all shift consistently for D2O vs H2O
+    assert res_d2o["zpe_hartree"] < res_h2o["zpe_hartree"]
+    assert res_d2o["zpe_hartree"] / res_h2o["zpe_hartree"] == pytest.approx(0.727, abs=0.015)
+    assert res_d2o["enthalpy_298_hartree"] < res_h2o["enthalpy_298_hartree"]
+    assert res_d2o["gibbs_298_hartree"] < res_h2o["gibbs_298_hartree"]
+    assert res_d2o["entropy_298_hartree_per_k"] > res_h2o["entropy_298_hartree_per_k"]
+    assert res_d2o["ir_intensities_km_mol"] is not None and res_h2o["ir_intensities_km_mol"] is not None
+    assert sum(res_d2o["ir_intensities_km_mol"]) < sum(res_h2o["ir_intensities_km_mol"])
+
+    # ------------------------------------------------------------------
+    # Part B: Real 10-atom ethylene carbonate h4-EC vs d4-EC geometry + 24-mode Hessian
+    # ------------------------------------------------------------------
+    d4_xyz = REPO_ROOT / "examples" / "student_inputs" / "chem312_team6_d4_ethylene_carbonate.xyz"
+    d4_iso = json.loads(
+        (REPO_ROOT / "examples" / "student_inputs" / "chem312_team6_d4_ethylene_carbonate_isotopes.json").read_text(
+            encoding="utf-8"
+        )
+    )
+    frame_ec = handoff.read_input(d4_xyz, charge=0, multiplicity=1)
+    syms_ec = list(frame_ec["symbols"])
+    coords_ec = np.asarray(frame_ec["coords"], dtype=np.float64)
+    masses_d4 = [float(m) for m in d4_iso["masses_amu"]]
+    masses_h4 = [m_h1 if i in (6, 7, 8, 9) else float(m) for i, m in enumerate(masses_d4)]
+
+    # Build real covalent bonding graph from actual EC interatomic distances (< 1.60 A)
+    adj: dict[int, list[int]] = {i: [] for i in range(10)}
+    ec_bonds: list[tuple[int, int, float]] = []
+    for i in range(10):
+        for j in range(i + 1, 10):
+            dist = float(np.linalg.norm(coords_ec[i] - coords_ec[j]))
+            if dist < 1.60:
+                adj[i].append(j)
+                adj[j].append(i)
+                pair = {syms_ec[i], syms_ec[j]}
+                if pair == {"C", "O"} and dist < 1.25:
+                    k_bond = 0.85  # C=O carbonyl stretch (~1800 cm^-1)
+                elif pair == {"C", "O"}:
+                    k_bond = 0.38  # C-O ring ester stretch
+                elif pair == {"C", "C"}:
+                    k_bond = 0.34  # C-C ring stretch
+                else:
+                    k_bond = 0.33  # C-H / C-D stretch (~3000 -> ~2200 cm^-1)
+                ec_bonds.append((i, j, k_bond))
+    assert len(ec_bonds) == 10  # 5-membered ring (5) + C=O (1) + 4 C-H (4)
+
+    ec_angles: list[tuple[int, int, int, float]] = []
+    for center, nbrs in adj.items():
+        for a_idx in range(len(nbrs)):
+            for b_idx in range(a_idx + 1, len(nbrs)):
+                ec_angles.append((nbrs[a_idx], center, nbrs[b_idx], 0.14))
+
+    ec_dihedrals: list[tuple[int, int, int, int, float]] = []
+    seen_dihed: set[tuple[int, int, int, int]] = set()
+    for j in range(10):
+        for k in adj[j]:
+            if j >= k:
+                continue
+            for i in adj[j]:
+                if i == k:
+                    continue
+                for l_idx in adj[k]:
+                    if l_idx in (i, j):
+                        continue
+                    key = (i, j, k, l_idx)
+                    if key not in seen_dihed:
+                        seen_dihed.add(key)
+                        ec_dihedrals.append((i, j, k, l_idx, 0.04))
+
+    hess_ec = _build_internal_forcefield_hessian_eh_bohr2(
+        coords_ec, ec_bonds, ec_angles, ec_dihedrals
+    )
+    # Verify both (3N, 3N) and PySCF (N, N, 3, 3) Hessian tensor shapes produce identical physics
+    hess_ec_4d = hess_ec.reshape(10, 3, 10, 3).transpose(0, 2, 1, 3)
+    e_elec_ec = -342.456789
+
+    res_h4 = conformer_dedup_ops.recompute_isotope_harmonic_and_thermo(
+        syms_ec, coords_ec, hess_ec, e_elec_ec, masses_h4
+    )
+    res_d4 = conformer_dedup_ops.recompute_isotope_harmonic_and_thermo(
+        syms_ec, coords_ec, hess_ec_4d, e_elec_ec, masses_d4
+    )
+
+    assert res_h4["n_imaginary"] == 0 and res_d4["n_imaginary"] == 0
+    assert len(res_h4["frequencies_cm1"]) == 24 and len(res_d4["frequencies_cm1"]) == 24
+
+    # 1. Exact rotational constants (A, B, C) strictly decrease for d4-EC vs h4-EC
+    for key in ("A", "B", "C"):
+        assert res_d4["rotational_constants_mhz"][key] < res_h4["rotational_constants_mhz"][key]
+    assert res_h4["rotational_constants_mhz"]["A"] - res_d4["rotational_constants_mhz"]["A"] > 1000.0
+
+    # 2. Exact 24-mode Teller-Redlich product rule across h4-EC -> d4-EC (4 H -> 4 D => (m_H/m_D)^6)
+    ec_freq_prod_ratio = math.prod(res_d4["frequencies_cm1"]) / math.prod(res_h4["frequencies_cm1"])
+    ec_i_ratio = math.prod(res_d4["moments_of_inertia_amu_a2"]) / math.prod(res_h4["moments_of_inertia_amu_a2"])
+    ec_m_ratio = res_d4["total_mass_amu"] / res_h4["total_mass_amu"]
+    ec_tr_exact = ((m_h1 / m_d2) ** 6.0) * (ec_m_ratio ** 1.5) * math.sqrt(ec_i_ratio)
+    assert ec_freq_prod_ratio == pytest.approx(ec_tr_exact, rel=1e-10)
+
+    # Top 4 C-H stretches drop sharply into C-D stretch region (~0.72x)
+    for nu_ch, nu_cd in zip(res_h4["frequencies_cm1"][-4:], res_d4["frequencies_cm1"][-4:]):
+        assert nu_cd < nu_ch
+        assert 0.70 < (nu_cd / nu_ch) < 0.76
+
+    # 3. ZPE, H(298), and G(298) strictly decrease for d4-EC vs h4-EC
+    assert res_d4["zpe_hartree"] < res_h4["zpe_hartree"]
+    assert (res_h4["zpe_hartree"] - res_d4["zpe_hartree"]) > 0.010  # > 6.3 kcal/mol ZPE drop for 4 D
+    assert res_d4["enthalpy_298_hartree"] < res_h4["enthalpy_298_hartree"]
+    assert res_d4["gibbs_298_hartree"] < res_h4["gibbs_298_hartree"]
+    assert res_d4["g_298_hartree"] == pytest.approx(res_d4["gibbs_298_hartree"], abs=1e-15)
+    assert res_d4["delta_g_298_hartree"] == pytest.approx(res_d4["gibbs_298_hartree"], abs=1e-15)
+    assert res_d4["e0_hartree"] == pytest.approx(e_elec_ec + res_d4["zpe_hartree"], abs=1e-15)
+
+
+def test_wave6d_misordered_or_wrong_element_masses_json_fails_closed(tmp_path: Path) -> None:
+    """Verify load_and_normalize_deuterium_xyz fails closed on misordered, wrong-element, or non-D masses JSON."""
+    d4_xyz = REPO_ROOT / "examples" / "student_inputs" / "chem312_team6_d4_ethylene_carbonate.xyz"
+    d4_iso = json.loads(
+        (REPO_ROOT / "examples" / "student_inputs" / "chem312_team6_d4_ethylene_carbonate_isotopes.json").read_text(
+            encoding="utf-8"
+        )
+    )
+
+    # 1. Swapped C (index 0) and D (index 6) in raw list -> ELEMENT_MASS_MISMATCH
+    swapped_masses = list(d4_iso["masses_amu"])
+    swapped_masses[0], swapped_masses[6] = swapped_masses[6], swapped_masses[0]
+    bad_swap = tmp_path / "swapped_masses.json"
+    bad_swap.write_text(json.dumps({"masses_amu": swapped_masses}) + "\n", encoding="utf-8", newline="\n")
+    with pytest.raises(ValueError, match="ELEMENT_MASS_MISMATCH"):
+        run_conformers_v13.load_and_normalize_deuterium_xyz(
+            d4_xyz, charge=0, multiplicity=1, masses_json=bad_swap
+        )
+
+    # 2. Wrong element mass (F = 18.998 u placed on O at index 1) -> ELEMENT_MASS_MISMATCH
+    wrong_el = list(d4_iso["masses_amu"])
+    wrong_el[1] = 18.998403162
+    bad_el = tmp_path / "wrong_element_masses.json"
+    bad_el.write_text(json.dumps(wrong_el) + "\n", encoding="utf-8", newline="\n")
+    with pytest.raises(ValueError, match="ELEMENT_MASS_MISMATCH"):
+        run_conformers_v13.load_and_normalize_deuterium_xyz(
+            d4_xyz, charge=0, multiplicity=1, masses_json=bad_el
+        )
+
+    # 3. Literal 'D' in XYZ paired with 1H mass (1.007825 u) -> DEUTERIUM_MASS_MISMATCH
+    lit_d_xyz = tmp_path / "literal_d_ec.xyz"
+    lines = d4_xyz.read_text(encoding="utf-8").splitlines()
+    for i in range(8, 12):
+        lines[i] = "D" + lines[i][1:]
+    lit_d_xyz.write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
+    h1_masses = list(d4_iso["masses_amu"])
+    h1_masses[6] = 1.00782503223
+    bad_d = tmp_path / "h1_on_literal_d.json"
+    bad_d.write_text(json.dumps({"masses_amu": h1_masses}) + "\n", encoding="utf-8", newline="\n")
+    with pytest.raises(ValueError, match="DEUTERIUM_MASS_MISMATCH"):
+        run_conformers_v13.load_and_normalize_deuterium_xyz(
+            lit_d_xyz, charge=0, multiplicity=1, masses_json=bad_d
+        )
+
+
+def test_wave6d_preflight_only_works_in_pure_stdlib_environment() -> None:
+    """Verify both run_conformers_v13.py and nci_bsse_ops.py --preflight-only run cleanly with zero third-party deps."""
+    stdlib_probe = (
+        "import json, sys\n"
+        "class _BlockThirdParty:\n"
+        "    def find_spec(self, name, path, target=None):\n"
+        "        if name.split('.')[0] in ('numpy', 'scipy', 'rdkit', 'pyscf', 'mendeleev'):\n"
+        "            raise ImportError(f'blocked {name}')\n"
+        "sys.meta_path.insert(0, _BlockThirdParty())\n"
+        "sys.path.insert(0, 'student')\n"
+        "sys.path.insert(0, 'scripts')\n"
+        "import run_conformers_v13, nci_bsse_ops\n"
+        "rc1 = run_conformers_v13.main(['examples/student_inputs/chem312_team6_d4_ethylene_carbonate.xyz', '--preflight-only'])\n"
+        "assert rc1 == 0, f'run_conformers_v13 preflight failed: {rc1}'\n"
+        "rc2 = nci_bsse_ops.main(['--plan-crest', '--xyz', 'water_dimer.xyz', '--monomer-a-atoms', '3', '--preflight-only'])\n"
+        "assert rc2 == 0, f'nci_bsse_ops preflight failed: {rc2}'\n"
+        "print('STDLIB_PREFLIGHT_OK')\n"
+    )
+    proc = subprocess.run(
+        [sys.executable, "-c", stdlib_probe],
+        cwd=str(REPO_ROOT),
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 0, f"Pure-stdlib preflight failed:\nSTDOUT:{proc.stdout}\nSTDERR:{proc.stderr}"
+    assert "STDLIB_PREFLIGHT_OK" in proc.stdout

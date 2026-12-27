@@ -19,8 +19,10 @@ from pathlib import Path
 import sys
 from typing import Any, Mapping, Sequence
 
-import numpy as np
-from scipy.optimize import linear_sum_assignment
+try:
+    import numpy as np
+except ImportError:  # pragma: no cover - stdlib-only preflight environments
+    np = None  # type: ignore[assignment]
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(REPO_ROOT / "student") not in sys.path:
@@ -34,6 +36,25 @@ DEBYE_PER_AU_DIPOLE = 2.541746473
 # I_k (km/mol) = (N_A * pi / (3 * c^2 * 4*pi*eps_0)) * |d mu / d Q_k|^2
 # When d mu / d Q_k is in Debye / (Angstrom * sqrt(amu)): factor = 42.256133...
 DIPOLE_DERIV_DEBYE_ANG_SQRT_AMU_TO_KM_MOL = 42.256133
+
+# Exact CODATA 2018 fundamental physical constants for RRHO thermochemistry & spectroscopy
+HARTREE_TO_JOULE = 4.3597447222071e-18
+BOHR_TO_METER = BOHR_TO_ANGSTROM * 1e-10
+AMU_TO_KG = 1.66053906660e-27
+PLANCK_H_JS = 6.62607015e-34
+SPEED_OF_LIGHT_M_S = 299792458.0
+BOLTZMANN_KB_J_K = 1.380649e-23
+HARTREE_TO_CM1 = HARTREE_TO_JOULE / (PLANCK_H_JS * SPEED_OF_LIGHT_M_S * 100.0)
+CONV_AMU_A2_TO_MHZ = PLANCK_H_JS / (8.0 * math.pi * math.pi * AMU_TO_KG * 1e-20 * 1e6)
+HESS_EIG_TO_CM1 = (
+    1.0 / (2.0 * math.pi * SPEED_OF_LIGHT_M_S * 100.0)
+) * math.sqrt(HARTREE_TO_JOULE / (BOHR_TO_METER * BOHR_TO_METER * AMU_TO_KG))
+
+
+def _require_numpy() -> Any:
+    if np is None:
+        raise ImportError("numpy is required for numerical conformer/spectroscopy operations.")
+    return np
 
 DEFAULT_XTB_ENERGY_TOL_KCAL = 0.05
 DEFAULT_XTB_ROT_CONST_REL_TOL = 0.01
@@ -83,6 +104,9 @@ def _hungarian_element_permutation(
     q_target: np.ndarray,
 ) -> np.ndarray:
     """Find minimum-distance same-element atom assignment via SciPy `linear_sum_assignment`."""
+    from scipy.optimize import linear_sum_assignment  # noqa: E402
+
+    _require_numpy()
     n_atoms = len(symbols)
     perm = np.arange(n_atoms, dtype=int)
     by_el: dict[str, list[int]] = {}
@@ -655,6 +679,302 @@ def ir_intensities_from_dipole_derivatives(
     return intensities
 
 
+def compute_rotational_constants_and_axes_from_masses(
+    coords_ang: Any,
+    masses_amu: Sequence[float],
+) -> dict[str, Any]:
+    """Compute exact principal moments of inertia, principal axes, and rotational constants (MHz) for explicit masses."""
+    _require_numpy()
+    coords = np.asarray(coords_ang, dtype=np.float64)
+    masses = np.asarray(masses_amu, dtype=np.float64)
+    if coords.ndim != 2 or coords.shape[1] != 3:
+        raise ValueError(f"coords_ang must have shape (N, 3); got {coords.shape}.")
+    n_atoms = int(coords.shape[0])
+    if masses.ndim != 1 or masses.size != n_atoms:
+        raise ValueError(f"masses_amu length ({masses.size}) != atom count ({n_atoms}).")
+    if n_atoms < 1 or not np.all(np.isfinite(masses)) or np.any(masses <= 0.0):
+        raise ValueError("masses_amu must contain strictly positive finite atomic masses.")
+    if not np.all(np.isfinite(coords)):
+        raise ValueError("coords_ang must contain only finite coordinates.")
+
+    total_mass = float(np.sum(masses))
+    com = np.sum(masses[:, None] * coords, axis=0) / total_mass
+    rel = coords - com[None, :]
+
+    inertia = np.zeros((3, 3), dtype=np.float64)
+    for m_i, r_i in zip(masses, rel):
+        r2 = float(np.dot(r_i, r_i))
+        inertia += float(m_i) * (r2 * np.eye(3, dtype=np.float64) - np.outer(r_i, r_i))
+    inertia = 0.5 * (inertia + inertia.T)
+
+    eigvals, eigvecs = np.linalg.eigh(inertia)
+    order = np.argsort(eigvals)
+    moments = np.maximum(eigvals[order], 0.0)
+    axes = eigvecs[:, order].copy()
+    if np.linalg.det(axes) < 0.0:
+        axes[:, 2] *= -1.0
+
+    i_a, i_b, i_c = float(moments[0]), float(moments[1]), float(moments[2])
+    is_atom = n_atoms == 1
+    is_linear = (n_atoms >= 2) and (i_a <= 1e-6 * max(i_c, 1.0))
+
+    if is_atom:
+        a_mhz, b_mhz, c_mhz = None, None, None
+    elif is_linear:
+        a_mhz = None
+        b_mhz = float(CONV_AMU_A2_TO_MHZ / i_b) if i_b > 1e-12 else None
+        c_mhz = float(CONV_AMU_A2_TO_MHZ / i_c) if i_c > 1e-12 else None
+    else:
+        a_mhz = float(CONV_AMU_A2_TO_MHZ / i_a)
+        b_mhz = float(CONV_AMU_A2_TO_MHZ / i_b)
+        c_mhz = float(CONV_AMU_A2_TO_MHZ / i_c)
+
+    return {
+        "rotational_constants_mhz": {
+            "A": a_mhz,
+            "B": b_mhz,
+            "C": c_mhz,
+            "A_e": a_mhz,
+            "B_e": b_mhz,
+            "C_e": c_mhz,
+        },
+        "rotational_constants_tuple_mhz": (a_mhz, b_mhz, c_mhz),
+        "moments_of_inertia_amu_a2": [i_a, i_b, i_c],
+        "principal_axes": axes,
+        "com_ang": com,
+        "total_mass_amu": total_mass,
+        "is_linear": bool(is_linear),
+        "is_atom": bool(is_atom),
+    }
+
+
+def compute_rotational_constants_mhz_from_masses(
+    symbols: Sequence[str],
+    coords_ang: Any,
+    masses_amu: Sequence[float],
+) -> dict[str, float | None]:
+    """Return exact equilibrium rotational constants (MHz) dict for explicit per-atom isotope masses."""
+    if len(symbols) != len(masses_amu):
+        raise ValueError(f"symbols length ({len(symbols)}) != masses_amu length ({len(masses_amu)}).")
+    info = compute_rotational_constants_and_axes_from_masses(coords_ang, masses_amu)
+    return dict(info["rotational_constants_mhz"])
+
+
+def recompute_isotope_harmonic_and_thermo(
+    symbols: Sequence[str],
+    coords_ang: Any,
+    hessian_hartree_bohr2: Any,
+    electronic_energy_hartree: float,
+    masses_amu: Sequence[float],
+    *,
+    dipole_deriv_au_bohr: Any | None = None,
+    temperature_k: float = 298.15,
+    pressure_pa: float = 101325.0,
+    symmetry_number: int = 1,
+    spin_multiplicity: int = 1,
+) -> dict[str, Any]:
+    """Exact isotope-mass-aware Eckart harmonic analysis, RRHO thermochemistry, rotational constants, and IR intensities.
+
+    Takes a mass-independent Cartesian Hessian (Hartree / Bohr^2) in either `(3N, 3N)` or PySCF
+    `(N, N, 3, 3)` layout, projects out the exact translational and rotational subspace in
+    mass-weighted Eckart coordinates for the supplied `masses_amu`, diagonalizes the internal
+    vibrational block, and evaluates exact CODATA 2018 RRHO ZPE, H(T), S(T), G(T), rotational
+    constants (A, B, C in MHz), and optional dipole-derivative IR intensities (km/mol).
+    """
+    _require_numpy()
+    n_atoms = len(symbols)
+    if n_atoms < 1:
+        raise ValueError("symbols must contain at least one atom.")
+    coords = np.asarray(coords_ang, dtype=np.float64)
+    if coords.shape != (n_atoms, 3):
+        raise ValueError(f"coords_ang must have shape ({n_atoms}, 3); got {coords.shape}.")
+    masses = np.asarray(masses_amu, dtype=np.float64)
+    if masses.shape != (n_atoms,) or not np.all(np.isfinite(masses)) or np.any(masses <= 0.0):
+        raise ValueError(f"masses_amu must be {n_atoms} strictly positive finite floats.")
+
+    hess_arr = np.asarray(hessian_hartree_bohr2, dtype=np.float64)
+    if hess_arr.shape == (n_atoms, n_atoms, 3, 3):
+        hess_2d = hess_arr.transpose(0, 2, 1, 3).reshape(3 * n_atoms, 3 * n_atoms)
+    elif hess_arr.shape == (3 * n_atoms, 3 * n_atoms):
+        hess_2d = hess_arr.copy()
+    else:
+        raise ValueError(
+            f"hessian_hartree_bohr2 must have shape ({3 * n_atoms}, {3 * n_atoms}) or "
+            f"({n_atoms}, {n_atoms}, 3, 3); got {hess_arr.shape}."
+        )
+    if not np.all(np.isfinite(hess_2d)):
+        raise ValueError("hessian_hartree_bohr2 must contain only finite entries.")
+    hess_2d = 0.5 * (hess_2d + hess_2d.T)
+
+    temp_k = float(temperature_k)
+    press_pa = float(pressure_pa)
+    sigma = int(symmetry_number)
+    spin_mult = int(spin_multiplicity)
+    if not math.isfinite(temp_k) or temp_k <= 0.0:
+        raise ValueError(f"temperature_k must be positive finite; got {temperature_k!r}.")
+    if not math.isfinite(press_pa) or press_pa <= 0.0:
+        raise ValueError(f"pressure_pa must be positive finite; got {pressure_pa!r}.")
+    if sigma < 1:
+        raise ValueError(f"symmetry_number must be >= 1; got {symmetry_number!r}.")
+    if spin_mult < 1:
+        raise ValueError(f"spin_multiplicity must be >= 1; got {spin_multiplicity!r}.")
+
+    rot_info = compute_rotational_constants_and_axes_from_masses(coords, masses)
+    axes = rot_info["principal_axes"]
+    com = rot_info["com_ang"]
+    rel = coords - com[None, :]
+    total_mass_amu = float(rot_info["total_mass_amu"])
+    is_atom = bool(rot_info["is_atom"])
+    is_linear = bool(rot_info["is_linear"])
+
+    # Exact mass-weighted Hessian and Eckart translational + rotational projector
+    sqrt_m = np.sqrt(masses)
+    inv_sqrt_m = np.repeat(1.0 / sqrt_m, 3)
+    h_mw = hess_2d * inv_sqrt_m[:, None] * inv_sqrt_m[None, :]
+    h_mw = 0.5 * (h_mw + h_mw.T)
+
+    tr_cols: list[np.ndarray] = []
+    for axis_idx in range(3):
+        vec = np.zeros((n_atoms, 3), dtype=np.float64)
+        vec[:, axis_idx] = sqrt_m
+        tr_cols.append(vec.reshape(3 * n_atoms))
+    for r_idx in range(3):
+        axis_vec = axes[:, r_idx]
+        cross = np.cross(axis_vec[None, :], rel) * sqrt_m[:, None]
+        col = cross.reshape(3 * n_atoms)
+        if float(np.linalg.norm(col)) > 1e-8:
+            tr_cols.append(col)
+
+    tr_mat = np.column_stack(tr_cols)
+    u_full, s_vals, _ = np.linalg.svd(tr_mat, full_matrices=True)
+    n_tr = int(np.sum(s_vals > 1e-8))
+    q_vib = u_full[:, n_tr:]
+    n_vib = int(q_vib.shape[1])
+
+    if n_vib > 0:
+        h_vib = q_vib.T @ h_mw @ q_vib
+        h_vib = 0.5 * (h_vib + h_vib.T)
+        eigvals, eigvecs_vib = np.linalg.eigh(h_vib)
+        l_mw = q_vib @ eigvecs_vib  # (3N, n_vib), orthonormal columns
+        l_cart = (inv_sqrt_m[:, None] * l_mw).T.reshape(n_vib, n_atoms, 3)
+        freqs_cm1 = [
+            float(HESS_EIG_TO_CM1 * math.sqrt(ev)) if ev >= 0.0 else float(-HESS_EIG_TO_CM1 * math.sqrt(-ev))
+            for ev in eigvals
+        ]
+        n_imag = sum(1 for f in freqs_cm1 if f < -1e-3)
+    else:
+        l_cart = np.zeros((0, n_atoms, 3), dtype=np.float64)
+        freqs_cm1 = []
+        n_imag = 0
+
+    # Exact CODATA 2018 RRHO thermochemistry
+    kbt_j = BOLTZMANN_KB_J_K * temp_k
+    m_kg = total_mass_amu * AMU_TO_KG
+    q_trans = ((2.0 * math.pi * m_kg * kbt_j) / (PLANCK_H_JS * PLANCK_H_JS)) ** 1.5 * (kbt_j / press_pa)
+    e_trans_j = 1.5 * kbt_j
+    h_trans_j = 2.5 * kbt_j
+    s_trans_jk = BOLTZMANN_KB_J_K * (math.log(q_trans) + 2.5)
+
+    a_mhz, b_mhz, c_mhz = rot_info["rotational_constants_tuple_mhz"]
+    if is_atom:
+        e_rot_j = 0.0
+        s_rot_jk = 0.0
+    elif is_linear:
+        if b_mhz is None or b_mhz <= 0.0:
+            raise ValueError("Linear molecule has zero rotational constant B.")
+        theta_r = (PLANCK_H_JS * (b_mhz * 1e6)) / BOLTZMANN_KB_J_K
+        q_rot = temp_k / (float(sigma) * theta_r)
+        e_rot_j = kbt_j
+        s_rot_jk = BOLTZMANN_KB_J_K * (math.log(q_rot) + 1.0)
+    else:
+        assert a_mhz is not None and b_mhz is not None and c_mhz is not None
+        theta_a = (PLANCK_H_JS * (a_mhz * 1e6)) / BOLTZMANN_KB_J_K
+        theta_b = (PLANCK_H_JS * (b_mhz * 1e6)) / BOLTZMANN_KB_J_K
+        theta_c = (PLANCK_H_JS * (c_mhz * 1e6)) / BOLTZMANN_KB_J_K
+        q_rot = (math.sqrt(math.pi) / float(sigma)) * math.sqrt(
+            (temp_k ** 3) / (theta_a * theta_b * theta_c)
+        )
+        e_rot_j = 1.5 * kbt_j
+        s_rot_jk = BOLTZMANN_KB_J_K * (math.log(q_rot) + 1.5)
+
+    s_elec_jk = BOLTZMANN_KB_J_K * math.log(float(spin_mult))
+
+    zpe_j = 0.0
+    e_vib_therm_j = 0.0
+    s_vib_jk = 0.0
+    for nu in freqs_cm1:
+        if nu <= 1e-3:
+            continue
+        h_nu_j = PLANCK_H_JS * SPEED_OF_LIGHT_M_S * 100.0 * nu
+        zpe_j += 0.5 * h_nu_j
+        x_val = h_nu_j / kbt_j
+        if x_val < 700.0:
+            ex = math.exp(x_val)
+            e_vib_therm_j += h_nu_j / (ex - 1.0)
+            s_vib_jk += BOLTZMANN_KB_J_K * (x_val / (ex - 1.0) - math.log1p(-math.exp(-x_val)))
+
+    e_elec = float(electronic_energy_hartree)
+    zpe_eh = zpe_j / HARTREE_TO_JOULE
+    e0_eh = e_elec + zpe_eh
+    e_therm_corr_eh = (e_trans_j + e_rot_j + zpe_j + e_vib_therm_j) / HARTREE_TO_JOULE
+    h_corr_eh = (h_trans_j + e_rot_j + zpe_j + e_vib_therm_j) / HARTREE_TO_JOULE
+    s_tot_eh_k = (s_elec_jk + s_trans_jk + s_rot_jk + s_vib_jk) / HARTREE_TO_JOULE
+    enthalpy_eh = e_elec + h_corr_eh
+    gibbs_eh = enthalpy_eh - temp_k * s_tot_eh_k
+
+    ir_intensities: list[float] | None = None
+    ir_modes: list[dict[str, float]] | None = None
+    if dipole_deriv_au_bohr is not None:
+        dip_au = np.asarray(dipole_deriv_au_bohr, dtype=np.float64)
+        scale_au_to_deb_ang = DEBYE_PER_AU_DIPOLE / BOHR_TO_ANGSTROM
+        if dip_au.shape == (3, 3 * n_atoms):
+            dip_deb_ang = dip_au * scale_au_to_deb_ang
+        elif dip_au.shape == (n_atoms, 3, 3):
+            dip_deb_ang = np.transpose(dip_au, (2, 0, 1)) * scale_au_to_deb_ang
+        elif dip_au.shape == (3, n_atoms, 3):
+            dip_deb_ang = dip_au * scale_au_to_deb_ang
+        elif dip_au.shape == (3 * n_atoms, 3):
+            dip_deb_ang = dip_au.T * scale_au_to_deb_ang
+        else:
+            raise ValueError(
+                f"dipole_deriv_au_bohr must have shape (3, {3 * n_atoms}), ({n_atoms}, 3, 3), "
+                f"(3, {n_atoms}, 3), or ({3 * n_atoms}, 3); got {dip_au.shape}."
+            )
+        ir_intensities = ir_intensities_from_dipole_derivatives(dip_deb_ang, l_cart, masses)
+        ir_modes = [
+            {"wavenumber_cm1": float(w), "intensity_km_mol": float(inten)}
+            for w, inten in zip(freqs_cm1, ir_intensities)
+        ]
+
+    return {
+        "frequencies_cm1": freqs_cm1,
+        "n_imaginary": int(n_imag),
+        "n_imaginary_modes": int(n_imag),
+        "zpe_hartree": float(zpe_eh),
+        "e0_hartree": float(e0_eh),
+        "thermal_energy_corr_hartree": float(e_therm_corr_eh),
+        "enthalpy_corr_hartree": float(h_corr_eh),
+        "enthalpy_298_hartree": float(enthalpy_eh),
+        "entropy_298_hartree_per_k": float(s_tot_eh_k),
+        "gibbs_298_hartree": float(gibbs_eh),
+        "g_298_hartree": float(gibbs_eh),
+        "delta_g_298_hartree": float(gibbs_eh),
+        "temperature_k": float(temp_k),
+        "pressure_pa": float(press_pa),
+        "symmetry_number": int(sigma),
+        "spin_multiplicity": int(spin_mult),
+        "rotational_constants_mhz": dict(rot_info["rotational_constants_mhz"]),
+        "moments_of_inertia_amu_a2": list(rot_info["moments_of_inertia_amu_a2"]),
+        "total_mass_amu": float(total_mass_amu),
+        "is_linear": bool(is_linear),
+        "normal_modes_cart": l_cart,
+        "ir_intensities_km_mol": ir_intensities,
+        "ir_modes": ir_modes,
+        "masses_amu": [float(m) for m in masses],
+        "isotope_masses_applied_to_physics": True,
+    }
+
+
 def compute_ir_intensities_km_mol(
     mol: Any,
     mf: Any,
@@ -663,14 +983,17 @@ def compute_ir_intensities_km_mol(
     normal_modes_cart: Any | None = None,
     masses_amu: Sequence[float] | None = None,
     fd_step_ang: float = 0.005,
+    temperature_k: float = 298.15,
+    pressure_pa: float = 101325.0,
+    symmetry_number: int = 1,
 ) -> dict[str, Any]:
-    """Compute harmonic IR intensities (km/mol) via PySCF analytical `dipder` or central FD fallback (`UX-68`).
+    """Compute isotope-mass-aware harmonic frequencies, RRHO thermochemistry, rotational constants, and IR intensities (km/mol).
 
-    Never fabricates intensity=1.0: performs genuine PySCF dipole-derivative evaluation along
-    either analytic Hessian `dipder` or central finite-difference displacements along each
-    normal mode (2 * n_modes SCF evaluations with density-matrix initial guess reuse).
+    Never fabricates intensity=1.0: performs genuine PySCF Hessian + dipole-derivative evaluation
+    via analytic `dipder` or central finite-difference displacements along each isotope-mass-weighted
+    normal mode, returning full isotope-consistent harmonic, thermochemical, rotational, and IR outputs.
     """
-    from pyscf.hessian import thermo  # noqa: E402
+    _require_numpy()
     import conformers  # noqa: E402
 
     masses = (
@@ -678,26 +1001,69 @@ def compute_ir_intensities_km_mol(
         if masses_amu is not None
         else np.asarray(conformers.get_monoisotopic_masses_amu(mol), dtype=np.float64)
     )
+    n_atoms = int(mol.natm)
+    eq_coords_ang = np.asarray(mol.atom_coords(unit="Angstrom"), dtype=np.float64)
+    symbols = [mol.atom_symbol(i) for i in range(n_atoms)]
     if hess_raw is None:
         hess_raw, _ = conformers.compute_validated_pyscf_hessian(mf, enforce_asr=True)
-    if normal_modes_cart is None:
-        harm = thermo.harmonic_analysis(mol, hess_raw, mass=masses)
-        normal_modes_cart = np.asarray(harm["norm_mode"], dtype=np.float64)
-        raw_freqs = harm["freq_wavenumber"]
-        freqs_cm1 = [
-            -abs(float(complex(v).imag)) if abs(complex(v).imag) > 1e-6 else float(complex(v).real)
-            for v in raw_freqs
-        ]
-    else:
-        normal_modes_cart = np.asarray(normal_modes_cart, dtype=np.float64)
-        freqs_cm1 = []
 
-    n_atoms = int(mol.natm)
-    modes_3d = (
-        normal_modes_cart.reshape(-1, n_atoms, 3)
-        if normal_modes_cart.ndim == 2
-        else normal_modes_cart
+    thermo_out = recompute_isotope_harmonic_and_thermo(
+        symbols,
+        eq_coords_ang,
+        hess_raw,
+        float(mf.e_tot),
+        masses,
+        temperature_k=temperature_k,
+        pressure_pa=pressure_pa,
+        symmetry_number=symmetry_number,
+        spin_multiplicity=int(getattr(mol, "spin", 0)) + 1,
     )
+    freqs_cm1 = list(thermo_out["frequencies_cm1"])
+
+    if normal_modes_cart is None:
+        modes_3d = np.asarray(thermo_out["normal_modes_cart"], dtype=np.float64)
+    else:
+        nm_arr = np.asarray(normal_modes_cart, dtype=np.float64)
+        modes_3d = nm_arr.reshape(-1, n_atoms, 3) if nm_arr.ndim == 2 else nm_arr
+
+    # Project equilibrium dipole onto the exact isotope-mass principal-axis frame
+    dm0 = mf.make_rdm1()
+    dip_pa_list: list[float] | None = None
+    try:
+        dip_cart = np.asarray(
+            mf.dip_moment(mol=mol, dm=dm0, unit="Debye", verbose=0),
+            dtype=np.float64,
+        )
+        rot_axes = compute_rotational_constants_and_axes_from_masses(eq_coords_ang, masses)["principal_axes"]
+        dip_pa = rot_axes.T @ dip_cart
+        dip_pa_list = [float(x) for x in dip_pa]
+    except (AttributeError, NotImplementedError, RuntimeError, TypeError, ValueError):
+        dip_pa_list = None
+
+    def _package_result(ints: list[float], method_tag: str) -> dict[str, Any]:
+        ir_modes = [
+            {"wavenumber_cm1": float(w), "intensity_km_mol": float(inten)}
+            for w, inten in zip(freqs_cm1, ints)
+        ]
+        return {
+            "ir_intensities_km_mol": ints,
+            "ir_modes": ir_modes,
+            "ir_intensity_method": method_tag,
+            "frequencies_cm1": freqs_cm1,
+            "n_imaginary": int(thermo_out["n_imaginary"]),
+            "n_imaginary_modes": int(thermo_out["n_imaginary_modes"]),
+            "zpe_hartree": float(thermo_out["zpe_hartree"]),
+            "e0_hartree": float(thermo_out["e0_hartree"]),
+            "enthalpy_298_hartree": float(thermo_out["enthalpy_298_hartree"]),
+            "entropy_298_hartree_per_k": float(thermo_out["entropy_298_hartree_per_k"]),
+            "gibbs_298_hartree": float(thermo_out["gibbs_298_hartree"]),
+            "g_298_hartree": float(thermo_out["g_298_hartree"]),
+            "delta_g_298_hartree": float(thermo_out["delta_g_298_hartree"]),
+            "rotational_constants_mhz": dict(thermo_out["rotational_constants_mhz"]),
+            "dipole_principal_axes_debye": dip_pa_list,
+            "masses_amu": list(thermo_out["masses_amu"]),
+            "isotope_masses_applied_to_physics": True,
+        }
 
     # 1. Try analytic PySCF Hessian dipole derivative (`dipder` / `make_dipder`) if available
     try:
@@ -716,18 +1082,11 @@ def compute_ir_intensities_km_mol(
                 dip_deb_ang = None
             if dip_deb_ang is not None and np.all(np.isfinite(dip_deb_ang)):
                 ints = ir_intensities_from_dipole_derivatives(dip_deb_ang, modes_3d, masses)
-                return {
-                    "ir_intensities_km_mol": ints,
-                    "frequencies_cm1": freqs_cm1,
-                    "ir_intensity_method": "pyscf_analytic_dipder",
-                }
+                return _package_result(ints, "pyscf_analytic_dipder")
     except (AttributeError, NotImplementedError, RuntimeError, TypeError, ValueError):
         dip_deb_ang = None
 
     # 2. Central finite-difference dipole derivative along mass-weighted normal modes (exact, universal)
-    eq_coords_ang = np.asarray(mol.atom_coords(unit="Angstrom"), dtype=np.float64)
-    symbols = [mol.atom_symbol(i) for i in range(n_atoms)]
-    dm0 = mf.make_rdm1()
     m_rep = np.repeat(masses, 3)
     h_step = float(fd_step_ang)
     intensities_fd: list[float] = []
@@ -760,8 +1119,4 @@ def compute_ir_intensities_km_mol(
             float(max(0.0, DIPOLE_DERIV_DEBYE_ANG_SQRT_AMU_TO_KM_MOL * float(np.dot(dmu_dq, dmu_dq))))
         )
 
-    return {
-        "ir_intensities_km_mol": intensities_fd,
-        "frequencies_cm1": freqs_cm1,
-        "ir_intensity_method": "pyscf_normal_mode_fd_dipole",
-    }
+    return _package_result(intensities_fd, "pyscf_normal_mode_fd_dipole")

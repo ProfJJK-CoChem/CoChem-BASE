@@ -43,6 +43,17 @@ def normalize_cli_course(raw: str | None) -> str | None:
         raise PortalBindingError(str(exc)) from exc
 
 
+def _safe_print(text: str = "", *, stream: Any = None) -> None:
+    """Print text safely even when a piped Windows stream uses cp1252 or ASCII."""
+    target = sys.stdout if stream is None else stream
+    try:
+        print(text, file=target)
+    except UnicodeEncodeError:
+        encoding = getattr(target, "encoding", None) or "ascii"
+        safe_text = text.encode(encoding, errors="replace").decode(encoding, errors="replace")
+        print(safe_text, file=target)
+
+
 def _emit_json(payload: dict[str, Any]) -> None:
     print(json.dumps(payload, indent=2, sort_keys=True))
 
@@ -51,7 +62,7 @@ def _emit_error(message: str, *, as_json: bool) -> int:
     if as_json:
         _emit_json({"ok": False, "error": message})
     else:
-        print(f"Error: {message}", file=sys.stderr)
+        _safe_print(f"Error: {message}", stream=sys.stderr)
     return 1
 
 
@@ -80,18 +91,18 @@ def _cmd_bind(args: argparse.Namespace) -> int:
             payload["course_selection"] = normalized_course
         _emit_json(payload)
         return 0
-    print("Your CoChem-BASE repository is now linked to your course assignment!")
-    print(f"  Term / Course : {saved['term']} / {saved['course']}")
-    print(f"  Team / Seat   : {saved['team_id']} / {saved['seat_code']} (engine seat: {saved['canonical_seat_code']})")
-    print(f"  Project Code  : {saved['project_code']}")
-    print(f"  GitHub Repo   : {saved['fork_url']} ({saved.get('repo_visibility', 'private')})")
+    _safe_print("Your CoChem-BASE repository is now linked to your course assignment!")
+    _safe_print(f"  Term / Course : {saved['term']} / {saved['course']}")
+    _safe_print(f"  Team / Seat   : {saved['team_id']} / {saved['seat_code']} (engine seat: {saved['canonical_seat_code']})")
+    _safe_print(f"  Project Code  : {saved['project_code']}")
+    _safe_print(f"  GitHub Repo   : {saved['fork_url']} ({saved.get('repo_visibility', 'private')})")
     if saved.get("target_name"):
         formula = f" ({saved['target_formula']})" if saved.get("target_formula") else ""
-        print(f"  Target        : {saved['target_name']}{formula}")
+        _safe_print(f"  Target        : {saved['target_name']}{formula}")
     if saved.get("dossier_path"):
-        print(f"  Dossier       : {saved['dossier_path']}")
-    print(f"  Saved To      : {path}")
-    print("No personal info, emails, A-numbers, or secrets were saved.")
+        _safe_print(f"  Dossier       : {saved['dossier_path']}")
+    _safe_print(f"  Saved To      : {path}")
+    _safe_print("No personal info, emails, A-numbers, or secrets were saved.")
     return 0
 
 
@@ -100,17 +111,17 @@ def _cmd_status(args: argparse.Namespace) -> int:
     if args.json:
         _emit_json({"ok": True, "linked": True, "binding": saved})
         return 0
-    print("Portal Link Status: LINKED")
-    print(f"  Term / Course : {saved['term']} / {saved['course']}")
-    print(f"  Team / Seat   : {saved['team_id']} / {saved['seat_code']} (engine seat: {saved['canonical_seat_code']})")
-    print(f"  Project Code  : {saved['project_code']}")
-    print(f"  GitHub Repo   : {saved['fork_url']} ({saved.get('repo_visibility', 'private')})")
-    print(f"  Target Card   : {saved['target_card_path']}")
+    _safe_print("Portal Link Status: LINKED")
+    _safe_print(f"  Term / Course : {saved['term']} / {saved['course']}")
+    _safe_print(f"  Team / Seat   : {saved['team_id']} / {saved['seat_code']} (engine seat: {saved['canonical_seat_code']})")
+    _safe_print(f"  Project Code  : {saved['project_code']}")
+    _safe_print(f"  GitHub Repo   : {saved['fork_url']} ({saved.get('repo_visibility', 'private')})")
+    _safe_print(f"  Target Card   : {saved['target_card_path']}")
     if saved.get("dossier_path"):
-        print(f"  Dossier       : {saved['dossier_path']}")
+        _safe_print(f"  Dossier       : {saved['dossier_path']}")
     if saved.get("target_name"):
         formula = f" ({saved['target_formula']})" if saved.get("target_formula") else ""
-        print(f"  Target        : {saved['target_name']}{formula}")
+        _safe_print(f"  Target        : {saved['target_name']}{formula}")
     return 0
 
 
@@ -142,11 +153,11 @@ def _cmd_verify(args: argparse.Namespace) -> int:
             },
         })
         return 0
-    print("Portal Link Verification: OK")
-    print(f"  Fork Origin   : {result['git_origin']['owner']}/{result['git_origin']['repo']}")
-    print(f"  Team / Seat   : {saved['team_id']} / {saved['seat_code']} (engine seat: {saved['canonical_seat_code']})")
-    print(f"  Target Card   : {saved['target_card_path']}")
-    print(f"  HMAC Checked  : {'yes' if result['hmac_verified'] else 'skipped (no secret env provided)'}")
+    _safe_print("Portal Link Verification: OK")
+    _safe_print(f"  Fork Origin   : {result['git_origin']['owner']}/{result['git_origin']['repo']}")
+    _safe_print(f"  Team / Seat   : {saved['team_id']} / {saved['seat_code']} (engine seat: {saved['canonical_seat_code']})")
+    _safe_print(f"  Target Card   : {saved['target_card_path']}")
+    _safe_print(f"  HMAC Checked  : {'yes' if result['hmac_verified'] else 'skipped (no secret env provided)'}")
     return 0
 
 
@@ -159,22 +170,22 @@ def _cmd_target_card(args: argparse.Namespace) -> int:
     if args.json:
         _emit_json({"ok": True, "target_card": info})
         return 0
-    print(f"Target Card for {info['team_id']}")
+    _safe_print(f"Target Card for {info['team_id']}")
     if info["target_name"]:
-        print(f"  Molecule      : {info['target_name']}")
+        _safe_print(f"  Molecule      : {info['target_name']}")
     if info["formula"]:
-        print(f"  Formula       : {info['formula']}")
+        _safe_print(f"  Formula       : {info['formula']}")
     if info["canonical_smiles"]:
-        print(f"  SMILES        : {info['canonical_smiles']}")
+        _safe_print(f"  SMILES        : {info['canonical_smiles']}")
     if info["inchikey_connectivity_14"]:
-        print(f"  InChIKey-14   : {info['inchikey_connectivity_14']}")
+        _safe_print(f"  InChIKey-14   : {info['inchikey_connectivity_14']}")
     if info["family"]:
-        print(f"  Family        : {info['family']}")
-    print(f"  File          : {info['relative_path']}")
+        _safe_print(f"  Family        : {info['family']}")
+    _safe_print(f"  File          : {info['relative_path']}")
     if info["bench_safety_and_gcms_locks"]:
-        print("  Safety Locks  :")
+        _safe_print("  Safety Locks  :")
         for lock in info["bench_safety_and_gcms_locks"]:
-            print(f"    - {lock}")
+            _safe_print(f"    - {lock}")
     return 0
 
 
@@ -191,16 +202,16 @@ def _cmd_dossier(args: argparse.Namespace) -> int:
             payload["course_selection"] = normalized_course
         _emit_json(payload)
         return 0
-    print(f"Research Dossier for {info['team_id']}")
-    print(f"  Title         : {info['title']}")
-    print(f"  Consensus URL : {info['consensus_url']}")
+    _safe_print(f"Research Dossier for {info['team_id']}")
+    _safe_print(f"  Title         : {info['title']}")
+    _safe_print(f"  Consensus URL : {info['consensus_url']}")
     target = info.get("target_card") or {}
     if target.get("target_name"):
         formula = f" ({target['formula']})" if target.get("formula") else ""
-        print(f"  Target        : {target['target_name']}{formula}")
+        _safe_print(f"  Target        : {target['target_name']}{formula}")
     if info.get("starter_xyz_relative_path"):
-        print(f"  Starter XYZ   : {info['starter_xyz_relative_path']}")
-    print(f"  Dossier File  : {info['relative_path']}")
+        _safe_print(f"  Starter XYZ   : {info['starter_xyz_relative_path']}")
+    _safe_print(f"  Dossier File  : {info['relative_path']}")
     return 0
 
 

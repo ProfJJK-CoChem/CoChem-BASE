@@ -669,6 +669,206 @@ def test_va6_round1_regressions_course_cli_underscore_pii_and_malformed_url(tmp_
     assert "does not match binding URI course" in json.loads(mismatch.stdout)["error"]
 
 
+def test_t01_r4_r5_course_loader_mismatch_carry_forward_cp1252_and_token_boundaries(tmp_path: Path) -> None:
+    """Zero-mock regressions for T-01 R4/R5:
+    - course_loader CLI rejects mismatched --course vs --target-dossier-link fail-closed
+    - course_loader CLI carries forward target_dossier_link on matching --course/--team-id
+      and clears it across different courses or different teams
+    - cochem_portal_link.py text output handles TEAM_01 Unicode '≡' safely on cp1252 pipes
+      while preserving full UTF-8 on UTF-8 stdout
+    - portal_binding.py token regexes reject underscore-delimited tokens without ReDoS
+    """
+    # 1. Hardened (?<![A-Za-z0-9]) token boundary checks in portal_binding.py
+    underscore_tokens = [
+        "tok_ghp_0123456789abcdef0123456789",
+        "my_github_pat_0123456789abcdef0123456789",
+        "key_sk-proj-0123456789abcdef0123456789",
+        "key_sk-0123456789abcdef0123456789",
+        "aws_AKIAIOSFODNN7EXAMPLE",
+        "g_AIzaSyA0123456789abcdef012345",
+        "sl_xoxb-0123456789-abcdef",
+        "prefix_ghp_0123456789abcdef0123_suffix",
+        "prefix_AKIAIOSFODNN7EXAMPLE_suffix",
+        "hdr_bearer abcdef0123456789abcdef",
+    ]
+    for bad_token in underscore_tokens:
+        with pytest.raises(PortalBindingError, match="PII or secret"):
+            assert_zero_pii_and_secrets({"field": bad_token})
+
+    # Non-boundary alphanumeric prefix should not false-positive; long benign strings finish linearly
+    assert_zero_pii_and_secrets({"field": "abcAKIAIOSFODNN7EXAMPLE"})
+    assert_zero_pii_and_secrets({"field": "_" + "a" * 5000})
+
+    # 2. Create real temporary cochem_cure provider for course_loader CLI course-mismatch & carry-forward tests
+    cure_src = tmp_path / "cure_pkg"
+    pkg_dir = cure_src / "cochem_cure"
+    pkg_dir.mkdir(parents=True, exist_ok=True)
+    (pkg_dir / "__init__.py").write_text(
+        'from cochem_cure import provider\n__all__ = ["provider"]\n',
+        encoding="utf-8",
+        newline="\n",
+    )
+    (pkg_dir / "provider.py").write_text(
+        '''"""Real temporary cochem.course-provider/1 fixture for T-01 CLI regression tests."""
+SCHEMA_VERSION = "cochem.course-provider/1"
+
+_COURSES = {
+    "CHEM312": {"course_id": "CHEM312", "title": "Organic Chemistry II CURE", "milestones": []},
+    "CHEM410": {"course_id": "CHEM410", "title": "Physical Chemistry I", "milestones": []},
+}
+
+def get_allowed_course_ids():
+    return tuple(_COURSES.keys())
+
+def validate_course_id(course_id):
+    cleaned = str(course_id or "").strip().upper()
+    if cleaned in _COURSES:
+        return cleaned
+    raise ValueError(f"Unknown course_id: {course_id!r}")
+
+def list_courses():
+    return [dict(v) for v in _COURSES.values()]
+
+def get_course_profile(course_id):
+    return dict(_COURSES[validate_course_id(course_id)])
+
+def get_course_milestones(course_id):
+    return list(_COURSES[validate_course_id(course_id)]["milestones"])
+
+def get_course_pathway(course_id):
+    cid = validate_course_id(course_id)
+    return {"course_id": cid, "profile": get_course_profile(cid), "milestones": []}
+''',
+        encoding="utf-8",
+        newline="\n",
+    )
+
+    art_dir = tmp_path / "course_cli_art"
+    raw_t3_uri = _sample_uri(course="CHEM312L", team_id="TEAM_03", seat_code="SEAT_A", project_code="PRJ-TFE03")
+    portal_t3_link = _encode_cure_bind_link(raw_t3_uri)
+
+    env_no_cure = dict(os.environ, PYTHONPATH=str(SRC_ROOT), COCHEM_ARTIFACT_DIR=str(art_dir))
+    env_with_cure = dict(
+        os.environ,
+        PYTHONPATH=os.pathsep.join([str(cure_src), str(SRC_ROOT)]),
+        COCHEM_ARTIFACT_DIR=str(art_dir),
+    )
+
+    def _run_course_cli(cli_args: list[str], env: dict[str, str]) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            [sys.executable, "-B", "-m", "cochem_base.course_loader", *cli_args],
+            input="",
+            env=env,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            timeout=30,
+            check=False,
+        )
+
+    # 2a. Mismatched --course vs --target-dossier-link fails closed BOTH without and with CoChem-CURE
+    for env_choice in (env_no_cure, env_with_cure):
+        bad_course = _run_course_cli(
+            ["--course", "CHEM410", "--target-dossier-link", portal_t3_link, "--json"],
+            env_choice,
+        )
+        assert bad_course.returncode == 2
+        err_payload = json.loads(bad_course.stderr)
+        assert err_payload["ok"] is False
+        assert "does not match target dossier link course" in err_payload["error"]
+        assert course_loader.load_course_mode_state(artifact_dir=art_dir)["is_course"] is False
+
+        bad_none = _run_course_cli(
+            ["--course", "NONE", "--target-dossier-link", portal_t3_link, "--json"],
+            env_choice,
+        )
+        assert bad_none.returncode == 2
+        assert "does not match target dossier link course" in json.loads(bad_none.stderr)["error"]
+
+    # 2b. Matching alias (--course 313 with CHEM312L binding) succeeds and saves canonical CHEM312 + URI
+    ok_bind = _run_course_cli(
+        ["--course", "313", "--target-dossier-link", portal_t3_link, "--json"],
+        env_with_cure,
+    )
+    assert ok_bind.returncode == 0, ok_bind.stdout + ok_bind.stderr
+    ok_state = json.loads(ok_bind.stdout)["state"]
+    assert ok_state["selected_course_id"] == "CHEM312"
+    assert ok_state["target_dossier_link"] == raw_t3_uri
+    assert ok_state["team_id"] == "TEAM_03"
+
+    # 2c. --course-only (same course or alias) carries forward prior target_dossier_link & team_id
+    for same_course_arg in ("CHEM312", "313"):
+        carry_course = _run_course_cli(["--course", same_course_arg, "--json"], env_with_cure)
+        assert carry_course.returncode == 0, carry_course.stdout + carry_course.stderr
+        carried = json.loads(carry_course.stdout)["state"]
+        assert carried["selected_course_id"] == "CHEM312"
+        assert carried["target_dossier_link"] == raw_t3_uri
+        assert carried["team_id"] == "TEAM_03"
+
+    # 2d. --team-id-only (same team) carries forward prior target_dossier_link & course
+    carry_team = _run_course_cli(["--team-id", "TEAM_03", "--json"], env_with_cure)
+    assert carry_team.returncode == 0, carry_team.stdout + carry_team.stderr
+    carried_team_state = json.loads(carry_team.stdout)["state"]
+    assert carried_team_state["selected_course_id"] == "CHEM312"
+    assert carried_team_state["target_dossier_link"] == raw_t3_uri
+    assert carried_team_state["team_id"] == "TEAM_03"
+
+    # 2e. --team-id-only (different team) updates team_id and clears stale TEAM_03 target_dossier_link
+    diff_team = _run_course_cli(["--team-id", "TEAM_05", "--json"], env_with_cure)
+    assert diff_team.returncode == 0, diff_team.stdout + diff_team.stderr
+    diff_team_state = json.loads(diff_team.stdout)["state"]
+    assert diff_team_state["selected_course_id"] == "CHEM312"
+    assert diff_team_state["team_id"] == "TEAM_05"
+    assert diff_team_state["target_dossier_link"] is None
+
+    # 2f. Re-seed CHEM312 + link, then switch to --course CHEM410 -> MUST NOT carry CHEM312 link across course
+    reseed = _run_course_cli(
+        ["--course", "CHEM312", "--target-dossier-link", portal_t3_link, "--json"],
+        env_with_cure,
+    )
+    assert reseed.returncode == 0
+    switch_course = _run_course_cli(["--course", "CHEM410", "--json"], env_with_cure)
+    assert switch_course.returncode == 0, switch_course.stdout + switch_course.stderr
+    switched_state = json.loads(switch_course.stdout)["state"]
+    assert switched_state["is_course"] is True
+    assert switched_state["selected_course_id"] == "CHEM410"
+    assert switched_state["target_dossier_link"] is None
+    assert switched_state["team_id"] is None
+
+    # 3. scripts/cochem_portal_link.py text output for TEAM_01 (contains Unicode '≡' U+2261)
+    #    must not crash on Windows cp1252 piped stdout while preserving full UTF-8 on UTF-8 pipes
+    repo = _init_private_template_repo(
+        tmp_path / "cp1252_repo",
+        "https://github.com/alice-chem/chem312-private-lab.git",
+        team_ids=("TEAM_01",),
+    )
+    cp1252_env = dict(os.environ, PYTHONIOENCODING="cp1252", PYTHONUTF8="0")
+    cp1252_proc = subprocess.run(
+        [sys.executable, str(CLI_SCRIPT), "dossier", "--repo-root", str(repo), "--team-id", "TEAM_01"],
+        capture_output=True,
+        env=cp1252_env,
+        timeout=30,
+        check=False,
+    )
+    assert cp1252_proc.returncode == 0, cp1252_proc.stderr.decode("cp1252", errors="replace")
+    cp1252_out = cp1252_proc.stdout.decode("cp1252")
+    assert "Research Dossier for TEAM_01" in cp1252_out
+    assert "Propargyl Formate" in cp1252_out
+    assert "https://consensus.app/search/" in cp1252_out
+
+    utf8_env = dict(os.environ, PYTHONIOENCODING="utf-8", PYTHONUTF8="1")
+    utf8_proc = subprocess.run(
+        [sys.executable, str(CLI_SCRIPT), "dossier", "--repo-root", str(repo), "--team-id", "TEAM_01"],
+        capture_output=True,
+        env=utf8_env,
+        timeout=30,
+        check=False,
+    )
+    assert utf8_proc.returncode == 0, utf8_proc.stderr.decode("utf-8", errors="replace")
+    utf8_out = utf8_proc.stdout.decode("utf-8")
+    assert "HC\u2261CCH2OCHO" in utf8_out
+
+
 def test_all_v2_deliverables_pure_lf_and_zero_mocks() -> None:
     deliverables = [
         REPO_ROOT / "src" / "cochem_base" / "portal_binding.py",

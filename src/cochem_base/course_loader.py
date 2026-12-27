@@ -810,13 +810,33 @@ def main(argv: Sequence[str] | None = None) -> int:
 
         selected_course_id: str | None = None
         cleared_course = False
+        parsed_link: portal_binding.ProjectBinding | None = None
+        if args.target_dossier_link is not None and args.target_dossier_link.strip():
+            parsed_link = portal_binding.parse_binding_uri(args.target_dossier_link)
+
         if args.course is not None:
             normalized_arg = normalize_course_selection(args.course)
+            if parsed_link is not None:
+                binding_course_norm = normalize_course_selection(parsed_link.course)
+                if normalized_arg != binding_course_norm:
+                    raise ValueError(
+                        f"Course option {args.course!r} (normalized: {normalized_arg!r}) "
+                        f"does not match target dossier link course {parsed_link.course!r} "
+                        f"(normalized: {binding_course_norm!r})."
+                    )
             if normalized_arg is None:
                 cleared_course = True
             else:
                 provider = _require_cure_provider()
                 selected_course_id = provider.validate_course_id(normalized_arg)
+                if parsed_link is not None:
+                    binding_course_norm = normalize_course_selection(parsed_link.course)
+                    if normalize_course_selection(selected_course_id) != binding_course_norm:
+                        raise ValueError(
+                            f"Course option {args.course!r} (normalized: {selected_course_id!r}) "
+                            f"does not match target dossier link course {parsed_link.course!r} "
+                            f"(normalized: {binding_course_norm!r})."
+                        )
             result["selected_course_id"] = selected_course_id
 
         if cleared_course:
@@ -832,17 +852,49 @@ def main(argv: Sequence[str] | None = None) -> int:
             or args.target_dossier_link is not None
             or args.team_id is not None
         ):
+            existing_state = load_course_mode_state(artifact_dir=args.artifact_dir)
             effective_course_id = selected_course_id
             if effective_course_id is None and args.course is None:
-                existing_state = load_course_mode_state(artifact_dir=args.artifact_dir)
                 if existing_state.get("is_course"):
                     effective_course_id = existing_state.get("selected_course_id")
+
+            effective_link = args.target_dossier_link
+            effective_team_id = args.team_id
+            if effective_link is None and existing_state.get("is_course"):
+                prior_link = existing_state.get("target_dossier_link")
+                prior_course = existing_state.get("selected_course_id")
+                prior_team = existing_state.get("team_id")
+                if prior_link:
+                    prior_binding = portal_binding.parse_binding_uri(prior_link)
+                    prior_link_course = normalize_course_selection(prior_binding.course)
+                    course_matches = (
+                        effective_course_id is None
+                        or normalize_course_selection(effective_course_id) == prior_link_course
+                    )
+                    team_matches = (
+                        effective_team_id is None
+                        or effective_team_id.strip() == prior_binding.team_id
+                    )
+                    if course_matches and team_matches:
+                        effective_link = prior_link
+                        if effective_team_id is None:
+                            effective_team_id = prior_binding.team_id
+                elif effective_team_id is None and prior_team:
+                    course_matches = (
+                        effective_course_id is None
+                        or prior_course is None
+                        or normalize_course_selection(effective_course_id)
+                        == normalize_course_selection(prior_course)
+                    )
+                    if course_matches:
+                        effective_team_id = prior_team
+
             state_path = save_course_mode_state(
                 True,
                 effective_course_id,
                 artifact_dir=args.artifact_dir,
-                target_dossier_link=args.target_dossier_link,
-                team_id=args.team_id,
+                target_dossier_link=effective_link,
+                team_id=effective_team_id,
             )
             result["state"] = load_course_mode_state(artifact_dir=args.artifact_dir)
             result["state_path"] = str(state_path)

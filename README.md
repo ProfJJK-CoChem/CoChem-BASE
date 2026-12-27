@@ -2,12 +2,7 @@
 
 [![License](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
 
-CoChem helps you study molecular shapes, energies, vibrational spectra, and
-rotational spectroscopy using open quantum chemistry calculations. **CoChem-BASE
-is the one repository you start with.** Its browser interface (**GitHub Codespaces**)
-and **GitHub Actions** workflows prepare `PySCF 2.14.0`, `xTB`, `CREST 3.0.2`,
-`AIMNet2`, `TOPOS`, `BENCH`, `TORQ`, `GEOM`, `SCRIBE`, and `SPCAT`/`SPFIT`
-without any local installation.
+You can use CoChem to study molecular shapes, energies, vibrational spectra, and rotational spectroscopy through open quantum chemistry calculations. **CoChem-BASE is the one repository you start with.** There is no need for local installation. The browser interface (**GitHub Codespaces**) and **GitHub Actions** workflows prepare `PySCF 2.14.0`, `xTB`, `CREST 3.0.2`, `AIMNet2`, `TOPOS`, `BENCH`, `TORQ`, `GEOM`, `SCRIBE`, and `SPCAT`/`SPFIT` for you.
 
 ---
 
@@ -78,23 +73,13 @@ cleanly on CPU.
 Open **Explain…** beside a setting, or **Scientific terms** in the sidebar,
 whenever a word is unfamiliar. You can read the help without losing your draft.
 
-**Save your work:** keep your original input files on your own computer and
-use **Download calculation bundle** after retrieving a result. Follow the guide's
-[save and submit steps](.docs/GET_STARTED.md#9-save-and-submit-your-work), then
-[stop your Codespace](.docs/GET_STARTED.md#10-stop-and-reopen-your-workspace)
-when finished.
+Do not lose your progress. Keep your original input files on your own computer. After a calculation has been run and you get the result, use Download calculation bundle. Follow the guide's [save and submit steps](.docs/GET_STARTED.md#9-save-and-submit-your-work), then [stop your Codespace](.docs/GET_STARTED.md#10-stop-and-reopen-your-workspace) when finished.
 
 ---
 
 ## Public-Fork CURE Route (4-Fork Team Protocol: `XYZ -> Multi-Seed CREST 3.0.2 -> Direct CPU PySCF`)
 
-**Cumberland University** (`CHEM 312 / 312L` Organic Chemistry II Lab) partnering
-with **Tennessee Tech University** (external CP-FTMW microwave spectroscopy
-collaborator) supports an open-engine 4-Fork public CURE route covering
-`H, B, C, N, O, F, Si, P, S, Cl, Br`, charges `-2..+2`, multiplicities `1..3`, up
-to 64 atoms, and 256 conformer/trajectory frames. (Separate private/template
-research projects for CHEM 490 also support optional ORCA 7.0.0 (CUDA 13), CFOUR, SPFIT,
-and SPCAT workflows via the Student ↔ Professor Handoff.)
+In this CHEM 312 / 312L Organic Chemistry II Lab at Cumberland University, we work alongside Tennessee Tech University, our external CP-FTMW microwave spectroscopy collaborator. We use an open-engine 4-Fork public CURE route. This method covers H, B, C, N, O, F, Si, P, S, Cl, Br, charges -2..+2, and multiplicities 1..3. You can model up to 64 atoms and 256 conformer/trajectory frames. For students working on separate private/template research projects for CHEM 490, we also provide access to ORCA 7.0.0 (CUDA 13), CFOUR, SPFIT, and SPCAT workflows through the Student ↔ Professor Handoff.
 
 ### How to Submit to Your Professor (Plain-English Organic Chemistry 2 Handoff)
 
@@ -162,12 +147,12 @@ An App is GitHub's way to grant the lab's setup service permission to configure
 selected projects. Team membership alone does not copy an organization's
 credentials into a personal repository.
 
-Run the [single-student pilot](.docs/Student_Deployment_Pilot.md) before a class
-rollout. The current **1.1 release candidate** is not a blanket certification
-of every scientific method or student deployment. See the
-[SRS conformance record](.docs/SRS_Student_1_1_Conformance_Trace.md) for evidence
-and open qualifications. The [1.0.1](.docs/Release_1_0_1.md) and
-[1.0.0](.docs/Release_1_0_0.md) records describe earlier releases.
+Run this [single-student pilot](.docs/Student_Deployment_Pilot.md) prior to rolling out the class
+support. This **1.1 release candidate** is not a guarantee for the
+class support or a student use of all the scientific methods. See the
+[SRS conformance record](.docs/SRS_Student_1_1_Conformance_Trace.md) for the evidences and some open questions. There are
+records of the earlier releases [1.0.1](.docs/Release_1_0_1.md) and
+[1.0.0](.docs/Release_1_0_0.md).
 
 </details>
 
@@ -176,10 +161,10 @@ and open qualifications. The [1.0.1](.docs/Release_1_0_1.md) and
 
 ## Expert local and developer setup
 
-The commands below prepare local department workstations and development checkouts.
-Use Python 3.12 for the pinned Stage 0 environments. **Students do not use local
-WSL2 or local Python setups**—students follow the GitHub Codespaces & GitHub Actions
-guides above.
+The following commands set up a local department developer checkout and the workstation.
+For the pinned Stage 0 environments, use Python 3.12. Students do not use local Python
+or local WSL2. For students, see the GitHub Codespaces & GitHub Actions guides
+above.
 
 The [private-project expert alternatives](.docs/Private_Student_Projects.md#expert-alternatives-for-authorized-repository-owners)
 retain manual GitHub CLI and licensed local-provisioning procedures for experienced
@@ -201,9 +186,7 @@ PowerShell, use `.\Launch_CoChem_Windows.bat --native`. The launchers prepare th
 python3 scripts/bootstrap_environment.py
 ```
 
-Interaction and calculation environments are separate choices. BASE submits
-Actions requests and retrieves their verified results through the interface.
-Native execution requires the selected host's audited setup.
+Interaction and calculation environment are two different things; they must be set separately. BASE submits Actions requests and retrieves their verified results through the interface. To run this natively, you must use the audited setup of your selected host.
 
 ## Python installation and CLI
 
@@ -221,8 +204,8 @@ cochem-cli --version
 cochem-cli --help
 ```
 
-The installed module form is `python -m cochem_base.cli`; source users can run
-`python cli.py`. For a prepared host:
+It is called as `python -m cochem_base.cli` in the installed module form and
+`python cli.py` in the source form. For a prepared host:
 
 ```bash
 cochem-cli setup --all --artifact-dir /path/outside/checkout/artifacts

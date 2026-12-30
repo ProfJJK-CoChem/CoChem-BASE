@@ -8,7 +8,16 @@ import os
 import runpy
 import subprocess
 import sys
-import tomllib
+try:
+    import tomllib
+except ModuleNotFoundError:
+    try:
+        import tomli as tomllib  # type: ignore[no-redef]
+    except ModuleNotFoundError as exc:
+        raise SystemExit(
+            f"CoChem-BASE requires Python 3.11 or newer (found {sys.version.split()[0]}). "
+            "Use GitHub Codespaces (Python 3.12) or install Python 3.11+ before running setup."
+        ) from exc
 import venv
 import webbrowser
 from pathlib import Path

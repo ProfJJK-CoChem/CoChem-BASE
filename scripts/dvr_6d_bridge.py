@@ -294,9 +294,23 @@ def run_bridge_from_json(
         resolved_mass = mass_amu_override if mass_amu_override is not None else payload.get("mass_amu")
         if resolved_mass is None:
             raise ValueError("radial_1d requires 'mass_amu' in input JSON or --mass-amu on the CLI.")
+        r_values = None
+        for r_key in ("r_angstrom", "r_grid", "grid"):
+            if r_key in payload and payload[r_key] is not None:
+                r_values = payload[r_key]
+                break
+        v_values = None
+        for v_key in ("potential", "v_cm1", "energies_cm1"):
+            if v_key in payload and payload[v_key] is not None:
+                v_values = payload[v_key]
+                break
+        if r_values is None or v_values is None:
+            raise ValueError(
+                "Input radial_1d JSON must contain 'r_angstrom' (or 'grid') and 'potential' (or 'v_cm1')."
+            )
         return solve_radial_1d_cs09_bridge(
-            payload["r_angstrom"],
-            payload["potential"],
+            r_values,
+            v_values,
             mass_amu=float(resolved_mass),
             energy_unit=energy_unit,
             n_dvr_points=int(payload.get("n_dvr_points", 80)),

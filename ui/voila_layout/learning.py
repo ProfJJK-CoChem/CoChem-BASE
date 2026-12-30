@@ -30,9 +30,9 @@ _HELP = {
         "Choose where calculations will run, then check that environment's available engines before choosing a method.",
         "where my interface and calculations run",
         (
-            "Codespaces is the computer that opens this interface in your browser or VS Code. GitHub Actions runs a calculation on a separate computer and returns its results. An engine available in one place is not necessarily available in the other.",
-            "Choose GitHub Actions for the course's remote calculation route. Local uses the computer running BASE, which may itself be a Codespace rather than your laptop. HPC uses an institution's configured computing cluster, where jobs can wait in a queue before running.",
-            "For open-source calculations (PySCF, xTB, CREST, TOPOS, and TORQ), run directly inside this Codespace. When your research requires licensed ORCA 6.1.1, CCSD(T)/CBS, or VPT2 calculations, download your verified calculation bundle (.zip) and hand it off to your professor, who runs those jobs on Cumberland University's department research computers and returns the verified output files.",
+            "Codespaces is the computer that opens this interface in your browser or VS Code and runs free open-source calculations locally (or on local Linux/WSL2). Local uses the computer running BASE, which is usually this Codespace rather than your laptop. HPC uses an institution's configured computing cluster, where jobs can wait in a queue before running.",
+            "For free open-source calculations (PySCF, xTB, CREST, TOPOS, TORQ, and SPCAT/SPFIT), run directly inside this Codespace (or local Linux/WSL2). GitHub Actions remote compute is legacy/optional only—Spring 2027 CHEM 490CDR students should not choose GitHub Actions for course calculations.",
+            "When your research requires department workstation ORCA 7.0.0, NBO 7.0, Psi4 SAPT, Multiwfn, CCSD(T)/CBS, or VPT2 calculations, use 4 · Read and save results → Submit to Instructor & Collaborators to stage a verified Escalation Packet (.zip) for your professor, who runs those jobs on Cumberland University's department research computers and returns the verified output files.",
             "ORCA and CFOUR are optional, strongly recommended engines. Check their availability in the selected calculation environment. A successful access check confirms access; only a completed calculation establishes that a particular method ran successfully.",
         ),
     ),

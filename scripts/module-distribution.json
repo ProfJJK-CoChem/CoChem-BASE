@@ -219,7 +219,7 @@
     },
     "topos": {
       "repository": "ProfJJK-CoChem/CoChem-TOPOS",
-      "revision": "9157474db76100c043c326ca168d7b35eb72297a",
+      "revision": "3930173469b0db67afc26532da975361e4dd8dec",
       "distribution": "cochem-topos",
       "adapter": "topos_provider",
       "entry_point": "topos.base_provider:provider",
@@ -243,7 +243,7 @@
     },
     "torq": {
       "repository": "ProfJJK-CoChem/CoChem-TORQ",
-      "revision": "7fea05b396a5e6fabdbde0bdec967c26c5f30f01",
+      "revision": "a539acc7b074a80c0e777f487e13e9e75842f593",
       "distribution": "CoChem-TORQ",
       "adapter": "torq_provider",
       "entry_point": "cochem_torq.ecosystem:module_provider",

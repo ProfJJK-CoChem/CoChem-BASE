@@ -3363,20 +3363,36 @@ class CoChemGUI(InputManagementMixin):
         slot_id = str(self.escalation_slot_input.value or "").strip() or "S01_H2_OCS"
         run_id = str(self.escalation_run_id_input.value or "").strip() or "b3_escalation_001"
         raw_target_id: str | None = None
+        target_card_path: Path | None = None
         last_dossier = getattr(self, "_last_loaded_dossier", None)
         if isinstance(last_dossier, dict):
             dossier_obj = last_dossier.get("dossier")
             if isinstance(dossier_obj, dict):
                 tc = dossier_obj.get("target_card")
-                if isinstance(tc, dict) and tc.get("target_id"):
-                    raw_target_id = str(tc["target_id"]).strip()
-        target_id = normalize_target_id(raw_target_id or str(getattr(self, "_active_team_id", None) or slot_id), slot_id=slot_id)
+                if isinstance(tc, dict):
+                    if tc.get("target_id"):
+                        raw_target_id = str(tc["target_id"]).strip()
+                    elif isinstance(tc.get("card"), dict) and tc["card"].get("target_id"):
+                        raw_target_id = str(tc["card"]["target_id"]).strip()
+                    raw_tc_path = tc.get("path") or tc.get("target_card_path")
+                    if raw_tc_path:
+                        candidate_tc = Path(str(raw_tc_path))
+                        if candidate_tc.is_file():
+                            target_card_path = candidate_tc
+            if target_card_path is None and last_dossier.get("target_card_path"):
+                candidate_tc = Path(str(last_dossier["target_card_path"]))
+                if candidate_tc.is_file():
+                    target_card_path = candidate_tc
         charge = int(self.charge_input.value) if hasattr(self, "charge_input") else 0
         multiplicity = int(self.multiplicity_input.value) if hasattr(self, "multiplicity_input") else 1
 
         staging_root = Path("staging")
         out_dir = staging_root / "_packets" / slot_id / run_id
         try:
+            target_id = normalize_target_id(
+                raw_target_id or str(getattr(self, "_active_team_id", None) or slot_id),
+                slot_id=slot_id,
+            )
             result = build_escalation_packet(
                 xyz_text,
                 slot_id=slot_id,
@@ -3386,6 +3402,7 @@ class CoChemGUI(InputManagementMixin):
                 staging_root=staging_root,
                 charge=charge,
                 multiplicity=multiplicity,
+                target_card_path=target_card_path,
             )
         except (EscalationPacketError, ValueError, OSError) as exc:
             self._last_escalation_packet = None

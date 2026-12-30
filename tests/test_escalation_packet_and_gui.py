@@ -183,6 +183,9 @@ def test_build_escalation_packet_h2_ocs_dimer_complete_and_pure_lf(tmp_path: Pat
     mwfn_txt = (out_dir / "06_multiwfn_qtaim_igmh.txt").read_text(encoding="utf-8")
     assert "7\n0\n0\n-10\n" in mwfn_txt
     assert "20\n11\n2\n1-2\n3-5\n2\n2\n3\n0\nq\n" in mwfn_txt
+    readme_txt = (out_dir / "README_HANDOFF.md").read_text(encoding="utf-8")
+    assert "Multiwfn_noGUI complex.molden < 06_multiwfn_qtaim_igmh.txt" in readme_txt
+    assert "-silent" in readme_txt
     pyscf_src = (out_dir / "06_pyscf_export_molden.py").read_text(encoding="utf-8")
     compile(pyscf_src, "06_pyscf_export_molden.py", "exec")
     assert "complex.molden" in pyscf_src
@@ -435,3 +438,45 @@ def test_voila_gui_escalation_fallback_reads_complex_editor_when_xyz_input_empty
         assert "CH2O2S" in status_html
         latest_pointer = tmp_path / "staging" / "S01_H2_OCS" / "LATEST_STAGED.json"
         assert latest_pointer.is_file()
+
+
+def test_voila_gui_escalation_catches_invalid_target_id_and_enforces_dossier_target_card(tmp_path: Path) -> None:
+    """Verify NB-W3-R2-01: invalid target_id surfaces in GUI status box and loaded target_card_path is forwarded."""
+    with _scoped_env(
+        COCHEM_ARTIFACT_DIR=str(tmp_path / "artifacts"),
+        COCHEM_CONFIG=str(tmp_path / "absent-registry.json"),
+        COCHEM_STUDENT_AUTO_REMOTE_CHECK="0",
+    ), _scoped_cwd(tmp_path):
+        from ui.voila_layout import cochem_gui
+
+        view = cochem_gui.create_gui()
+        gui_obj = view.gui
+
+        # 1. Invalid target_id (traversal/disallowed characters) must surface cleanly in status box, not raise.
+        view.xyz_input.value = H2_OCS_XYZ
+        view.escalation_slot_input.value = "S01_H2_OCS"
+        view.escalation_run_id_input.value = "gui_bad_target_001"
+        gui_obj._last_loaded_dossier = {
+            "dossier": {"target_card": {"target_id": "../bad/target!"}},
+        }
+        view.btn_build_escalation_packet.click()
+        assert gui_obj._last_escalation_packet is None
+        assert "#dc2626" in view.escalation_packet_status.value
+        assert "Escalation packet validation failed" in view.escalation_packet_status.value
+
+        # 2. Resolved target_card_path from _last_loaded_dossier must be forwarded and block wrong compound.
+        view.xyz_input.value = HCOOH_OCS_XYZ
+        view.escalation_slot_input.value = "S01_H2_OCS"
+        view.escalation_run_id_input.value = "gui_wrong_compound_001"
+        gui_obj._last_loaded_dossier = {
+            "dossier": {
+                "target_card": {
+                    "target_id": "h2-ocs",
+                    "path": str(REPO_ROOT / "targets" / "S01_H2_OCS_TargetCard.json"),
+                }
+            }
+        }
+        view.btn_build_escalation_packet.click()
+        assert gui_obj._last_escalation_packet is None
+        assert "#dc2626" in view.escalation_packet_status.value
+        assert "Target card guardrail mismatch" in view.escalation_packet_status.value

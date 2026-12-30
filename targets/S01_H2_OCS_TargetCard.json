@@ -1,0 +1,133 @@
+{
+  "schema": "cochem.student-target-card/1",
+  "course_id": "CHEM490CDR",
+  "term": "2027SP",
+  "team_id": "S01",
+  "slot_id": "S01",
+  "legacy_lane_alias": "S01_LaneA",
+  "seat_mode": "SOLO",
+  "researcher_track": "CHEM 490CDR Solo Directed Research — 4D Rigid Jacobi VdW PES & FTMW",
+  "repo_visibility": "private",
+  "private_repo_name": "CoChem-H2-OCS",
+  "embargoed": true,
+  "public_cross_fork_prs_allowed": false,
+  "target_id": "h2-ocs",
+  "cleared_target_ids": [
+    "h2-ocs"
+  ],
+  "iupac_name": "dihydrogen---carbonyl sulfide (1/1) Van der Waals complex",
+  "pes_specification": {
+    "dimensionality": "4D",
+    "coordinate_system": "4D rigid Jacobi (R, theta_OCS, theta_H2, phi)",
+    "job_envelope_schema": "JobEnvelopeV6@6.0.0",
+    "auto_launch_colab": false,
+    "orca_version": "7.0.0",
+    "orca_lda_default": "PZ81",
+    "routing_matrix": "2026.12.21-v6.0.0-plus-invariant",
+    "gcp_compute_frozen": true
+  },
+  "targets": [
+    {
+      "target_id": "h2-ocs",
+      "display_name": "H2···OCS",
+      "iupac_name": "dihydrogen---carbonyl sulfide (1/1) Van der Waals complex",
+      "private_repo_name": "CoChem-H2-OCS",
+      "embargoed": true,
+      "consensus_url": "https://consensus.app/search/provide-a-comprehensive-peer-reviewed-scientific-l/WL9aTtB3TF-gTn1lK0bM2g/",
+      "monomer_a_guardrails": {
+        "name": "dihydrogen (H2)",
+        "canonical_smiles": "[H][H]",
+        "inchikey_full": "UFHFLCQGNIYNRP-UHFFFAOYSA-N",
+        "inchikey_connectivity_14": "UFHFLCQGNIYNRP",
+        "hill_formula": "H2",
+        "n_atoms_total": 2,
+        "n_heavy_atoms": 0,
+        "element_counts": {
+          "H": 2
+        },
+        "charge": 0,
+        "multiplicity": 1,
+        "ame2020_mass_u": 2.01565
+      },
+      "monomer_b_guardrails": {
+        "name": "carbonyl sulfide (OCS)",
+        "canonical_smiles": "O=C=S",
+        "inchikey_full": "JJWKPURADFRFRB-UHFFFAOYSA-N",
+        "inchikey_connectivity_14": "JJWKPURADFRFRB",
+        "hill_formula": "COS",
+        "n_atoms_total": 3,
+        "n_heavy_atoms": 3,
+        "element_counts": {
+          "C": 1,
+          "O": 1,
+          "S": 1
+        },
+        "charge": 0,
+        "multiplicity": 1,
+        "ame2020_mass_u": 59.966986
+      },
+      "complex_guardrails": {
+        "complex_label": "H2···OCS",
+        "canonical_smiles": "O=C=S.[H][H]",
+        "inchikey_full": "FDPWTCJRJJSSLE-UHFFFAOYSA-N",
+        "inchikey_connectivity_14": "FDPWTCJRJJSSLE",
+        "hill_formula": "CH2OS",
+        "n_atoms_total": 5,
+        "n_heavy_atoms": 3,
+        "element_counts": {
+          "C": 1,
+          "H": 2,
+          "O": 1,
+          "S": 1
+        },
+        "charge": 0,
+        "multiplicity": 1,
+        "ame2020_mass_u": 61.982636,
+        "requires_diffuse_basis": false
+      },
+      "spectroscopy_notes": [
+        "4D rigid Jacobi VdW dimer (CH2OS, Q=0, 2S+1=1) in Private repo CoChem-H2-OCS.",
+        "Focus: 4D intermolecular PES, adiabatic/sliced DVR (scripts/dvr_6d_bridge.py), para/ortho-H2 nuclear spin statistics, BSSE-corrected canonical CCSD(T)-F12/RI, and CP-FTMW prediction."
+      ],
+      "broad_physical_sanity_windows": {
+        "binding_energy_kcal_mol_range": [
+          0.1,
+          3.0
+        ],
+        "rotational_b_mhz_range": [
+          1500.0,
+          18000.0
+        ]
+      }
+    }
+  ],
+  "workflow_locks": [
+    "EMBARGOED PRIVATE REPO LOCK: CoChem-H2-OCS MUST remain Private throughout Spring 2027 (zero public cross-fork PRs, zero GitHub Secrets).",
+    "EXIT 408 / 409 LOCK: Zero DLPNO-CCSD(T) on VdW dimers; zero r2SCAN-3c or wB97X-V in ORCA GPU mode; ORCA 7.0.0 PZ81 parity across all PES legs.",
+    "FINISHED + FAILED AUTO-UPLOAD: Wrap runs via scripts/cochem_run_hook.py (<=16 MiB binary-stripped archive + cochem.run-receipt/1 + offline retry spool).",
+    "HC-4 ZERO-PII LOCK: Never place emails, Cumberland A-numbers, SSNs, or credentials in repository or staged bundles."
+  ],
+  "biweekly_milestone_schedule": {
+    "milestone_weeks": [
+      "W02",
+      "W04",
+      "W06",
+      "W08",
+      "W10",
+      "W12",
+      "W14",
+      "W15",
+      "W16"
+    ],
+    "biweekly_milestones": {
+      "B1": "Private Repo Binding, TargetCard Lock, Monomer Benchmarks & Run-Hook Verification",
+      "B2": "VdW Conformer Screening (TOPOS/xTB/CREST/r2SCAN-D4) & 4D Jacobi Grid Setup",
+      "B3": "4D PES JobEnvelopeV6@6.0.0 ORCA 7.0.0 (PZ81) & Canonical CCSD(T)-F12/RI BSSE",
+      "B4": "Adiabatic 1D-3D DVR (CS-09), Rotational Constants & Isotopologue Analysis",
+      "B5": "8-18 GHz Pickett SPCAT/SPFIT Hook & Tennessee Tech CP-FTMW Comparison",
+      "B6": "CoChem-SCRIBE Figures, FactLedger Verification & Draft Manuscript",
+      "W15": "FAIR SI Release Candidate & Colloquium Presentation",
+      "W16": "Final Embargoed Archive Lock & PW-12 Grade-at-a-Glance (60/30/10) Closeout"
+    }
+  }
+}

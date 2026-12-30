@@ -34,9 +34,10 @@ CANONICAL_PUBLIC_FORK_REPO_NAME = "CoChem-BASE"
 VALID_REPO_VISIBILITIES: frozenset[str] = frozenset({"private", "public"})
 
 TERM_RE = re.compile(r"^\d{4}(?:SP|SU|FA)$")
-COURSE_RE = re.compile(r"^[A-Z]{2,8}\d{3}[A-Z]?$")
-TEAM_ID_RE = re.compile(r"^TEAM_(?:0[1-9]|[1-9]\d)$")
-SEAT_CODE_RE = re.compile(r"^SEAT_(?:L|A|B|C|A3|B3|L2|A2)$")
+COURSE_RE = re.compile(r"^[A-Z]{2,8}\d{3}[A-Z]{0,4}$")
+SLOT_ID_RE = re.compile(r"^S0[12](?:_Lane[AB])?$")
+TEAM_ID_RE = re.compile(r"^(?:TEAM_(?:0[1-9]|[1-9]\d)|S0[12](?:_Lane[AB])?)$")
+SEAT_CODE_RE = re.compile(r"^(?:SEAT_(?:L|A|B|C|A3|B3|L2|A2|SOLO|PI)|SOLO|PI)$")
 PROJECT_CODE_RE = re.compile(r"^[A-Z0-9][A-Z0-9_-]{1,31}$")
 HMAC8_RE = re.compile(r"^[0-9a-f]{8}$")
 GITHUB_USERNAME_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$")
@@ -67,6 +68,24 @@ CANONICAL_SEAT_MAP: dict[str, str] = {
     "SEAT_B3": "SEAT_B3",
     "SEAT_L2": "SEAT_L",
     "SEAT_A2": "SEAT_A",
+    "SOLO": "SOLO",
+    "PI": "PI",
+    "SEAT_SOLO": "SOLO",
+    "SEAT_PI": "PI",
+}
+
+_SOLO_SLOT_CARD_CANDIDATES: dict[str, tuple[str, ...]] = {
+    "S01": ("S01_TargetCard.json", "S01_H2_OCS_TargetCard.json", "S01_LaneA_TargetCard.json"),
+    "S01_LaneA": ("S01_LaneA_TargetCard.json", "S01_H2_OCS_TargetCard.json", "S01_TargetCard.json"),
+    "S02": ("S02_TargetCard.json", "S02_HCOOH_OCS_TargetCard.json", "S02_LaneB_TargetCard.json"),
+    "S02_LaneB": ("S02_LaneB_TargetCard.json", "S02_HCOOH_OCS_TargetCard.json", "S02_TargetCard.json"),
+}
+
+_SOLO_SLOT_ALIAS_GROUPS: dict[str, frozenset[str]] = {
+    "S01": frozenset({"S01", "S01_LaneA"}),
+    "S01_LaneA": frozenset({"S01", "S01_LaneA"}),
+    "S02": frozenset({"S02", "S02_LaneB"}),
+    "S02_LaneB": frozenset({"S02", "S02_LaneB"}),
 }
 
 _REQUIRED_BINDING_KEYS: frozenset[str] = frozenset({
@@ -93,6 +112,9 @@ _OPTIONAL_BINDING_KEYS: frozenset[str] = frozenset({
     "repo_visibility",
     "is_template_clone",
     "dossier_path",
+    "slot_id",
+    "public_cross_fork_prs_allowed",
+    "github_secrets_required",
 })
 
 ALLOWED_BINDING_KEYS: frozenset[str] = _REQUIRED_BINDING_KEYS | _OPTIONAL_BINDING_KEYS
@@ -234,8 +256,9 @@ def validate_course_repo_policy(
     repo_visibility: str,
     is_template_clone: bool,
     repo_name: str,
+    team_id: str | None = None,
 ) -> CourseRepoPolicy:
-    """Validate repository visibility, topology, and name against Ruling 1a."""
+    """Validate repository visibility, topology, and name against Ruling 1a & CHEM 490CDR solo policy."""
     policy = course_repo_policy(course)
     if not isinstance(repo_visibility, str) or repo_visibility not in VALID_REPO_VISIBILITIES:
         raise PortalBindingError(
@@ -269,6 +292,20 @@ def validate_course_repo_policy(
                 "publicly without renaming it (zero cochem-cure-mirror App required) for unlimited "
                 "$0 public GitHub Actions minutes."
             )
+    is_solo_cdr = course.upper() == "CHEM490CDR" or (
+        isinstance(team_id, str) and bool(SLOT_ID_RE.fullmatch(team_id))
+    )
+    if is_solo_cdr:
+        if repo_visibility != "private":
+            raise PortalBindingError(
+                f"Course {course} solo research repositories MUST use repo_visibility='private' "
+                "(embargoed CoChem-[target] workflow; zero public cross-fork PRs)."
+            )
+        if not repo_name.startswith("CoChem-") or len(repo_name) <= len("CoChem-") or repo_name == CANONICAL_PUBLIC_FORK_REPO_NAME:
+            raise PortalBindingError(
+                f"Course {course} requires a private repository named CoChem-[target] "
+                f"(e.g. CoChem-H2-OCS or CoChem-HCOOH-OCS; got {repo_name!r})."
+            )
     return policy
 
 
@@ -284,6 +321,11 @@ class ProjectBinding:
     canonical_seat_code: str
     project_code: str
     hmac8: str
+
+    @property
+    def slot_id(self) -> str:
+        """Alias for ``team_id`` supporting CHEM 490CDR solo slots (S01/S02/S01_LaneA/S02_LaneB)."""
+        return self.team_id
 
     def to_uri_fields(self) -> dict[str, str]:
         """Return the URI-derived binding fields as a JSON-ready mapping."""
@@ -328,11 +370,11 @@ def _validate_binding_fields(
         )
     if not isinstance(course, str) or not COURSE_RE.fullmatch(course):
         raise PortalBindingError(
-            f"Invalid course code {course!r}. Expected format like CHEM312L or CHEM312."
+            f"Invalid course code {course!r}. Expected format like CHEM312L, CHEM312, CHEM490, or CHEM490CDR."
         )
     if not isinstance(team_id, str) or not TEAM_ID_RE.fullmatch(team_id):
         raise PortalBindingError(
-            f"Invalid team ID {team_id!r}. Expected TEAM_01 through TEAM_99."
+            f"Invalid team ID {team_id!r}. Expected TEAM_01 through TEAM_99 or solo slot S01/S02/S01_LaneA/S02_LaneB."
         )
     canonical_cochem_base_seat(seat_code)
     if not isinstance(project_code, str) or not PROJECT_CODE_RE.fullmatch(project_code):
@@ -634,24 +676,32 @@ def detect_git_origin_owner_and_repo(
 
 
 def resolve_team_target_card(repo_root: Path | str, team_id: str) -> dict[str, Any]:
-    """Locate and parse ``targets/<TEAM_ID>_TargetCard.json``."""
+    """Locate and parse ``targets/<TEAM_ID>_TargetCard.json`` (or solo ``S01_*``/``S02_*`` cards)."""
     if not isinstance(team_id, str) or not TEAM_ID_RE.fullmatch(team_id):
         raise PortalBindingError(
-            f"Invalid team ID {team_id!r}. Expected TEAM_01 through TEAM_99."
+            f"Invalid team ID {team_id!r}. Expected TEAM_01 through TEAM_99 or solo slot S01/S02/S01_LaneA/S02_LaneB."
         )
     root = Path(repo_root).resolve()
     targets_dir = (root / "targets").resolve()
-    relative_path = f"targets/{team_id}_TargetCard.json"
-    card_path = root / "targets" / f"{team_id}_TargetCard.json"
-    if card_path.is_symlink():
-        raise PortalBindingError(f"Target card must not be a symlink: {relative_path}")
-    resolved_card = card_path.resolve()
-    if not resolved_card.is_relative_to(targets_dir):
-        raise PortalBindingError(f"Target card path escaped targets directory: {relative_path}")
-    if not resolved_card.is_file():
+    candidate_names = _SOLO_SLOT_CARD_CANDIDATES.get(team_id, (f"{team_id}_TargetCard.json",))
+    resolved_card: Path | None = None
+    relative_path = f"targets/{candidate_names[0]}"
+    for fname in candidate_names:
+        cand_rel = f"targets/{fname}"
+        cand_path = root / "targets" / fname
+        if cand_path.is_symlink():
+            raise PortalBindingError(f"Target card must not be a symlink: {cand_rel}")
+        cand_resolved = cand_path.resolve()
+        if not cand_resolved.is_relative_to(targets_dir):
+            raise PortalBindingError(f"Target card path escaped targets directory: {cand_rel}")
+        if cand_resolved.is_file():
+            resolved_card = cand_resolved
+            relative_path = cand_rel
+            break
+    if resolved_card is None:
         raise PortalBindingError(
             f"Could not find target card {relative_path} in {root}. "
-            "Check your TEAM_ID or pull the latest updates from your course fork."
+            "Check your TEAM_ID / slot ID or pull the latest updates from your course fork."
         )
     try:
         card = json.loads(resolved_card.read_text(encoding="utf-8"))
@@ -659,26 +709,33 @@ def resolve_team_target_card(repo_root: Path | str, team_id: str) -> dict[str, A
         raise PortalBindingError(f"Target card {relative_path} is unreadable or invalid JSON.") from exc
     if not isinstance(card, dict):
         raise PortalBindingError(f"Target card {relative_path} must contain a JSON object.")
-    card_team_id = card.get("team_id")
-    if card_team_id is not None and card_team_id != team_id:
+    card_team_id = card.get("team_id") or card.get("slot_id")
+    allowed_ids = _SOLO_SLOT_ALIAS_GROUPS.get(team_id, frozenset({team_id}))
+    if card_team_id is not None and card_team_id not in allowed_ids:
         raise PortalBindingError(
             f"Target card {relative_path} reports team_id={card_team_id!r}, expected {team_id!r}."
         )
     monomer = card.get("monomer_guardrails")
     if not isinstance(monomer, dict):
-        monomer = {}
+        targets_list = card.get("targets")
+        if isinstance(targets_list, list) and targets_list and isinstance(targets_list[0], Mapping):
+            cg = targets_list[0].get("complex_guardrails")
+            monomer = dict(cg) if isinstance(cg, Mapping) else {}
+        else:
+            monomer = {}
     target_name = str(card.get("iupac_name") or card.get("target_name") or card.get("name") or "")
     formula = str(monomer.get("hill_formula") or card.get("hill_formula") or card.get("formula") or "")
-    locks_raw = card.get("bench_safety_and_gcms_locks")
+    locks_raw = card.get("bench_safety_and_gcms_locks") or card.get("workflow_locks")
     locks = [str(item) for item in locks_raw] if isinstance(locks_raw, list) else []
     return {
         "team_id": team_id,
+        "slot_id": team_id,
         "path": str(resolved_card),
         "relative_path": relative_path,
         "schema": str(card.get("schema") or ""),
         "course_id": str(card.get("course_id") or ""),
         "term": str(card.get("term") or ""),
-        "family": str(card.get("family") or ""),
+        "family": str(card.get("family") or card.get("researcher_track") or ""),
         "target_name": target_name,
         "iupac_name": target_name,
         "formula": formula,
@@ -872,6 +929,7 @@ def write_project_binding(
         repo_visibility=resolved_visibility,
         is_template_clone=resolved_is_template,
         repo_name=origin.repo,
+        team_id=reparsed.team_id,
     )
     resolved_user = _validate_github_username(
         origin.owner if github_username is None else github_username
@@ -1014,6 +1072,7 @@ def load_and_verify_binding(
         repo_visibility=effective_visibility,
         is_template_clone=effective_is_template,
         repo_name=origin.repo,
+        team_id=binding.team_id,
     )
     target = resolve_team_target_card(root, binding.team_id)
     if data["target_card_path"] != target["relative_path"]:
@@ -1069,6 +1128,7 @@ __all__ = [
     "SCHEMA_PROJECT_BINDING_V1",
     "SCHEMA_TEAM_DOSSIER_MANIFEST_V1",
     "SEAT_CODE_RE",
+    "SLOT_ID_RE",
     "TEAM_ID_RE",
     "TERM_RE",
     "UPSTREAM_OWNERS",

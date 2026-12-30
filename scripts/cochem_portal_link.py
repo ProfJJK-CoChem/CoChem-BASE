@@ -178,7 +178,7 @@ def _cmd_verify(args: argparse.Namespace) -> int:
 
 
 def _cmd_target_card(args: argparse.Namespace) -> int:
-    team_id = args.team_id
+    team_id = args.team_id or getattr(args, "slot_id", None)
     if not team_id:
         saved = load_binding_file(args.repo_root)
         team_id = str(saved["team_id"])
@@ -207,7 +207,7 @@ def _cmd_target_card(args: argparse.Namespace) -> int:
 
 def _cmd_dossier(args: argparse.Namespace) -> int:
     normalized_course = normalize_cli_course(args.course) if args.course is not None else None
-    team_id = args.team_id
+    team_id = args.team_id or getattr(args, "slot_id", None)
     if not team_id:
         saved = load_binding_file(args.repo_root)
         team_id = str(saved["team_id"])
@@ -289,15 +289,17 @@ def build_parser() -> argparse.ArgumentParser:
     verify_parser.add_argument("--json", action="store_true", help="Print machine-readable JSON output")
     verify_parser.set_defaults(func=_cmd_verify)
 
-    target_parser = subparsers.add_parser("target-card", help="Display your team's assigned molecule target card")
+    target_parser = subparsers.add_parser("target-card", help="Display your team or solo slot's assigned molecule target card")
     target_parser.add_argument("--repo-root", type=Path, default=Path("."), help="Path to your personal CoChem-BASE repository")
-    target_parser.add_argument("--team-id", default=None, help="Optional team ID override (e.g. TEAM_02)")
+    target_parser.add_argument("--team-id", default=None, help="Optional team/slot ID override (e.g. TEAM_02, S01, S02)")
+    target_parser.add_argument("--slot-id", default=None, help="Optional solo slot ID alias (e.g. S01, S02, S01_LaneA, S02_LaneB)")
     target_parser.add_argument("--json", action="store_true", help="Print machine-readable JSON output")
     target_parser.set_defaults(func=_cmd_target_card)
 
     dossier_parser = subparsers.add_parser("dossier", help="Display your team's offline research dossier and Consensus link")
     dossier_parser.add_argument("--repo-root", type=Path, default=Path("."), help="Path to your personal CoChem-BASE repository")
-    dossier_parser.add_argument("--team-id", default=None, help="Optional team ID override (e.g. TEAM_01)")
+    dossier_parser.add_argument("--team-id", default=None, help="Optional team/slot ID override (e.g. TEAM_01, S01)")
+    dossier_parser.add_argument("--slot-id", default=None, help="Optional solo slot ID alias (e.g. S01, S02)")
     dossier_parser.add_argument(
         "--course",
         default=None,

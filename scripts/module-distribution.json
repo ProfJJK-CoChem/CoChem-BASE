@@ -21,7 +21,7 @@
     },
     "cure": {
       "repository": "ProfJJK-CoChem/CoChem-CURE",
-      "revision": "12e121c82eafc025f7be69f9c29199c49292f039",
+      "revision": "57579225b160fbd2ea8bf547715f2efeee83da3b",
       "distribution": "cochem-cure",
       "adapter": "cure_provider",
       "entry_point": "cochem_cure.provider:cure_provider",
@@ -123,7 +123,7 @@
     },
     "oracle": {
       "repository": "ProfJJK-CoChem/CoChem-ORACLE",
-      "revision": "4922176cad1083830a74d4e925f4697801da74e6",
+      "revision": "efa0adda6657d6a5efccb59164c0f04ac53e38a5",
       "distribution": null,
       "adapter": null,
       "adapter_requirements": [],
@@ -163,7 +163,7 @@
     },
     "scribe": {
       "repository": "ProfJJK-CoChem/CoChem-SCRIBE",
-      "revision": "8ca3b2b55b284bf9217b7a57eafa300047d9defc",
+      "revision": "31c107196220f58cb016b8d0bf534bf1514e972d",
       "distribution": "cochem-scribe",
       "adapter": "scribe_provider",
       "entry_point": "cochem_scribe.provider:scribe_provider",
@@ -193,7 +193,7 @@
     },
     "spyfy": {
       "repository": "ProfJJK-CoChem/CoChem-SPYFY",
-      "revision": "4372dbf448471d8bc7b51feb0bbf7d7a53f400d5",
+      "revision": "828dfa2a64d5bba2dcd4145e6ba8f8a584a65afd",
       "distribution": "CoChem-SPYFY",
       "adapter": "spyfy_provider",
       "entry_point": "cochem_spyfy.module_provider:spyfy_provider",

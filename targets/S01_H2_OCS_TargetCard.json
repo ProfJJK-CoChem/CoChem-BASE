@@ -18,7 +18,7 @@
   "iupac_name": "dihydrogen---carbonyl sulfide (1/1) Van der Waals complex",
   "pes_specification": {
     "dimensionality": "4D",
-    "coordinate_system": "4D rigid Jacobi (R, theta_OCS, theta_H2, phi)",
+    "coordinate_system": "4D rigid Jacobi (R, theta1, theta2, chi)",
     "job_envelope_schema": "JobEnvelopeV6@6.0.0",
     "auto_launch_colab": false,
     "orca_version": "7.0.0",
@@ -109,10 +109,9 @@
   ],
   "biweekly_milestone_schedule": {
     "milestone_weeks": [
-      "W02",
-      "W04",
-      "W06",
-      "W08",
+      "W03",
+      "W05",
+      "W07",
       "W10",
       "W12",
       "W14",
@@ -120,14 +119,14 @@
       "W16"
     ],
     "biweekly_milestones": {
-      "B1": "Private Repo Binding, TargetCard Lock, Monomer Benchmarks & Run-Hook Verification",
-      "B2": "VdW Conformer Screening (TOPOS/xTB/CREST/r2SCAN-D4) & 4D Jacobi Grid Setup",
-      "B3": "4D PES JobEnvelopeV6@6.0.0 ORCA 7.0.0 (PZ81) & Canonical CCSD(T)-F12/RI BSSE",
-      "B4": "Adiabatic 1D-3D DVR (CS-09), Rotational Constants & Isotopologue Analysis",
-      "B5": "8-18 GHz Pickett SPCAT/SPFIT Hook & Tennessee Tech CP-FTMW Comparison",
-      "B6": "CoChem-SCRIBE Figures, FactLedger Verification & Draft Manuscript",
-      "W15": "FAIR SI Release Candidate & Colloquium Presentation",
-      "W16": "Final Embargoed Archive Lock & PW-12 Grade-at-a-Glance (60/30/10) Closeout"
+      "B1": "Private Repo Binding, TargetCard Lock, Monomer Benchmarks & Run-Hook Verification (Wks 2-3)",
+      "B2": "VdW Conformer Screening (TOPOS/xTB/CREST/r2SCAN-D4) & 4D Jacobi Grid Setup (Wks 4-5)",
+      "B3": "4D PES ORCA 7.0.0 (PZ81), Canonical CCSD(T)-F12/RI BSSE & Draft Conference Abstract (Wks 6-7)",
+      "B4": "Adiabatic 1D-3D DVR (CS-09), 8-40 GHz Pickett SPCAT/SPFIT & Tennessee Tech CP-FTMW Comparison (Wks 9-10)",
+      "B5": "SAPT / QTAIM / IGMH / NBO 7.0 Bonding Analysis & Manuscript Methods/Results Draft (Wks 11-12)",
+      "B6": "External Conference Dissemination, Full Manuscript Draft, FactLedger Audit & Tab 4 ICMJE Signoff (Wks 13-14)",
+      "W15": "FAIR SI Release Candidate & External Conference Abstract / Dissemination Closure",
+      "W16": "Final Embargoed Archive Lock & Grade-at-a-Glance (60/30/10) Closeout"
     }
   }
 }

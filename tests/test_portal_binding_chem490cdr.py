@@ -76,6 +76,21 @@ def test_starter_target_cards_schema_lf_and_zero_pii() -> None:
         assert data["pes_specification"]["dimensionality"] == dim
         assert data["pes_specification"]["auto_launch_colab"] is False
         assert data["targets"][0]["complex_guardrails"]["hill_formula"] == hill
+        # Spring 2027 schedule & hygiene: W08 is Spring Break, CU Colloquium replaced, verified Consensus URL
+        raw_text = raw.decode("utf-8")
+        assert "Colloquium" not in raw_text
+        assert "PENDING_VERIFIED_CONSENSUS_SEARCH" not in raw_text
+        milestone_weeks = data["biweekly_milestone_schedule"]["milestone_weeks"]
+        assert "W08" not in milestone_weeks
+        assert milestone_weeks == ["W03", "W05", "W07", "W10", "W12", "W14", "W15", "W16"]
+        if slot_id == "S02":
+            assert (
+                data["targets"][0]["consensus_url"]
+                == "https://consensus.app/search/comprehensive-scientific-literature-review-and-dee/icu9-XSjQFO624Eb0f-DCg/"
+            )
+            coord_sys = data["pes_specification"]["coordinate_system"]
+            assert "chi" in coord_sys
+            assert "phi_2" not in coord_sys and "phi2" not in coord_sys
 
 
 @pytest.mark.parametrize(

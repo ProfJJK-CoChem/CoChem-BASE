@@ -224,7 +224,7 @@ def test_sysinfra_devcontainer_sentinel_wrappers_and_guide_sync() -> None:
     assert dist["modules"]["oracle"]["revision"] == "efa0adda6657d6a5efccb59164c0f04ac53e38a5"
     assert dist["modules"]["oracle"]["distribution"] == "cochem-oracle"
     assert dist["modules"]["topos"]["revision"] == "94c3248fae199fdb391c663506c43f8267cbb170"
-    assert dist["modules"]["torq"]["revision"] == "67a778126e81a33cba2b57f47a9dfcd030389d3e"
+    assert dist["modules"]["torq"]["revision"] == "7fea05b396a5e6fabdbde0bdec967c26c5f30f01"
     assert dist["modules"]["scan"]["revision"] == "2fe38ef9327af0add4194de5f67651bbcef10f16"
     assert "CoChem-SCRIBE.git@31c107196220f58cb016b8d0bf534bf1514e972d" in setup_sh
     assert "CoChem-ORACLE.git@efa0adda6657d6a5efccb59164c0f04ac53e38a5" in setup_sh

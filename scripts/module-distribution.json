@@ -243,7 +243,7 @@
     },
     "torq": {
       "repository": "ProfJJK-CoChem/CoChem-TORQ",
-      "revision": "67a778126e81a33cba2b57f47a9dfcd030389d3e",
+      "revision": "7fea05b396a5e6fabdbde0bdec967c26c5f30f01",
       "distribution": "CoChem-TORQ",
       "adapter": "torq_provider",
       "entry_point": "cochem_torq.ecosystem:module_provider",

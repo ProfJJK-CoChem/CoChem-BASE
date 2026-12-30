@@ -74,12 +74,28 @@ def test_starter_target_cards_schema_lf_and_zero_pii() -> None:
         assert data["private_repo_name"] == repo_name
         assert data["repo_visibility"] == "private"
         assert data["pes_specification"]["dimensionality"] == dim
-        assert data["pes_specification"]["auto_launch_colab"] is False
+        assert data["pes_specification"]["pi_preflight_approval_required"] is True
         assert data["targets"][0]["complex_guardrails"]["hill_formula"] == hill
-        # Spring 2027 schedule & hygiene: W08 is Spring Break, CU Colloquium replaced, verified Consensus URL
+        # Spring 2027 schedule & hygiene: W08 is Spring Break, CU Colloquium replaced, verified Consensus URL, zero internal leaks
         raw_text = raw.decode("utf-8")
         assert "Colloquium" not in raw_text
         assert "PENDING_VERIFIED_CONSENSUS_SEARCH" not in raw_text
+        assert "8-40 GHz" not in raw_text
+        assert "8-18 GHz" in data["biweekly_milestone_schedule"]["biweekly_milestones"]["B4"]
+        assert "Ka-band" in data["biweekly_milestone_schedule"]["biweekly_milestones"]["B4"]
+        for forbidden in (
+            "routing_matrix",
+            "2026.12.21-v6.0.0-plus-invariant",
+            "JobEnvelopeV6",
+            "auto_launch_colab",
+            "gcp_compute_frozen",
+            "HC-4",
+            "HC-1",
+            "PW-",
+            "AETHERDESK",
+            "OWN-118",
+        ):
+            assert forbidden not in raw_text, f"Internal pipeline token {forbidden!r} leaked in {fname}"
         milestone_weeks = data["biweekly_milestone_schedule"]["milestone_weeks"]
         assert "W08" not in milestone_weeks
         assert milestone_weeks == ["W03", "W05", "W07", "W10", "W12", "W14", "W15", "W16"]

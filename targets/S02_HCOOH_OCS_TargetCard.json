@@ -19,12 +19,9 @@
   "pes_specification": {
     "dimensionality": "5D/6D",
     "coordinate_system": "5D rigid intermolecular Jacobi (R, theta1, phi1, theta2, chi) + optional 6th OH-torsion coordinate (tau_int)",
-    "job_envelope_schema": "JobEnvelopeV6@6.0.0",
-    "auto_launch_colab": false,
     "orca_version": "7.0.0",
     "orca_lda_default": "PZ81",
-    "routing_matrix": "2026.12.21-v6.0.0-plus-invariant",
-    "gcp_compute_frozen": true
+    "pi_preflight_approval_required": true
   },
   "targets": [
     {
@@ -107,7 +104,7 @@
     "EMBARGOED PRIVATE REPO LOCK: CoChem-HCOOH-OCS MUST remain Private throughout Spring 2027 (zero public cross-fork PRs, zero GitHub Secrets).",
     "EXIT 408 / 409 LOCK: Zero DLPNO-CCSD(T) on VdW dimers; zero r2SCAN-3c or wB97X-V in ORCA GPU mode; ORCA 7.0.0 PZ81 parity across all PES legs.",
     "FINISHED + FAILED AUTO-UPLOAD: Wrap runs via scripts/cochem_run_hook.py (<=16 MiB binary-stripped archive + cochem.run-receipt/1 + offline retry spool).",
-    "HC-4 ZERO-PII LOCK: Never place emails, Cumberland A-numbers, SSNs, or credentials in repository or staged bundles."
+    "ZERO-PII PRIVACY LOCK: Never place emails, Cumberland A-numbers, SSNs, or credentials in repository or staged bundles."
   ],
   "biweekly_milestone_schedule": {
     "milestone_weeks": [
@@ -124,7 +121,7 @@
       "B1": "Private Repo Binding, TargetCard Lock, Monomer Benchmarks & Run-Hook Verification (Wks 2-3)",
       "B2": "VdW Conformer Screening (TOPOS/xTB/CREST/r2SCAN-D4) & 5D/6D Grid Setup (Wks 4-5)",
       "B3": "5D/6D PES ORCA 7.0.0 (PZ81), Canonical CCSD(T)-F12/RI BSSE & Draft Conference Abstract (Wks 6-7)",
-      "B4": "Adiabatic 1D-3D DVR (CS-09) & OH-Torsion Coupling, 8-40 GHz Pickett SPCAT/SPFIT & Tennessee Tech CP-FTMW Comparison (Wks 9-10)",
+      "B4": "Adiabatic 1D-3D DVR (CS-09) & OH-Torsion Coupling, 8-18 GHz CP-FTMW Pickett SPCAT/SPFIT (optional Ka-band extension) & Tennessee Tech CP-FTMW Comparison (Wks 9-10)",
       "B5": "SAPT / QTAIM / IGMH / NBO 7.0 Bonding Analysis & Manuscript Methods/Results Draft (Wks 11-12)",
       "B6": "External Conference Dissemination, Full Manuscript Draft, FactLedger Audit & Tab 4 ICMJE Signoff (Wks 13-14)",
       "W15": "FAIR SI Release Candidate & External Conference Abstract / Dissemination Closure",

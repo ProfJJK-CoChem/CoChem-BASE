@@ -7,15 +7,19 @@ Usage:
     python scripts/cochem_portal_link.py verify [--repo-root .] [--allow-upstream] [--hmac-secret-env VAR] [--json]
     python scripts/cochem_portal_link.py target-card [--repo-root .] [--team-id TEAM_XX] [--json]
     python scripts/cochem_portal_link.py dossier [--repo-root .] [--team-id TEAM_XX] [--course COURSE] [--json]
+    python scripts/cochem_portal_link.py stage --bundle-zip <zip> --staging-root <dir> --slot-id <SLOT> --run-id <id> [--week-id B1] [--json]
 """
 from __future__ import annotations
 
 import argparse
+from datetime import datetime, timezone
+import hashlib
 import json
 import os
+import re
 import sys
 from pathlib import Path
-from typing import Any
+from typing import Any, Mapping
 
 _SRC_DIR = Path(__file__).resolve().parents[1] / "src"
 if str(_SRC_DIR) not in sys.path:
@@ -24,6 +28,7 @@ if str(_SRC_DIR) not in sys.path:
 from cochem_base.course_loader import normalize_course_selection
 from cochem_base.portal_binding import (
     PortalBindingError,
+    assert_zero_pii_and_secrets,
     course_repo_policy,
     load_and_verify_binding,
     load_binding_file,
@@ -32,6 +37,10 @@ from cochem_base.portal_binding import (
     resolve_team_target_card,
     write_project_binding,
 )
+
+SCHEMA_STAGING_POINTER_V1 = "cochem.drive-staging-pointer/1"
+SLOT_OR_TEAM_RE = re.compile(r"^(?:S0[12](?:_(?:H2_OCS|HCOOH_OCS))?|TEAM_(?:0[1-9]|[1-9]\d))$")
+_RUN_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,32}$")
 
 
 def normalize_cli_course(raw: str | None) -> str | None:
@@ -231,6 +240,104 @@ def _cmd_dossier(args: argparse.Namespace) -> int:
     return 0
 
 
+def _write_pure_lf_json(path: Path, payload: Mapping[str, Any]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if path.is_symlink():
+        raise PortalBindingError(f"Refusing to overwrite symlink: {path}")
+    text = (json.dumps(payload, indent=2, sort_keys=True) + "\n").replace("\r\n", "\n").replace("\r", "\n")
+    tmp = path.with_name(f".{path.name}.tmp.{os.getpid()}")
+    try:
+        tmp.write_bytes(text.encode("utf-8"))
+        tmp.replace(path)
+    finally:
+        if tmp.exists():
+            tmp.unlink()
+
+
+def stage_append_only_bundle(
+    *,
+    bundle_zip: Path | str,
+    staging_root: Path | str,
+    slot_id: str,
+    run_id: str,
+    week_id: str = "B1",
+    utc_stamp: str | None = None,
+) -> dict[str, Any]:
+    """Append-only Drive staging writer: writes staging/<SLOT>/runs/<UTC>_run<id>_<sha8>.zip + .sha256 + LATEST_STAGED.json."""
+    if not SLOT_OR_TEAM_RE.fullmatch(slot_id):
+        raise PortalBindingError(f"Invalid slot_id {slot_id!r}.")
+    if not _RUN_ID_RE.fullmatch(run_id):
+        raise PortalBindingError(f"Invalid run_id {run_id!r}.")
+
+    src_zip = Path(bundle_zip).resolve()
+    if src_zip.is_symlink() or not src_zip.is_file():
+        raise PortalBindingError(f"Source bundle ZIP not found: {src_zip}")
+
+    raw_bytes = src_zip.read_bytes()
+    archive_sha = hashlib.sha256(raw_bytes).hexdigest()
+    sha8 = archive_sha[:8]
+    stamp = utc_stamp or datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+
+    slot_dir = Path(staging_root).resolve() / slot_id
+    runs_dir = slot_dir / "runs"
+    runs_dir.mkdir(parents=True, exist_ok=True)
+
+    bundle_filename = f"{stamp}_run{run_id}_{sha8}.zip"
+    sidecar_filename = f"{bundle_filename}.sha256"
+    dest_zip = runs_dir / bundle_filename
+    dest_sidecar = runs_dir / sidecar_filename
+
+    if dest_zip.exists() or dest_sidecar.exists():
+        raise PortalBindingError(f"Append-only violation: staged run already exists ({bundle_filename}).")
+
+    dest_zip.write_bytes(raw_bytes)
+    sidecar_line = f"{archive_sha}  {bundle_filename}\n"
+    dest_sidecar.write_bytes(sidecar_line.encode("utf-8"))
+
+    pointer_payload: dict[str, Any] = {
+        "schema": SCHEMA_STAGING_POINTER_V1,
+        "course_id": "CHEM490CDR",
+        "term": "2027SP",
+        "slot_id": slot_id,
+        "week_id": week_id,
+        "run_id": run_id,
+        "staged_at_utc": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "bundle_relpath": f"runs/{bundle_filename}",
+        "sidecar_relpath": f"runs/{sidecar_filename}",
+        "archive_sha256": archive_sha,
+        "archive_bytes": len(raw_bytes),
+        "append_only": True,
+        "public_cross_fork_prs_allowed": False,
+    }
+    assert_zero_pii_and_secrets(pointer_payload)
+    pointer_path = slot_dir / "LATEST_STAGED.json"
+    _write_pure_lf_json(pointer_path, pointer_payload)
+
+    return {
+        "ok": True,
+        "slot_dir": str(slot_dir),
+        "bundle_path": str(dest_zip),
+        "sidecar_path": str(dest_sidecar),
+        "pointer_path": str(pointer_path),
+        "pointer": pointer_payload,
+    }
+
+
+def _cmd_stage(args: argparse.Namespace) -> int:
+    res = stage_append_only_bundle(
+        bundle_zip=args.bundle_zip,
+        staging_root=args.staging_root,
+        slot_id=args.slot_id,
+        run_id=args.run_id,
+        week_id=args.week_id,
+    )
+    if args.json:
+        _emit_json(res)
+    else:
+        _safe_print(f"STAGED: {res['bundle_path']} (pointer -> {res['pointer_path']})")
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="cochem_portal_link",
@@ -307,6 +414,18 @@ def build_parser() -> argparse.ArgumentParser:
     )
     dossier_parser.add_argument("--json", action="store_true", help="Print machine-readable JSON output")
     dossier_parser.set_defaults(func=_cmd_dossier)
+
+    stage_parser = subparsers.add_parser(
+        "stage",
+        help="Write an append-only run ZIP + .zip.sha256 + atomic LATEST_STAGED.json into Drive staging",
+    )
+    stage_parser.add_argument("--bundle-zip", type=Path, required=True, help="Path to the handoff bundle ZIP file")
+    stage_parser.add_argument("--staging-root", type=Path, required=True, help="Root staging directory")
+    stage_parser.add_argument("--slot-id", required=True, help="Canonical slot or team ID (e.g. S01_H2_OCS, S02_HCOOH_OCS, TEAM_01)")
+    stage_parser.add_argument("--run-id", required=True, help="Unique run identifier (1-32 alphanumeric/_/- characters)")
+    stage_parser.add_argument("--week-id", default="B1", help="Week or checkpoint identifier (default: B1)")
+    stage_parser.add_argument("--json", action="store_true", help="Print machine-readable JSON output")
+    stage_parser.set_defaults(func=_cmd_stage)
 
     return parser
 

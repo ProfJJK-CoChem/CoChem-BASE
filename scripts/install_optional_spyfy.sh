@@ -5,7 +5,7 @@
 set -euo pipefail
 
 SPYFY_REPO="https://github.com/ProfJJK-CoChem/CoChem-SPYFY.git"
-SPYFY_REV="4372dbf448471d8bc7b51feb0bbf7d7a53f400d5"
+SPYFY_REV="e6848005205489d9fd7e74fbc53dc1e6a0738abe"
 
 repo_root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 artifact_root="$(python3 -c 'import os; from pathlib import Path; print(Path(os.environ.get("COCHEM_ARTIFACT_DIR", "~/CoChem_Artifacts")).expanduser().resolve())')"

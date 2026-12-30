@@ -184,10 +184,14 @@ if [ -x "$ui_python" ]; then
     "git+https://github.com/ProfJJK-CoChem/CoChem-SCRIBE.git@31c107196220f58cb016b8d0bf534bf1514e972d" \
     || echo "Warning: CoChem-SCRIBE install into ui-env skipped." >&2
 
-  echo "Installing CoChem-ORACLE into ui-env..."
-  "$ui_python" -m pip install --no-cache-dir --no-input --quiet \
-    "git+https://github.com/ProfJJK-CoChem/CoChem-ORACLE.git@efa0adda6657d6a5efccb59164c0f04ac53e38a5" \
-    || echo "Warning: CoChem-ORACLE install into ui-env skipped." >&2
+  if [ "${COCHEM_INSTALL_PRIVATE_ORACLE:-0}" = "1" ]; then
+    echo "Installing CoChem-ORACLE into ui-env..."
+    "$ui_python" -m pip install --no-cache-dir --no-input --quiet \
+      "git+https://github.com/ProfJJK-CoChem/CoChem-ORACLE.git@efa0adda6657d6a5efccb59164c0f04ac53e38a5" \
+      || echo "Warning: CoChem-ORACLE install into ui-env skipped." >&2
+  else
+    echo "Info: CoChem-ORACLE is private; skipping external install (built-in ORCA 7.0.0 validation active via scripts/cochem_run_hook.py)."
+  fi
 fi
 
 # Install CoChem-GEOM into an isolated venv to avoid namespace collision with BASE's internal src/cochem_geom/.

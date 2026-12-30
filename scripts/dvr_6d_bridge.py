@@ -279,17 +279,25 @@ def solve_adiabatic_3d_slice(
     }
 
 
-def run_bridge_from_json(payload: Mapping[str, Any], *, mode_override: str | None = None) -> dict[str, Any]:
+def run_bridge_from_json(
+    payload: Mapping[str, Any],
+    *,
+    mode_override: str | None = None,
+    mass_amu_override: float | None = None,
+) -> dict[str, Any]:
     """Dispatch `radial_1d`, `coupled_2d`, or `adiabatic_3d` from a slice JSON object."""
     mode = (mode_override or str(payload.get("mode") or "radial_1d")).strip().lower()
     target_id = str(payload.get("target_id") or "h2-ocs")
     energy_unit = str(payload.get("energy_unit") or "cm-1")
 
     if mode == "radial_1d":
+        resolved_mass = mass_amu_override if mass_amu_override is not None else payload.get("mass_amu")
+        if resolved_mass is None:
+            raise ValueError("radial_1d requires 'mass_amu' in input JSON or --mass-amu on the CLI.")
         return solve_radial_1d_cs09_bridge(
             payload["r_angstrom"],
             payload["potential"],
-            mass_amu=float(payload["mass_amu"]),
+            mass_amu=float(resolved_mass),
             energy_unit=energy_unit,
             n_dvr_points=int(payload.get("n_dvr_points", 80)),
             num_states=int(payload.get("num_states", 6)),
@@ -315,6 +323,11 @@ def run_bridge_from_json(payload: Mapping[str, Any], *, mode_override: str | Non
             target_id=target_id,
         )
     if mode == "adiabatic_3d":
+        resolved_radial_mass = (
+            mass_amu_override if mass_amu_override is not None else payload.get("radial_mass_amu")
+        )
+        if resolved_radial_mass is None:
+            raise ValueError("adiabatic_3d requires 'radial_mass_amu' in input JSON or --mass-amu on the CLI.")
         m_pair = payload.get("internal_masses_amu", [1.0, 1.0])
         g_pair = payload.get("internal_grid_types", ["fourier", "fourier"])
         f_pair = payload.get("internal_f_rots_cm1", [None, None])
@@ -323,7 +336,7 @@ def run_bridge_from_json(payload: Mapping[str, Any], *, mode_override: str | Non
             payload["q1_grid"],
             payload["q2_grid"],
             payload["potential_3d"],
-            radial_mass_amu=float(payload["radial_mass_amu"]),
+            radial_mass_amu=float(resolved_radial_mass),
             internal_masses_amu=(float(m_pair[0]), float(m_pair[1])),
             internal_grid_types=(str(g_pair[0]), str(g_pair[1])),
             internal_f_rots_cm1=(
@@ -346,6 +359,12 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--input", type=Path, required=True, help="Input slice JSON file")
     parser.add_argument("--mode", choices=("radial_1d", "coupled_2d", "adiabatic_3d"), default=None)
+    parser.add_argument(
+        "--mass-amu",
+        type=float,
+        default=None,
+        help="Optional reduced mass in amu (fills or overrides payload mass_amu / radial_mass_amu)",
+    )
     parser.add_argument("--output", type=Path, default=None, help="Output pure-LF JSON path")
     parser.add_argument("--json", action="store_true")
     return parser
@@ -354,7 +373,7 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: Sequence[str] | None = None) -> int:
     args = build_parser().parse_args(list(argv) if argv is not None else None)
     payload = json.loads(args.input.read_text(encoding="utf-8"))
-    result = run_bridge_from_json(payload, mode_override=args.mode)
+    result = run_bridge_from_json(payload, mode_override=args.mode, mass_amu_override=args.mass_amu)
     if args.output is not None:
         args.output.parent.mkdir(parents=True, exist_ok=True)
         text = json.dumps(result, indent=2, sort_keys=True) + "\n"

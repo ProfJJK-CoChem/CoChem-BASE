@@ -151,3 +151,115 @@ def test_coupled_2d_and_adiabatic_3d_slices() -> None:
     assert len(res3d["channels"]) == 2
     assert res3d["channels"][0]["absolute_eigenvalues_cm1"][0] < res3d["channels"][1]["absolute_eigenvalues_cm1"][0]
     assert res3d["ground_state_energy_cm1"] > 0.0
+
+
+def test_cli_mass_amu_fill_and_override(tmp_path: Path) -> None:
+    d_e = 180.0
+    r_e = 3.60
+    alpha = 1.45
+    r_grid = np.linspace(2.2, 8.5, 60)
+    v_cm1 = d_e * (1.0 - np.exp(-alpha * (r_grid - r_e))) ** 2
+
+    # 1. JSON omits mass_amu; CLI --mass-amu supplies it
+    in_no_mass = tmp_path / "slice_no_mass.json"
+    out_filled = tmp_path / "out_filled.json"
+    in_no_mass.write_text(
+        json.dumps(
+            {
+                "target_id": "h2-ocs",
+                "energy_unit": "cm-1",
+                "asymptote_energy": d_e,
+                "r_angstrom": r_grid.tolist(),
+                "potential": v_cm1.tolist(),
+                "n_dvr_points": 60,
+                "num_states": 3,
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    proc_fill = subprocess.run(
+        [
+            sys.executable,
+            str(BRIDGE_SCRIPT),
+            "--input",
+            str(in_no_mass),
+            "--mode",
+            "radial_1d",
+            "--mass-amu",
+            "1.950102",
+            "--output",
+            str(out_filled),
+        ],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        timeout=30,
+        check=False,
+    )
+    assert proc_fill.returncode == 0, proc_fill.stderr
+    raw_fill = out_filled.read_bytes()
+    assert b"\r" not in raw_fill
+    parsed_fill = json.loads(raw_fill.decode("utf-8"))
+    assert abs(parsed_fill["mass_amu"] - 1.950102) < 1e-12
+    assert parsed_fill["mode"] == "radial_1d"
+    assert parsed_fill["zpe_cm1"] > 0.0
+
+    # 2. JSON provides a heavier mass_amu; CLI --mass-amu overrides it
+    in_heavy = tmp_path / "slice_heavy.json"
+    out_heavy = tmp_path / "out_heavy.json"
+    out_override = tmp_path / "out_override.json"
+    in_heavy.write_text(
+        json.dumps(
+            {
+                "mode": "radial_1d",
+                "target_id": "h2-ocs",
+                "mass_amu": 12.0,
+                "energy_unit": "cm-1",
+                "asymptote_energy": d_e,
+                "r_angstrom": r_grid.tolist(),
+                "potential": v_cm1.tolist(),
+                "n_dvr_points": 60,
+                "num_states": 3,
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    proc_heavy = subprocess.run(
+        [sys.executable, str(BRIDGE_SCRIPT), "--input", str(in_heavy), "--output", str(out_heavy)],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        timeout=30,
+        check=False,
+    )
+    assert proc_heavy.returncode == 0, proc_heavy.stderr
+    parsed_heavy = json.loads(out_heavy.read_text(encoding="utf-8"))
+
+    proc_ov = subprocess.run(
+        [
+            sys.executable,
+            str(BRIDGE_SCRIPT),
+            "--input",
+            str(in_heavy),
+            "--mode",
+            "radial_1d",
+            "--mass-amu",
+            "1.950102",
+            "--output",
+            str(out_override),
+        ],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        timeout=30,
+        check=False,
+    )
+    assert proc_ov.returncode == 0, proc_ov.stderr
+    parsed_ov = json.loads(out_override.read_text(encoding="utf-8"))
+    assert abs(parsed_ov["mass_amu"] - 1.950102) < 1e-12
+    assert abs(parsed_ov["zpe_cm1"] - parsed_fill["zpe_cm1"]) < 1e-9
+    assert parsed_ov["zpe_cm1"] > parsed_heavy["zpe_cm1"]

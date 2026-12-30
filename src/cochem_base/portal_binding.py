@@ -35,8 +35,8 @@ VALID_REPO_VISIBILITIES: frozenset[str] = frozenset({"private", "public"})
 
 TERM_RE = re.compile(r"^\d{4}(?:SP|SU|FA)$")
 COURSE_RE = re.compile(r"^[A-Z]{2,8}\d{3}[A-Z]{0,4}$")
-SLOT_ID_RE = re.compile(r"^S0[12](?:_Lane[AB])?$")
-TEAM_ID_RE = re.compile(r"^(?:TEAM_(?:0[1-9]|[1-9]\d)|S0[12](?:_Lane[AB])?)$")
+SLOT_ID_RE = re.compile(r"^(?:S01(?:_H2_OCS|_LaneA)?|S02(?:_HCOOH_OCS|_LaneB)?)$")
+TEAM_ID_RE = re.compile(r"^(?:TEAM_(?:0[1-9]|[1-9]\d)|S01(?:_H2_OCS|_LaneA)?|S02(?:_HCOOH_OCS|_LaneB)?)$")
 SEAT_CODE_RE = re.compile(r"^(?:SEAT_(?:L|A|B|C|A3|B3|L2|A2|SOLO|PI)|SOLO|PI)$")
 PROJECT_CODE_RE = re.compile(r"^[A-Z0-9][A-Z0-9_-]{1,31}$")
 HMAC8_RE = re.compile(r"^[0-9a-f]{8}$")
@@ -76,16 +76,20 @@ CANONICAL_SEAT_MAP: dict[str, str] = {
 
 _SOLO_SLOT_CARD_CANDIDATES: dict[str, tuple[str, ...]] = {
     "S01": ("S01_TargetCard.json", "S01_H2_OCS_TargetCard.json", "S01_LaneA_TargetCard.json"),
+    "S01_H2_OCS": ("S01_H2_OCS_TargetCard.json", "S01_TargetCard.json", "S01_LaneA_TargetCard.json"),
     "S01_LaneA": ("S01_LaneA_TargetCard.json", "S01_H2_OCS_TargetCard.json", "S01_TargetCard.json"),
     "S02": ("S02_TargetCard.json", "S02_HCOOH_OCS_TargetCard.json", "S02_LaneB_TargetCard.json"),
+    "S02_HCOOH_OCS": ("S02_HCOOH_OCS_TargetCard.json", "S02_TargetCard.json", "S02_LaneB_TargetCard.json"),
     "S02_LaneB": ("S02_LaneB_TargetCard.json", "S02_HCOOH_OCS_TargetCard.json", "S02_TargetCard.json"),
 }
 
 _SOLO_SLOT_ALIAS_GROUPS: dict[str, frozenset[str]] = {
-    "S01": frozenset({"S01", "S01_LaneA"}),
-    "S01_LaneA": frozenset({"S01", "S01_LaneA"}),
-    "S02": frozenset({"S02", "S02_LaneB"}),
-    "S02_LaneB": frozenset({"S02", "S02_LaneB"}),
+    "S01": frozenset({"S01", "S01_H2_OCS", "S01_LaneA"}),
+    "S01_H2_OCS": frozenset({"S01", "S01_H2_OCS", "S01_LaneA"}),
+    "S01_LaneA": frozenset({"S01", "S01_H2_OCS", "S01_LaneA"}),
+    "S02": frozenset({"S02", "S02_HCOOH_OCS", "S02_LaneB"}),
+    "S02_HCOOH_OCS": frozenset({"S02", "S02_HCOOH_OCS", "S02_LaneB"}),
+    "S02_LaneB": frozenset({"S02", "S02_HCOOH_OCS", "S02_LaneB"}),
 }
 
 _REQUIRED_BINDING_KEYS: frozenset[str] = frozenset({
@@ -324,7 +328,7 @@ class ProjectBinding:
 
     @property
     def slot_id(self) -> str:
-        """Alias for ``team_id`` supporting CHEM 490CDR solo slots (S01/S02/S01_LaneA/S02_LaneB)."""
+        """Alias for ``team_id`` supporting CHEM 490CDR solo slots (S01/S02/S01_H2_OCS/S02_HCOOH_OCS)."""
         return self.team_id
 
     def to_uri_fields(self) -> dict[str, str]:
@@ -374,7 +378,7 @@ def _validate_binding_fields(
         )
     if not isinstance(team_id, str) or not TEAM_ID_RE.fullmatch(team_id):
         raise PortalBindingError(
-            f"Invalid team ID {team_id!r}. Expected TEAM_01 through TEAM_99 or solo slot S01/S02/S01_LaneA/S02_LaneB."
+            f"Invalid team ID {team_id!r}. Expected TEAM_01 through TEAM_99 or solo slot S01/S02/S01_H2_OCS/S02_HCOOH_OCS."
         )
     canonical_cochem_base_seat(seat_code)
     if not isinstance(project_code, str) or not PROJECT_CODE_RE.fullmatch(project_code):
@@ -679,7 +683,7 @@ def resolve_team_target_card(repo_root: Path | str, team_id: str) -> dict[str, A
     """Locate and parse ``targets/<TEAM_ID>_TargetCard.json`` (or solo ``S01_*``/``S02_*`` cards)."""
     if not isinstance(team_id, str) or not TEAM_ID_RE.fullmatch(team_id):
         raise PortalBindingError(
-            f"Invalid team ID {team_id!r}. Expected TEAM_01 through TEAM_99 or solo slot S01/S02/S01_LaneA/S02_LaneB."
+            f"Invalid team ID {team_id!r}. Expected TEAM_01 through TEAM_99 or solo slot S01/S02/S01_H2_OCS/S02_HCOOH_OCS."
         )
     root = Path(repo_root).resolve()
     targets_dir = (root / "targets").resolve()
@@ -709,11 +713,26 @@ def resolve_team_target_card(repo_root: Path | str, team_id: str) -> dict[str, A
         raise PortalBindingError(f"Target card {relative_path} is unreadable or invalid JSON.") from exc
     if not isinstance(card, dict):
         raise PortalBindingError(f"Target card {relative_path} must contain a JSON object.")
-    card_team_id = card.get("team_id") or card.get("slot_id")
     allowed_ids = _SOLO_SLOT_ALIAS_GROUPS.get(team_id, frozenset({team_id}))
-    if card_team_id is not None and card_team_id not in allowed_ids:
+    card_ids: dict[str, str] = {}
+    for field_name in ("team_id", "slot_id", "slot_alias"):
+        raw_val = card.get(field_name)
+        if raw_val is None:
+            continue
+        if not isinstance(raw_val, str) or not raw_val.strip():
+            raise PortalBindingError(
+                f"Target card {relative_path} has invalid empty/non-string {field_name}={raw_val!r}."
+            )
+        card_ids[field_name] = raw_val.strip()
+    if not card_ids:
         raise PortalBindingError(
-            f"Target card {relative_path} reports team_id={card_team_id!r}, expected {team_id!r}."
+            f"Target card {relative_path} is missing required team_id/slot_id/slot_alias; expected {team_id!r}."
+        )
+    invalid_ids = {k: v for k, v in card_ids.items() if v not in allowed_ids}
+    if invalid_ids:
+        raise PortalBindingError(
+            f"Target card {relative_path} reports conflicting/mismatched IDs {invalid_ids!r}, "
+            f"expected one of {sorted(allowed_ids)!r} for {team_id!r}."
         )
     monomer = card.get("monomer_guardrails")
     if not isinstance(monomer, dict):
@@ -783,10 +802,15 @@ def _resolve_starter_xyz_rel_path(root: Path, team_id: str) -> str | None:
                         if resolved_xyz.is_file() and resolved_xyz.is_relative_to(examples_dir):
                             return resolved_xyz.relative_to(root).as_posix()
 
-    # 2. Fallback: deterministic lookup in examples/student_inputs/chem312_team<N>_*.xyz.
+    # 2. Fallback: deterministic lookup in examples/student_inputs/chem312_team<N>_*.xyz (TEAM_XX only).
     if not examples_dir.is_dir() or (root / "examples" / "student_inputs").is_symlink():
         return None
-    team_num = int(team_id.split("_", 1)[1])
+    if not team_id.startswith("TEAM_"):
+        return None
+    suffix = team_id.split("_", 1)[1]
+    if not suffix.isdigit():
+        return None
+    team_num = int(suffix)
     candidates = sorted(
         p for p in examples_dir.glob(f"chem312_team{team_num}_*.xyz")
         if p.is_file() and not p.is_symlink()
@@ -800,7 +824,7 @@ def resolve_team_dossier(repo_root: Path | str, team_id: str) -> dict[str, Any]:
     """Locate and parse ``dossiers/<TEAM_ID>_Research_Dossier.md`` with zero-PII and Consensus checks."""
     if not isinstance(team_id, str) or not TEAM_ID_RE.fullmatch(team_id):
         raise PortalBindingError(
-            f"Invalid team ID {team_id!r}. Expected TEAM_01 through TEAM_99."
+            f"Invalid team ID {team_id!r}. Expected TEAM_01 through TEAM_99 or solo slot S01/S02/S01_H2_OCS/S02_HCOOH_OCS."
         )
     root = Path(repo_root).resolve()
     dossiers_dir = (root / DOSSIERS_DIR_NAME).resolve()

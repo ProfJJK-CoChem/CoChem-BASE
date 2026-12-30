@@ -25,6 +25,7 @@ from cochem_base.portal_binding import (
     compute_binding_hmac8,
     load_and_verify_binding,
     parse_binding_uri,
+    resolve_team_dossier,
     resolve_team_target_card,
     write_project_binding,
 )
@@ -113,8 +114,10 @@ def test_starter_target_cards_schema_lf_and_zero_pii() -> None:
     ("slot_id", "seat_code", "expected_seat", "repo_name", "expected_formula"),
     [
         ("S01", "SOLO", "SOLO", "CoChem-H2-OCS", "CH2OS"),
+        ("S01_H2_OCS", "SOLO", "SOLO", "CoChem-H2-OCS", "CH2OS"),
         ("S01_LaneA", "PI", "PI", "CoChem-H2-OCS", "CH2OS"),
         ("S02", "SOLO", "SOLO", "CoChem-HCOOH-OCS", "C2H2O3S"),
+        ("S02_HCOOH_OCS", "SOLO", "SOLO", "CoChem-HCOOH-OCS", "C2H2O3S"),
         ("S02_LaneB", "SEAT_SOLO", "SOLO", "CoChem-HCOOH-OCS", "C2H2O3S"),
     ],
 )
@@ -172,3 +175,109 @@ def test_chem490cdr_rejects_bad_repo_name_and_drive_urls(tmp_path: Path) -> None
         parse_binding_uri("https://drive.google.com/drive/folders/abc#cureBind=Y29jaGVtOi8vYmluZC92MS8=")
     with pytest.raises(PortalBindingError):
         resolve_team_target_card(bad_repo, "S99")
+    with pytest.raises(PortalBindingError):
+        resolve_team_target_card(bad_repo, "S01_HCOOH_OCS")
+    with pytest.raises(PortalBindingError):
+        parse_binding_uri("cochem://bind/v1/2027SP/CHEM490CDR/S02_H2_OCS/SOLO/PRJ-H2OCS/deadbeef")
+
+
+def test_target_card_rejects_empty_and_conflicting_card_ids(tmp_path: Path) -> None:
+    repo = _init_solo_repo(
+        tmp_path / "card_id_checks",
+        "https://github.com/solo-researcher/CoChem-H2-OCS.git",
+    )
+    card_path = repo / "targets" / "S01_H2_OCS_TargetCard.json"
+    base_card = json.loads(card_path.read_text(encoding="utf-8"))
+
+    # 1. Missing team_id, slot_id, and slot_alias (empty card_ids) -> fail closed
+    empty_card = dict(base_card)
+    empty_card.pop("team_id", None)
+    empty_card.pop("slot_id", None)
+    empty_card.pop("slot_alias", None)
+    card_path.write_text(json.dumps(empty_card, indent=2) + "\n", encoding="utf-8", newline="\n")
+    with pytest.raises(PortalBindingError, match="missing required team_id/slot_id/slot_alias"):
+        resolve_team_target_card(repo, "S01_H2_OCS")
+
+    # 2. Blank string team_id -> fail closed
+    blank_card = dict(empty_card, team_id="   ")
+    card_path.write_text(json.dumps(blank_card, indent=2) + "\n", encoding="utf-8", newline="\n")
+    with pytest.raises(PortalBindingError, match="invalid empty/non-string"):
+        resolve_team_target_card(repo, "S01_H2_OCS")
+
+    # 3. Conflicting explicit IDs (team_id=S01 vs slot_id=S02) -> fail closed
+    conflict_card = dict(base_card, team_id="S01", slot_id="S02")
+    card_path.write_text(json.dumps(conflict_card, indent=2) + "\n", encoding="utf-8", newline="\n")
+    with pytest.raises(PortalBindingError, match="conflicting/mismatched IDs"):
+        resolve_team_target_card(repo, "S01")
+
+    # 4. Conflicting slot_alias (team_id=S01 vs slot_alias=S02_HCOOH_OCS) -> fail closed
+    alias_conflict = dict(base_card, team_id="S01", slot_id="S01_H2_OCS", slot_alias="S02_HCOOH_OCS")
+    card_path.write_text(json.dumps(alias_conflict, indent=2) + "\n", encoding="utf-8", newline="\n")
+    with pytest.raises(PortalBindingError, match="conflicting/mismatched IDs"):
+        resolve_team_target_card(repo, "S01_H2_OCS")
+
+    # 5. Consistent alias IDs (team_id=S01, slot_id=S01_H2_OCS) -> accepted
+    consistent_card = dict(base_card, team_id="S01", slot_id="S01_H2_OCS", slot_alias="S01_LaneA")
+    card_path.write_text(json.dumps(consistent_card, indent=2) + "\n", encoding="utf-8", newline="\n")
+    resolved = resolve_team_target_card(repo, "S01_H2_OCS")
+    assert resolved["slot_id"] == "S01_H2_OCS"
+    assert resolved["formula"] == "CH2OS"
+
+
+def test_solo_slot_dossier_and_starter_xyz_no_value_error(tmp_path: Path) -> None:
+    repo = _init_solo_repo(
+        tmp_path / "solo_dossier",
+        "https://github.com/solo-researcher/CoChem-H2-OCS.git",
+    )
+    # Create examples/student_inputs so starter-XYZ fallback path is exercised
+    (repo / "examples" / "student_inputs").mkdir(parents=True, exist_ok=True)
+    dossiers_dir = repo / "dossiers"
+    dossiers_dir.mkdir(parents=True, exist_ok=True)
+
+    consensus_url = (
+        "https://consensus.app/search/provide-a-comprehensive-peer-reviewed-scientific-l/"
+        "WL9aTtB3TF-gTn1lK0bM2g/"
+    )
+    for slot_id in ("S01", "S01_H2_OCS", "S02", "S02_HCOOH_OCS"):
+        dossier_file = dossiers_dir / f"{slot_id}_Research_Dossier.md"
+        dossier_file.write_text(
+            f"# {slot_id} Solo Research Dossier\n\nLiterature: {consensus_url}\n",
+            encoding="utf-8",
+            newline="\n",
+        )
+        info = resolve_team_dossier(repo, slot_id)
+        assert info["team_id"] == slot_id
+        assert info["consensus_url"] == consensus_url
+        assert info["starter_xyz_relative_path"] is None
+
+    with pytest.raises(PortalBindingError, match="S01_H2_OCS"):
+        resolve_team_dossier(repo, "BAD_SLOT")
+
+
+def test_student_facing_cli_docstrings_and_help_token_hygiene() -> None:
+    run_hook_cli_text = (REPO_ROOT / "scripts" / "cochem_run_hook.py").read_text(encoding="utf-8")
+    run_hook_mod_text = (REPO_ROOT / "src" / "cochem_base" / "run_hook.py").read_text(encoding="utf-8")
+    assert "HC-4" not in run_hook_cli_text
+    assert "HC-4" not in run_hook_mod_text
+    assert "FERPA zero-PII" in run_hook_cli_text
+    assert "FERPA zero-PII" in run_hook_mod_text
+
+    portal_help = _run_cli(["target-card", "--help"])
+    assert portal_help.returncode == 0
+    assert "S01_H2_OCS" in portal_help.stdout
+    assert "S02_HCOOH_OCS" in portal_help.stdout
+    assert "S01_LaneA" not in portal_help.stdout
+    assert "S02_LaneB" not in portal_help.stdout
+
+    hook_help = subprocess.run(
+        [sys.executable, str(REPO_ROOT / "scripts" / "cochem_run_hook.py"), "--help"],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        timeout=30,
+        check=False,
+    )
+    assert hook_help.returncode == 0
+    assert "S01_H2_OCS" in hook_help.stdout
+    assert "S02_HCOOH_OCS" in hook_help.stdout
+    assert "S01_LaneA" not in hook_help.stdout

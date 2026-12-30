@@ -165,7 +165,7 @@
     },
     "scan": {
       "repository": "ProfJJK-CoChem/CoChem-SCAN",
-      "revision": "2fe38ef9327af0add4194de5f67651bbcef10f16",
+      "revision": "5e76c08fbe974d3f8fabe002a70b5cbc810a53df",
       "distribution": null,
       "adapter": null,
       "adapter_requirements": [],
@@ -203,7 +203,7 @@
     },
     "spyfy": {
       "repository": "ProfJJK-CoChem/CoChem-SPYFY",
-      "revision": "828dfa2a64d5bba2dcd4145e6ba8f8a584a65afd",
+      "revision": "e6848005205489d9fd7e74fbc53dc1e6a0738abe",
       "distribution": "CoChem-SPYFY",
       "adapter": "spyfy_provider",
       "entry_point": "cochem_spyfy.module_provider:spyfy_provider",
@@ -219,7 +219,7 @@
     },
     "topos": {
       "repository": "ProfJJK-CoChem/CoChem-TOPOS",
-      "revision": "94c3248fae199fdb391c663506c43f8267cbb170",
+      "revision": "eb025ef79354201a6129d4fda2e7d6e44e28451d",
       "distribution": "cochem-topos",
       "adapter": "topos_provider",
       "entry_point": "topos.base_provider:provider",

@@ -292,7 +292,7 @@ def build_parser() -> argparse.ArgumentParser:
     target_parser = subparsers.add_parser("target-card", help="Display your team or solo slot's assigned molecule target card")
     target_parser.add_argument("--repo-root", type=Path, default=Path("."), help="Path to your personal CoChem-BASE repository")
     target_parser.add_argument("--team-id", default=None, help="Optional team/slot ID override (e.g. TEAM_02, S01, S02)")
-    target_parser.add_argument("--slot-id", default=None, help="Optional solo slot ID alias (e.g. S01, S02, S01_LaneA, S02_LaneB)")
+    target_parser.add_argument("--slot-id", default=None, help="Optional solo slot ID alias (e.g. S01, S02, S01_H2_OCS, S02_HCOOH_OCS)")
     target_parser.add_argument("--json", action="store_true", help="Print machine-readable JSON output")
     target_parser.set_defaults(func=_cmd_target_card)
 

@@ -223,9 +223,11 @@ def test_sysinfra_devcontainer_sentinel_wrappers_and_guide_sync() -> None:
     assert dist["modules"]["scribe"]["revision"] == "31c107196220f58cb016b8d0bf534bf1514e972d"
     assert dist["modules"]["oracle"]["revision"] == "efa0adda6657d6a5efccb59164c0f04ac53e38a5"
     assert dist["modules"]["oracle"]["distribution"] == "cochem-oracle"
-    assert dist["modules"]["topos"]["revision"] == "94c3248fae199fdb391c663506c43f8267cbb170"
+    assert dist["modules"]["topos"]["revision"] == "eb025ef79354201a6129d4fda2e7d6e44e28451d"
     assert dist["modules"]["torq"]["revision"] == "7fea05b396a5e6fabdbde0bdec967c26c5f30f01"
-    assert dist["modules"]["scan"]["revision"] == "2fe38ef9327af0add4194de5f67651bbcef10f16"
+    assert dist["modules"]["scan"]["revision"] == "5e76c08fbe974d3f8fabe002a70b5cbc810a53df"
+    assert dist["modules"]["spyfy"]["revision"] == "e6848005205489d9fd7e74fbc53dc1e6a0738abe"
+    assert dist["modules"]["cure"]["revision"] == "6ca7e45d6e669222f3048502b8ac995e2cbe5c7e"
     assert "CoChem-SCRIBE.git@31c107196220f58cb016b8d0bf534bf1514e972d" in setup_sh
     assert "CoChem-ORACLE.git@efa0adda6657d6a5efccb59164c0f04ac53e38a5" in setup_sh
 

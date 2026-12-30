@@ -294,3 +294,50 @@ def test_archive_size_cap_enforced_fail_closed(tmp_path: Path) -> None:
     except RunHookError as exc:
         assert "16 MiB" in str(exc) or "exceeds" in str(exc)
     assert MAX_ARCHIVE_BYTES == 16 * 1024 * 1024
+
+
+def test_run_hook_accepts_canonical_solo_slot_aliases_s01_h2_ocs_and_s02_hcooh_ocs(tmp_path: Path) -> None:
+    staging_root = tmp_path / "staging"
+    staging_root.mkdir()
+    s02_card = REPO_ROOT / "targets" / "S02_HCOOH_OCS_TargetCard.json"
+
+    for slot_id, target_id, card_path in (
+        ("S01_H2_OCS", "h2-ocs", S01_CARD),
+        ("S02_HCOOH_OCS", "hcooh-ocs", s02_card),
+    ):
+        wdir = tmp_path / f"work_{slot_id}"
+        wdir.mkdir()
+        res = execute_wrapped_calculation(
+            command=[sys.executable, "-c", "print('xtb ok')"],
+            engine="xtb",
+            slot_id=slot_id,
+            target_id=target_id,
+            run_id=f"run_{slot_id.lower()}",
+            work_dir=wdir,
+            target_card_path=card_path,
+            staging_root=staging_root,
+        )
+        assert res["ok"] is True
+        assert res["receipt"]["slot_id"] == slot_id
+        pointer_path = staging_root / slot_id / "LATEST_STAGED.json"
+        assert pointer_path.is_file()
+        assert b"\r" not in pointer_path.read_bytes()
+        pointer = json.loads(pointer_path.read_text(encoding="utf-8"))
+        assert pointer["slot_id"] == slot_id
+        assert pointer["outcome"] == "FINISHED"
+
+    # Cross-paired invalid slot ID must fail closed
+    bad_dir = tmp_path / "bad_slot"
+    bad_dir.mkdir()
+    try:
+        execute_wrapped_calculation(
+            command=[sys.executable, "-c", "print('no')"],
+            engine="xtb",
+            slot_id="S01_HCOOH_OCS",
+            target_id="h2-ocs",
+            run_id="run_bad",
+            work_dir=bad_dir,
+        )
+        raise AssertionError("Expected RunHookError for cross-paired slot_id")
+    except RunHookError as exc:
+        assert "Invalid slot_id" in str(exc)

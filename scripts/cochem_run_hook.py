@@ -3,7 +3,7 @@
 
 Wraps `orca`, `xtb`, `crest`, `mlff`, `pyscf`, `spcat`, or `spfit` subprocesses,
 capturing BOTH finished (`exit==0`) AND failed/timed-out (`exit!=0`) runs,
-running deterministic TargetCard + ORCA 7.0.0 PZ81 + HC-4 zero-PII preflight,
+running deterministic TargetCard + ORCA 7.0.0 PZ81 + FERPA zero-PII preflight,
 stripping binaries (`<=16 MiB`), emitting `run_receipt.json` & `FAILURE_DIAGNOSIS.json`,
 and uploading/spooling to Drive staging and/or GAS Portal relay.
 
@@ -38,7 +38,7 @@ def build_parser() -> argparse.ArgumentParser:
         prog="cochem_run_hook",
         description="Wrap a computational chemistry run and emit finished/failed Drive/Portal receipts.",
     )
-    parser.add_argument("--slot-id", required=True, help="Solo slot or team ID (e.g. S01, S02, S01_LaneA, TEAM_01)")
+    parser.add_argument("--slot-id", required=True, help="Solo slot or team ID (e.g. S01, S02, S01_H2_OCS, S02_HCOOH_OCS, TEAM_01)")
     parser.add_argument("--target-id", required=True, help="Target ID (e.g. h2-ocs, hcooh-ocs)")
     parser.add_argument("--run-id", required=True, help="Unique run identifier")
     parser.add_argument("--engine", choices=sorted(SUPPORTED_ENGINES), required=True)

@@ -10,7 +10,7 @@ Pure Python standard-library module powering:
 
 Enforces:
 - Matrix `2026.12.21-v6.0.0-plus-invariant`, `COCHEM_GCP_COMPUTE_FROZEN=1`, ORCA `7.0.0` (`PZ81`)
-- HC-4 zero-PII / zero-secret hygiene across receipts, diagnosis, and archived text files
+- FERPA zero-PII / zero-secret hygiene across receipts, diagnosis, and archived text files
 - Deterministic stripping of binary / giant scratch artifacts (`.gbw`, `.chk`, `.exe`, `.tmp`, etc.)
 - Hard `<= 16 MiB` archive cap (`MAX_ARCHIVE_BYTES = 16 * 1024 * 1024`)
 - Pure LF (`\n`, 0 CR bytes) JSON outputs.
@@ -164,7 +164,7 @@ _STALL_TAG_BY_CODE: dict[str, str] = {
 
 
 class RunHookError(ValueError):
-    """Raised on invalid hook arguments, HC-4 violations, or archive size limit breaches."""
+    """Raised on invalid hook arguments, FERPA zero-PII violations, or archive size limit breaches."""
 
 
 def _utc_now() -> str:

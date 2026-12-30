@@ -86,6 +86,44 @@ def _publish_json(path: Path, payload: dict[str, Any]) -> None:
 
 
 _EXTENSION_OPERATIONS = {"geometry_analysis", "research_scan", "wiberg_lowdin", "nbo_analysis", "wiberg_nao"}
+_ALLOWED_REQUIRED_ENGINES = frozenset({"orca", "cfour", "pyscf", "nbo", "nbo7"})
+_ALLOWED_SUPPORTED_ENGINES = frozenset({"orca", "pyscf", "gennbo", "nbo7"})
+_EXECUTABLE_ENGINES = frozenset({"orca", "cfour", "nbo", "nbo7"})
+
+
+def _validate_scientific_apis(operations: list[str], science: Any) -> None:
+    if not isinstance(science, dict):
+        raise ValueError("TORQ scientific operation metadata must be an exact mapping.")
+    for operation in operations:
+        definition = science.get(operation, {})
+        if type(definition.get("available")) is not bool:
+            raise ValueError("TORQ must explicitly observe scientific operation availability.")
+        dependencies = definition.get("required_engines")
+        supported = definition.get("supported_engines")
+        if (not isinstance(dependencies, list) or any(item not in _ALLOWED_REQUIRED_ENGINES for item in dependencies)
+                or not isinstance(supported, list) or (operation != "geometry_analysis" and not supported)
+                or any(item not in _ALLOWED_SUPPORTED_ENGINES for item in supported)):
+            raise ValueError("TORQ must declare actual required runtimes and supported execution engines.")
+        if not isinstance(definition.get("scope"), str) or not definition["scope"].strip():
+            raise ValueError("TORQ scientific operation requires an explicit physical scope.")
+        if definition["available"]:
+            receipts = definition.get("runtime_receipts", {})
+            if not isinstance(receipts, dict):
+                raise ValueError("Available TORQ scientific operations require actual runtime receipts.")
+            for dependency in dependencies:
+                receipt = receipts.get(dependency, {})
+                if receipt.get("available") is not True or not isinstance(receipt.get("version"), str) or not receipt["version"].strip():
+                    raise ValueError(f"TORQ did not verify the required {dependency} runtime.")
+                filename = receipt.get("executable_path") if dependency in _EXECUTABLE_ENGINES else receipt.get("module_file")
+                runtime = Path(filename or "")
+                if runtime.is_symlink() or not runtime.is_file():
+                    raise ValueError(f"TORQ's required {dependency} runtime is absent or is not a regular observed file.")
+                if dependency in _EXECUTABLE_ENGINES and not os.access(runtime, os.X_OK):
+                    raise ValueError(f"TORQ's required {dependency} runtime is not executable.")
+                with runtime.open("rb") as stream:
+                    actual_hash = hashlib.file_digest(stream, "sha256").hexdigest()
+                if receipt.get("sha256") != actual_hash:
+                    raise ValueError(f"TORQ's required {dependency} runtime differs from its actual source receipt.")
 
 
 def _extension_provider() -> tuple[dict, Any, Path] | None:
@@ -138,38 +176,7 @@ def _extension_provider() -> tuple[dict, Any, Path] | None:
             or recorded_hash.value != base64.urlsafe_b64encode(digest).rstrip(b"=").decode("ascii")):
         raise ValueError("TORQ scientific handler differs from its installed wheel record.")
     science = metadata.get("scientific_apis", {})
-    if not isinstance(science, dict):
-        raise ValueError("TORQ scientific operation metadata must be an exact mapping.")
-    for operation in operations:
-        definition = science.get(operation, {})
-        if type(definition.get("available")) is not bool:
-            raise ValueError("TORQ must explicitly observe scientific operation availability.")
-        dependencies = definition.get("required_engines")
-        supported = definition.get("supported_engines")
-        if (not isinstance(dependencies, list) or any(item not in {"orca", "cfour", "pyscf", "nbo"} for item in dependencies)
-                or not isinstance(supported, list) or (operation != "geometry_analysis" and not supported)
-                or any(item not in {"orca", "pyscf"} for item in supported)):
-            raise ValueError("TORQ must declare actual required runtimes and supported execution engines.")
-        if not isinstance(definition.get("scope"), str) or not definition["scope"].strip():
-            raise ValueError("TORQ scientific operation requires an explicit physical scope.")
-        if definition["available"]:
-            receipts = definition.get("runtime_receipts", {})
-            if not isinstance(receipts, dict):
-                raise ValueError("Available TORQ scientific operations require actual runtime receipts.")
-            for dependency in dependencies:
-                receipt = receipts.get(dependency, {})
-                if receipt.get("available") is not True or not isinstance(receipt.get("version"), str) or not receipt["version"].strip():
-                    raise ValueError(f"TORQ did not verify the required {dependency} runtime.")
-                filename = receipt.get("executable_path") if dependency in {"orca", "cfour", "nbo"} else receipt.get("module_file")
-                runtime = Path(filename or "")
-                if runtime.is_symlink() or not runtime.is_file():
-                    raise ValueError(f"TORQ's required {dependency} runtime is absent or is not a regular observed file.")
-                if dependency in {"orca", "cfour", "nbo"} and not os.access(runtime, os.X_OK):
-                    raise ValueError(f"TORQ's required {dependency} runtime is not executable.")
-                with runtime.open("rb") as stream:
-                    actual_hash = hashlib.file_digest(stream, "sha256").hexdigest()
-                if receipt.get("sha256") != actual_hash:
-                    raise ValueError(f"TORQ's required {dependency} runtime differs from its actual source receipt.")
+    _validate_scientific_apis(operations, science)
     return metadata, handler, source
 
 def capabilities() -> dict[str, Any]:

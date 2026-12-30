@@ -92,6 +92,17 @@ on port **8866**.
    the bottom of VS Code, find **8866 — CoChem Voilà dashboard**, and click its
    **Open in Browser** globe icon. Keep **Port Visibility** set to **Private**.
 
+> **Codespaces 15 GB Free Storage Hygiene (avoid `HTTP 402` errors):**
+> - Keep only **1 active Codespace** at a time. CoChem environments use
+>   **~8.3 GB**, and GitHub Free includes **15 GB-month** of storage plus
+>   **120 core-hours/month**.
+> - Push your repository changes and **delete old or unused stopped Codespaces**
+>   at [https://github.com/codespaces](https://github.com/codespaces) so stopped
+>   containers do not exhaust the 15 GB-month free tier and trigger `HTTP 402`
+>   storage limits when creating a new Codespace.
+> - Set your Codespace idle timeout to **30 minutes** in GitHub Settings →
+>   Codespaces.
+
 ### 4. Connect your project to the lab
 
 *(Optional — not needed for `PySCF`, `xTB`, `CREST`, `TOPOS`, or `TORQ`, and not used in CHEM 312L.)*
@@ -264,6 +275,14 @@ do not rely on the Codespace as your only copy.
    reopen the existing Codespace, rather than create another for every session.
 4. Delete a Codespace only after saving its important files elsewhere. A new
    Codespace does not automatically inherit the old one's local research data.
+
+> **Free-tier storage reminder:** Stopped Codespaces still count against
+> GitHub's **15 GB-month** free storage tier (~8.3 GB per CoChem environment).
+> Keep only **1 active Codespace** at a time, set your idle timeout to **30
+> minutes**, and—after pushing your repo changes and downloading your bundles—
+> **delete old/unused stopped Codespaces** at
+> [https://github.com/codespaces](https://github.com/codespaces) to avoid
+> `HTTP 402` storage limits.
 
 Your personal project's **Actions** and **Codespaces** usage have separate
 allowances. Public forks (required for CHEM 312L) receive unlimited free GitHub

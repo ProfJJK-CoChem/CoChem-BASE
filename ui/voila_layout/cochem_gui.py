@@ -556,7 +556,10 @@ class CoChemGUI(InputManagementMixin):
         self.gh_setup_box = widgets.VBox([
             widgets.HTML("<h3>ORCA and CFOUR on GitHub Actions</h3><p>If your instructor already enabled access for this project, "
                 "select <b>Check ORCA &amp; CFOUR</b>. You do not need the invitation form below. "
-                "Both programs are optional and strongly recommended; unavailable programs disable only calculations that need them.</p>"),
+                "Both programs are optional and strongly recommended; unavailable programs disable only calculations that need them.</p>"
+                "<p><b>Spring 2027 CHEM 490CDR note:</b> Course workflows use local open-source engines (xTB, CREST, PySCF, SPCAT/SPFIT) "
+                "together with Step 4's <b>Submit to Instructor &amp; Collaborators</b> Escalation Packager for department workstation "
+                "<b>ORCA 7.0.0</b> runs.</p>"),
             widgets.HBox([self.btn_remote_engine_check, self.btn_remote_engine_cancel], layout=widgets.Layout(flex_flow='row wrap')),
             self.remote_engine_status, self.gh_guidance, self.course_access_panel,
             _collapsed_section("Project details (normally filled in automatically)", self.gh_repo_input, self.gh_branch_input),
@@ -703,16 +706,46 @@ class CoChemGUI(InputManagementMixin):
 
         def _auto_detect(b):
             import shutil
+            open_source_bins = {
+                name: shutil.which(name)
+                for name in ("xtb", "crest", "spcat", "spfit")
+            }
+            found_open = [name for name, resolved in open_source_bins.items() if resolved]
             orca_path = shutil.which("orca")
             cfour_path = shutil.which("xcfour")
-            if orca_path: self.bin_orca.value = orca_path
-            if cfour_path: self.bin_cfour.value = cfour_path
-            
-            msg = "Auto-detection complete. "
-            if orca_path or cfour_path:
-                self.local_setup_output.value = f"<b style='color:green'>{msg} Found binaries in PATH!</b>"
+            if orca_path:
+                self.bin_orca.value = orca_path
+            if cfour_path:
+                self.bin_cfour.value = cfour_path
+
+            found_licensed = [
+                name for name, resolved in (("orca", orca_path), ("xcfour", cfour_path)) if resolved
+            ]
+            parts: list[str] = []
+            if found_open:
+                parts.append(
+                    "<div role='status' style='color:green'><b>Open-source engines ready in PATH:</b> "
+                    + html.escape(", ".join(found_open))
+                    + "</div>"
+                )
             else:
-                self.local_setup_output.value = f"<b style='color:orange'>{msg} No binaries found in system PATH.</b>"
+                parts.append(
+                    "<div role='status' style='color:#b45309'><b>Open-source engines in PATH:</b> "
+                    "none detected (xtb, crest, spcat, spfit).</div>"
+                )
+            if found_licensed:
+                parts.append(
+                    "<div role='status' style='color:green'><b>Optional licensed engines found in PATH:</b> "
+                    + html.escape(", ".join(found_licensed))
+                    + "</div>"
+                )
+            else:
+                parts.append(
+                    "<div role='status' style='color:#4b5563'>Optional licensed engines (ORCA / CFOUR) were not found in PATH. "
+                    "For department workstation ORCA 7.0.0 runs, use Step 4's <b>Submit to Instructor &amp; Collaborators</b> "
+                    "Escalation Packager.</div>"
+                )
+            self.local_setup_output.value = "".join(parts)
 
         def _save_local_bins(b):
             import os
@@ -1034,11 +1067,15 @@ class CoChemGUI(InputManagementMixin):
         )
 
         def update_preview(*args):
+            if getattr(self, "_syncing_engine_state", False):
+                return
             self._invalidate_actions_job()
             try:
                 self.live_preview.value = json.dumps(self._collect_run_config(), indent=2)
             except (ValueError, RuntimeError, OSError, MethodologyViolationError) as exc:
                 self.live_preview.value = f"Configuration requires attention: {exc}"
+
+        self._update_preview = update_preview
 
         self.matrix_geometry.observe(self._check_dispersion_gate, 'value')
 
@@ -1178,18 +1215,40 @@ class CoChemGUI(InputManagementMixin):
         # 3D Viewer Outputs (Starting structure & 2 · Add your molecule preview)
         self.viewer_output = widgets.Output(layout=widgets.Layout(width='100%', max_width='100%', height='310px', overflow='hidden', border='1px solid #cedbdc'))
         self.inputs_viewer_output = widgets.Output(layout=widgets.Layout(width='100%', max_width='100%', height='310px', overflow='hidden', border='1px solid #cedbdc'))
+        self._last_viewer_html = ""
+
+        def _enhance_viewer_html_for_dimers(rendered_html: str) -> str:
+            enhanced = rendered_html
+            if "viewer.zoomTo();" in enhanced and "viewer.zoom(0.85);" not in enhanced:
+                enhanced = enhanced.replace(
+                    "viewer.zoomTo();",
+                    "viewer.zoomTo();\n    viewer.zoom(0.85);",
+                    1,
+                )
+            if "overflow-x:hidden" not in enhanced and "overflow-x: hidden" not in enhanced:
+                enhanced = (
+                    "<div style='max-width: 100%; overflow-x: hidden;'>"
+                    + enhanced
+                    + "</div>"
+                )
+            return enhanced
+
+        self._enhance_viewer_html_for_dimers = _enhance_viewer_html_for_dimers
 
         def _render_xyz_to_output(output_widget: widgets.Output, xyz_data: str) -> None:
             output_widget.clear_output()
             cleaned = xyz_data.strip()
             if not cleaned:
                 return
+            output_widget.layout.max_width = '100%'
+            output_widget.layout.overflow = 'hidden'
             with output_widget:
                 try:
                     from IPython.display import display
                     from cochem_base.interfaces.molecule_viewer import molecule_viewer_html
 
-                    rendered = molecule_viewer_html(cleaned)
+                    rendered = _enhance_viewer_html_for_dimers(molecule_viewer_html(cleaned))
+                    self._last_viewer_html = rendered
                     display({'application/3dmoljs_load.v0': rendered, 'text/html': rendered}, raw=True)
                 except ImportError:
                     print("The 3D viewer is unavailable. Open CoChem setup and choose Retry setup.")
@@ -1464,8 +1523,10 @@ class CoChemGUI(InputManagementMixin):
                                         style={'description_width': 'initial'}, layout=widgets.Layout(width='90%'))
         self.btn_module_install = widgets.Button(description="Install selected recipient", layout=widgets.Layout(width='auto'))
         self.btn_module_install.on_click(self._install_selected_module)
-        self.btn_module_run = widgets.Button(description="Run geometry analysis", layout=widgets.Layout(width='auto'))
+        self.btn_module_run = widgets.Button(description="Run geometry analysis", disabled=True, layout=widgets.Layout(width='auto'))
         self.btn_module_run.on_click(self._run_module_geometry)
+        self.module_artifact.observe(self._sync_module_run_button, names='value')
+        self._sync_module_run_button()
         self.module_install_status = widgets.HTML("<p role='status'>Select a module to install or inspect.</p>")
         self.view_modules = widgets.VBox([
             widgets.HTML("<h3>Module installation and execution</h3><p>Install approved modules in separate environments. TOPOS and TORQ expose geometry analysis; other operations require a reviewed adapter. Installation does not certify scientific accuracy.</p>"),
@@ -1558,6 +1619,51 @@ class CoChemGUI(InputManagementMixin):
 
         from ui.voila_layout.workspace_layout import apply_workspace_layout
         apply_workspace_layout(self)
+
+        # Ensure 3D viewers and Step 4 download feedback containers stay bounded and visible.
+        self.viewer_output.layout.overflow = "hidden"
+        self.inputs_viewer_output.layout.overflow = "hidden"
+        if hasattr(self, "local_files_status"):
+            self.local_files_status.layout.width = "100%"
+        if hasattr(self, "local_files_download"):
+            self.local_files_download.layout.width = "100%"
+
+        # Clarify Step 1 gh_setup_box intro paragraph after workspace_layout composes it.
+        if getattr(self.gh_setup_box, "children", ()) and isinstance(self.gh_setup_box.children[0], widgets.HTML):
+            _gh_intro = self.gh_setup_box.children[0]
+            if "Spring 2027 CHEM 490CDR" not in _gh_intro.value:
+                _gh_intro.value += (
+                    "<p><b>Spring 2027 CHEM 490CDR note:</b> Course workflows use local open-source engines "
+                    "(xTB, CREST, PySCF, SPCAT/SPFIT) together with Step 4's "
+                    "<b>Submit to Instructor &amp; Collaborators</b> Escalation Packager for department workstation "
+                    "<b>ORCA 7.0.0</b> runs.</p>"
+                )
+
+        # Update Step 2 navigation hint wording to match Step 3's exact title.
+        _hint_walk = [self.view_inputs]
+        while _hint_walk:
+            _node = _hint_walk.pop()
+            if isinstance(_node, widgets.HTML) and "Check charge and spin in Calculations." in _node.value:
+                _node.value = _node.value.replace(
+                    "Check charge and spin in Calculations.",
+                    "Check charge and spin in 3 · Run assigned calculation.",
+                )
+            _hint_walk.extend(getattr(_node, "children", ()))
+
+        # Mount compact CHEM 490CDR TargetCard Quick-Loader in Step 3 Starting structure.
+        self._build_target_card_quick_loader()
+        if (
+            getattr(self, "target_card_quick_loader_box", None) is not None
+            and hasattr(self, "tab_builder")
+            and getattr(self.tab_builder, "children", ())
+        ):
+            _builder_col = self.tab_builder.children[0]
+            _col_children = list(getattr(_builder_col, "children", ()))
+            if self.target_card_quick_loader_box not in _col_children:
+                _insert_at = 1 if _col_children else 0
+                _col_children.insert(_insert_at, self.target_card_quick_loader_box)
+                _builder_col.children = tuple(_col_children)
+        self._sync_module_run_button()
 
         # Icon font pseudo-elements enter some browsers' accessible names.
         # Every control already has a text label, so keep the spoken name exact.
@@ -3320,6 +3426,8 @@ class CoChemGUI(InputManagementMixin):
 
     def _build_escalation_packet_controls(self) -> None:
         self._last_escalation_packet: dict[str, Any] | None = None
+        self._selected_target_card_path: Path | None = None
+        self._selected_target_card_id: str | None = None
         self.escalation_slot_input = widgets.Text(
             value="S01_H2_OCS",
             description="Slot / Team ID:",
@@ -3341,6 +3449,165 @@ class CoChemGUI(InputManagementMixin):
         )
         self.escalation_packet_status = widgets.HTML("")
         self.btn_build_escalation_packet.on_click(self._on_build_escalation_packet_clicked)
+
+    def _discover_490cdr_target_cards(self) -> list[tuple[str, str]]:
+        repo_root = Path(__file__).resolve().parents[2]
+        targets_dir = repo_root / "targets"
+        if not targets_dir.is_dir():
+            return []
+        choices: list[tuple[str, str]] = []
+        for card_path in sorted(targets_dir.glob("S*_TargetCard.json")):
+            if card_path.is_symlink() or not card_path.is_file():
+                continue
+            try:
+                card = json.loads(card_path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            slot_id = str(card.get("slot_id") or card_path.stem.split("_")[0]).strip()
+            target_entry = (card.get("targets") or [{}])[0] if isinstance(card.get("targets"), list) else {}
+            display_name = str(
+                target_entry.get("display_name")
+                or card.get("target_id")
+                or card_path.stem
+            ).strip()
+            hill = str(
+                (target_entry.get("complex_guardrails") or {}).get("hill_formula") or ""
+            ).strip()
+            label = f"{slot_id} — {display_name}" + (f" ({hill})" if hill else "")
+            choices.append((label, str(card_path)))
+        return choices
+
+    def _build_target_card_quick_loader(self) -> None:
+        self._target_card_choices = self._discover_490cdr_target_cards()
+        self.target_card_selector = widgets.Dropdown(
+            options=self._target_card_choices if self._target_card_choices else [("No S* TargetCards found", "")],
+            value=self._target_card_choices[0][1] if self._target_card_choices else "",
+            description="CHEM 490CDR TargetCard (S01 / S02):",
+            style={"description_width": "initial"},
+            layout=widgets.Layout(width="100%", max_width="520px"),
+            disabled=not bool(self._target_card_choices),
+        )
+        self.btn_load_target_card = widgets.Button(
+            description="Load TargetCard reference",
+            button_style="info",
+            layout=widgets.Layout(width="auto"),
+            disabled=not bool(self._target_card_choices),
+        )
+        self.target_card_summary = widgets.HTML("")
+        self.btn_load_target_card.on_click(self._on_load_target_card_clicked)
+        if not self._target_card_choices:
+            self.target_card_quick_loader_box = None
+            return
+        self.target_card_quick_loader_box = widgets.VBox(
+            [
+                widgets.HTML("<b>CHEM 490CDR TargetCard Quick-Loader</b>"),
+                widgets.HBox(
+                    [self.target_card_selector, self.btn_load_target_card],
+                    layout=widgets.Layout(flex_flow="row wrap", grid_gap="8px", align_items="center"),
+                ),
+                self.target_card_summary,
+            ],
+            layout=widgets.Layout(
+                border="1px solid #bfdbfe",
+                padding="10px",
+                margin="8px 0",
+                width="100%",
+                max_width="100%",
+            ),
+        )
+
+    def _on_load_target_card_clicked(self, _: Any = None) -> None:
+        raw_path = str(getattr(self, "target_card_selector", None).value or "").strip()
+        if not raw_path:
+            self.target_card_summary.value = "<p role='alert'>No TargetCard file is selected.</p>"
+            return
+        card_path = Path(raw_path)
+        if not card_path.is_file():
+            self.target_card_summary.value = (
+                f"<p role='alert'>TargetCard file not found: <code>{html.escape(str(card_path))}</code></p>"
+            )
+            return
+        try:
+            card = json.loads(card_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as exc:
+            self.target_card_summary.value = (
+                f"<p role='alert'>Could not read TargetCard JSON: {html.escape(str(exc))}</p>"
+            )
+            return
+
+        targets_list = card.get("targets") if isinstance(card.get("targets"), list) else []
+        entry = targets_list[0] if targets_list and isinstance(targets_list[0], dict) else {}
+        complex_g = entry.get("complex_guardrails") if isinstance(entry.get("complex_guardrails"), dict) else {}
+        mon_a = entry.get("monomer_a_guardrails") if isinstance(entry.get("monomer_a_guardrails"), dict) else {}
+        mon_b = entry.get("monomer_b_guardrails") if isinstance(entry.get("monomer_b_guardrails"), dict) else {}
+        windows = entry.get("broad_physical_sanity_windows") if isinstance(entry.get("broad_physical_sanity_windows"), dict) else {}
+
+        slot_label = card_path.stem
+        if slot_label.endswith("_TargetCard"):
+            slot_label = slot_label[: -len("_TargetCard")]
+        target_id = str(card.get("target_id") or entry.get("target_id") or "").strip()
+        display_name = str(entry.get("display_name") or slot_label).strip()
+        hill_formula = str(complex_g.get("hill_formula") or "unknown").strip()
+        charge = int(complex_g.get("charge", 0))
+        multiplicity = int(complex_g.get("multiplicity", 1))
+        n_a = int(mon_a.get("n_atoms_total", 0) or 0)
+        n_b = int(mon_b.get("n_atoms_total", 0) or 0)
+        fragment_split = ""
+        if n_a > 0 and n_b > 0:
+            part_a = ",".join(str(idx) for idx in range(1, n_a + 1))
+            part_b = ",".join(str(idx) for idx in range(n_a + 1, n_a + n_b + 1))
+            fragment_split = f"{part_a};{part_b}"
+
+        # Pre-fill Step 3 & Step 4 controls and retain resolved TargetCard path for Escalation Packager.
+        self.student_input_label.value = slot_label
+        if fragment_split:
+            self.student_fragment_atoms.value = fragment_split
+        self.charge_input.value = charge
+        self.multiplicity_input.value = multiplicity
+        if hasattr(self, "escalation_slot_input"):
+            self.escalation_slot_input.value = slot_label
+        self._selected_target_card_path = card_path.resolve()
+        self._selected_target_card_id = target_id or None
+
+        # Format published reference constants (A, B, C, mu_a) if present, plus card sanity windows.
+        ref_consts = (
+            entry.get("published_reference_constants")
+            or entry.get("reference_constants")
+            or entry.get("rotational_constants_mhz")
+            or card.get("published_reference_constants")
+            or card.get("reference_constants")
+            or {}
+        )
+        ref_parts: list[str] = []
+        if isinstance(ref_consts, dict):
+            for key, label in (("A", "A"), ("B", "B"), ("C", "C"), ("mu_a", "mu_a")):
+                if key in ref_consts and ref_consts[key] is not None:
+                    ref_parts.append(f"{label} = {html.escape(str(ref_consts[key]))}")
+        b_range = windows.get("rotational_b_mhz_range")
+        if ref_parts:
+            ref_line = ", ".join(ref_parts)
+        elif isinstance(b_range, list) and len(b_range) == 2:
+            ref_line = (
+                f"Reference constants (A, B, C, mu_a): B sanity window "
+                f"{html.escape(str(b_range[0]))}–{html.escape(str(b_range[1]))} MHz "
+                "(exact A, B, C, mu_a computed from geometry in Step 4 Escalation Packager)"
+            )
+        else:
+            ref_line = "Reference constants (A, B, C, mu_a): see TargetCard spectroscopy notes"
+
+        mon_a_desc = f"{mon_a.get('name', 'Monomer A')} ({mon_a.get('hill_formula', '?')}, {n_a} atoms)"
+        mon_b_desc = f"{mon_b.get('name', 'Monomer B')} ({mon_b.get('hill_formula', '?')}, {n_b} atoms)"
+        self.target_card_summary.value = (
+            "<div role='status' style='padding:8px 10px;border:1px solid #93c5fd;background:#eff6ff;"
+            "color:#1e3a8a;border-radius:6px;margin-top:6px;'>"
+            f"<b>Loaded TargetCard:</b> {html.escape(slot_label)} — {html.escape(display_name)}<br/>"
+            f"<b>Hill formula:</b> <code>{html.escape(hill_formula)}</code> | "
+            f"<b>Charge / Multiplicity:</b> {charge} / {multiplicity}<br/>"
+            f"<b>Monomer split:</b> {html.escape(mon_a_desc)} + {html.escape(mon_b_desc)} "
+            f"(<code>{html.escape(fragment_split or 'not specified')}</code>)<br/>"
+            f"<b>Spectroscopy reference:</b> {ref_line}"
+            "</div>"
+        )
 
     def _on_build_escalation_packet_clicked(self, _: Any = None) -> None:
         from cochem_base.escalation_packet import (
@@ -3383,6 +3650,12 @@ class CoChemGUI(InputManagementMixin):
                 candidate_tc = Path(str(last_dossier["target_card_path"]))
                 if candidate_tc.is_file():
                     target_card_path = candidate_tc
+        if target_card_path is None:
+            selected_tc = getattr(self, "_selected_target_card_path", None)
+            if isinstance(selected_tc, Path) and selected_tc.is_file():
+                target_card_path = selected_tc
+                if raw_target_id is None and getattr(self, "_selected_target_card_id", None):
+                    raw_target_id = str(self._selected_target_card_id).strip()
         charge = int(self.charge_input.value) if hasattr(self, "charge_input") else 0
         multiplicity = int(self.multiplicity_input.value) if hasattr(self, "multiplicity_input") else 1
 
@@ -3804,10 +4077,90 @@ class CoChemGUI(InputManagementMixin):
             self._input_selection_running = False
 
     def _save_student_input_details(self, b: Any = None) -> None:
+        from cochem_base.config_loader import get_artifact_dir
+        from cochem_base.geometry.nuclide_geometry import parse_geometry_identity
+
         record = self._student_uploads.get(self.student_geometry_choice.value)
         if not record:
-            self.student_upload_status.value = "<p role='alert'>Upload and select your XYZ before saving its details.</p>"
-            return
+            raw_inline = str(self.matrix_geometry.value or "").replace("\r\n", "\n").replace("\r", "\n").strip()
+            if not raw_inline:
+                self.student_upload_status.value = "<p role='alert'>Upload and select your XYZ before saving its details.</p>"
+                return
+            try:
+                if self.multiplicity_input.value < 1:
+                    raise ValueError("Multiplicity must be a positive integer")
+                identity = parse_geometry_identity(raw_inline)
+                if not 1 <= len(identity.elements) <= 5000:
+                    raise ValueError("Geometry ingestion supports 1 to 5,000 atoms")
+                inline_lines = raw_inline.splitlines()
+                if inline_lines and inline_lines[0].strip().isdigit():
+                    canonical_text = raw_inline + "\n"
+                else:
+                    canonical_text = f"{len(identity.elements)}\nInline editor draft\n{raw_inline}\n"
+                content = canonical_text.encode("utf-8")
+                if len(content) > 2 * 1024 * 1024:
+                    raise ValueError("An XYZ geometry must contain at most 2 MiB")
+                identity = parse_geometry_identity(canonical_text)
+                digest = hashlib.sha256(content).hexdigest()
+                clean_label = re.sub(r"[\x00\r\n]+", " ", str(self.student_input_label.value or "")).strip()[:500] or "inline_geometry"
+                existing_key = next(
+                    (
+                        k for k, item in self._student_uploads.items()
+                        if item.get("sha256") == digest and item.get("origin") == "inline_editor_draft"
+                    ),
+                    None,
+                )
+                if existing_key is not None:
+                    key = existing_key
+                    record = self._student_uploads[key]
+                else:
+                    key = uuid.uuid4().hex
+                    directory = get_artifact_dir() / "StudentInputs" / key
+                    directory.mkdir(parents=True, exist_ok=False)
+                    path = directory / "canonical-frame.xyz"
+                    with path.open("xb") as handle:
+                        handle.write(content)
+                    path.chmod(0o444)
+                    record = {
+                        "schema_version": "cochem.student-input/1",
+                        "id": key,
+                        "filename": "canonical-frame.xyz",
+                        "path": str(path),
+                        "sha256": digest,
+                        "byte_count": len(content),
+                        "atom_count": len(identity.elements),
+                        "elements": list(identity.elements),
+                        "nuclides": list(identity.nuclides),
+                        "coordinates_angstrom": [list(row) for row in identity.coordinates_angstrom],
+                        "role": self.student_input_role.value,
+                        "label": clean_label,
+                        "charge": int(self.charge_input.value),
+                        "multiplicity": int(self.multiplicity_input.value),
+                        "fragments": None,
+                        "coordinate_unit": "angstrom",
+                        "origin": "inline_editor_draft",
+                    }
+                    (directory / "input-manifest.json").write_text(
+                        json.dumps(record, indent=2) + "\n", encoding="utf-8"
+                    )
+                    self._student_uploads[key] = record
+                selection_was_running = self._input_selection_running
+                self._input_selection_running = True
+                try:
+                    self.student_geometry_choice.options = [
+                        (item["label"], k) for k, item in self._student_uploads.items()
+                    ]
+                    self.student_geometry_choice.value = key
+                finally:
+                    self._input_selection_running = selection_was_running
+                if hasattr(self, "module_artifact"):
+                    self.module_artifact.value = str(record["path"])
+                self._sync_starting_upload_label()
+            except (ValueError, OSError, UnicodeError) as exc:
+                self.student_upload_status.value = (
+                    f"<p role='alert'>Geometry details were not saved: {html.escape(str(exc))}</p>"
+                )
+                return
         try:
             if self.multiplicity_input.value < 1:
                 raise ValueError("Multiplicity must be a positive integer")
@@ -3818,8 +4171,9 @@ class CoChemGUI(InputManagementMixin):
                 indices = [index for group in groups for index in group]
                 if any(not group for group in groups) or sorted(indices) != list(range(record["atom_count"])):
                     raise ValueError("Fragment groups must assign every atom exactly once using indices 1 through the atom count")
-            record.update(role=self.student_input_role.value, label=self.student_input_label.value.strip() or Path(record["filename"]).stem,
-                          charge=self.charge_input.value, multiplicity=self.multiplicity_input.value, fragments=groups)
+            clean_label = re.sub(r"[\x00\r\n]+", " ", str(self.student_input_label.value or "")).strip()[:500]
+            record.update(role=self.student_input_role.value, label=clean_label or Path(record["filename"]).stem,
+                          charge=int(self.charge_input.value), multiplicity=int(self.multiplicity_input.value), fragments=groups)
             Path(record["path"]).parent.joinpath("input-manifest.json").write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
             selected_key = self.student_geometry_choice.value
             selection_was_running = self._input_selection_running
@@ -5349,6 +5703,13 @@ class CoChemGUI(InputManagementMixin):
         self._module_worker = threading.Thread(target=install, daemon=True)
         self._module_worker.start()
 
+    def _sync_module_run_button(self, change: Any = None) -> None:
+        if not hasattr(self, "btn_module_run") or not hasattr(self, "module_artifact"):
+            return
+        artifact = str(self.module_artifact.value or "").strip()
+        busy = bool(getattr(self, "_pipeline_running", False))
+        self.btn_module_run.disabled = busy or not artifact
+
     def _run_module_geometry(self, b: Any = None) -> None:
         import uuid
 
@@ -5360,6 +5721,13 @@ class CoChemGUI(InputManagementMixin):
             return
         name = self.module_recipient.value
         artifact = self.module_artifact.value
+        if not artifact or not str(artifact).strip():
+            self.module_handoff_status.value = (
+                "<p role='status'>Select an uploaded or saved XYZ geometry above "
+                "(or paste and click Save geometry details in Step 3) before running geometry analysis.</p>"
+            )
+            self._sync_module_run_button()
+            return
         if self.calc_env_dropdown.value in {"hpc", "github-actions"}:
             from cochem_base.interfaces.student_research import SCHEMA
             path = Path(artifact)
@@ -5404,7 +5772,7 @@ class CoChemGUI(InputManagementMixin):
             finally:
                 if self._pipeline_cancellation is cancellation:
                     self._pipeline_running = False
-                    self.btn_module_run.disabled = False
+                    self._sync_module_run_button()
                     self.btn_cancel.disabled = True
                     self._ui_call(self._refresh_execution_gate)
         self._module_geometry_worker = threading.Thread(target=run, daemon=True)
@@ -5661,7 +6029,26 @@ class CoChemGUI(InputManagementMixin):
         # tool. The presentation offers an explicit periodic-tool action.
         self._check_dispersion_gate()
 
+    def _apply_tier_catalog(self, tier: str, *, engine: Any = None) -> None:
+        active_engine = self.matrix_engine.value if engine is None else engine
+        if tier in METHOD_MATRIX_TIERS:
+            methods = METHOD_MATRIX_TIERS[tier]["methods"]
+            if active_engine == 'CFOUR':
+                methods = {"T2": ["HF"], "T6": ["MP2"], "T8": ["CCSD", "CCSD(T)"]}[tier]
+            bases = METHOD_MATRIX_TIERS[tier]["allowed_basis_sets"]
+            if active_engine == 'PYSCF' and 'STO-3G' in bases:
+                bases = ['STO-3G', *(basis for basis in bases if basis != 'STO-3G')]
+            elif active_engine == 'CFOUR':
+                from cochem_base.calc.cfour_execution import SUPPORTED_CFOUR_BASIS_LABELS
+                bases = ['cc-pVDZ', *(basis for basis in SUPPORTED_CFOUR_BASIS_LABELS if basis != 'cc-pVDZ')]
+            self.matrix_method.options = methods
+            self.matrix_method.value = methods[0]
+            self.matrix_basis.options = bases
+            self.matrix_basis.value = bases[0]
+
     def _on_engine_changed(self, change: Any) -> None:
+        if self._syncing_engine_state:
+            return
         new_engine = change["new"]
         self._syncing_engine_state = True
         try:
@@ -5669,12 +6056,13 @@ class CoChemGUI(InputManagementMixin):
                 self.t9_enable.value = False
                 self.scientific_initial_hessian.value = 'XTB2'
             tiers = {'XTB': ['T1'], 'PYSCF': ['T2'], 'CFOUR': ['T2', 'T6', 'T8']}.get(new_engine, list(METHOD_MATRIX_TIERS))
+            previous_tier = self.matrix_tier.value
             if tuple(self.matrix_tier.options) != tuple(tiers):
                 self.matrix_tier.options = tiers
             if new_engine == "XTB":
                 self.product_class_selector.value = "Screening (no product accuracy claim)"
                 self.matrix_tier.value = "T1"
-                self._on_tier_changed({'new': 'T1'})
+                self._apply_tier_catalog("T1", engine="XTB")
                 self.matrix_method.value = "GFN2-xTB"
                 self.matrix_basis.value = "built-in"
                 self.matrix_solvation.value = None
@@ -5684,7 +6072,7 @@ class CoChemGUI(InputManagementMixin):
             elif new_engine == "PYSCF":
                 self.product_class_selector.value = "Screening (no product accuracy claim)"
                 self.matrix_tier.value = "T2"
-                self._on_tier_changed({'new': 'T2'})
+                self._apply_tier_catalog("T2", engine="PYSCF")
                 self.matrix_method.value = "HF/STO-3G"
                 self.matrix_basis.value = "STO-3G"
                 self.matrix_solvation.value = None
@@ -5694,7 +6082,7 @@ class CoChemGUI(InputManagementMixin):
             elif new_engine == "CFOUR":
                 self.product_class_selector.value = "Screening (no product accuracy claim)"
                 self.matrix_tier.value = "T2"
-                self._on_tier_changed({'new': 'T2'})
+                self._apply_tier_catalog("T2", engine="CFOUR")
                 self.matrix_method.value = "HF"
                 self.matrix_basis.value = "cc-pVDZ"
                 self.matrix_solvation.value = None
@@ -5702,37 +6090,29 @@ class CoChemGUI(InputManagementMixin):
                 self.cb_recipe_r1.value = False
                 self.cb_recipe_r2.value = False
             else:
-                if self.matrix_tier.value not in tiers:
-                    self.matrix_tier.value = "T4" if "T4" in tiers else tiers[0]
+                target_tier = previous_tier if previous_tier in tiers else ("T4" if "T4" in tiers else tiers[0])
+                if new_engine is None and "T4" in tiers:
+                    target_tier = "T4"
+                self.matrix_tier.value = target_tier
                 # Changing the engine can retain the same tier. Refresh its method
                 # and basis catalogs even when the tier trait emits no change.
-                self._on_tier_changed({'new': self.matrix_tier.value})
+                self._apply_tier_catalog(target_tier, engine=new_engine)
             self.btn_execute.description = {"XTB": "Run xTB optimization", "PYSCF": "Run PySCF single point",
                                             "CFOUR": "Run CFOUR calculation", None: "Select a calculation engine"}.get(new_engine, "Run ORCA optimization")
         finally:
             self._syncing_engine_state = False
         self._check_dispersion_gate()
+        if hasattr(self, "_update_preview"):
+            self._update_preview()
         if hasattr(self, "_sync_guided_status"):
             self._sync_guided_status()
 
     def _on_tier_changed(self, change: Any) -> None:
+        if self._syncing_engine_state:
+            return
         tier = change["new"]
-        if tier in METHOD_MATRIX_TIERS:
-            methods = METHOD_MATRIX_TIERS[tier]["methods"]
-            if self.matrix_engine.value == 'CFOUR':
-                methods = {"T2": ["HF"], "T6": ["MP2"], "T8": ["CCSD", "CCSD(T)"]}[tier]
-            bases = METHOD_MATRIX_TIERS[tier]["allowed_basis_sets"]
-            if self.matrix_engine.value == 'PYSCF' and 'STO-3G' in bases:
-                bases = ['STO-3G', *(basis for basis in bases if basis != 'STO-3G')]
-            elif self.matrix_engine.value == 'CFOUR':
-                from cochem_base.calc.cfour_execution import SUPPORTED_CFOUR_BASIS_LABELS
-                bases = ['cc-pVDZ', *(basis for basis in SUPPORTED_CFOUR_BASIS_LABELS if basis != 'cc-pVDZ')]
-            self.matrix_method.options = methods
-            self.matrix_method.value = methods[0]
-            self.matrix_basis.options = bases
-            self.matrix_basis.value = bases[0]
-            if not self._syncing_engine_state:
-                self._check_dispersion_gate()
+        self._apply_tier_catalog(tier, engine=self.matrix_engine.value)
+        self._check_dispersion_gate()
 
     def _check_local_engine_authority(self, engine: str) -> str:
         """Check audited local engine authority, caching per Golden Registry file revision for responsive UI."""
@@ -8322,6 +8702,15 @@ class CoChemGUI(InputManagementMixin):
     def _save_retained_local_files(self, button: Any = None) -> None:
         identifier, generation = self._viewed_local_record_id, self._local_view_generation
         if identifier is None:
+            self.local_files_download.value = ""
+            self.local_files_status.value = (
+                "<p role='status'>Run or reopen a local calculation first to prepare its download archive.</p>"
+            )
+            return
+        if self._local_file_operation is not None:
+            self.local_files_status.value = (
+                "<p role='status'>Another local file operation is already in progress. Wait a moment and try again.</p>"
+            )
             return
         def publish(archive: Any) -> None:
             if self._viewed_local_record_id != identifier or self._local_view_generation is not generation:

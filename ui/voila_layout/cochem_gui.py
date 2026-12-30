@@ -793,6 +793,7 @@ class CoChemGUI(InputManagementMixin):
             self.run_install_btn,
         ], layout=widgets.Layout(padding='20px'))
         self._build_course_mode_panel()
+        self._build_escalation_packet_controls()
         self._build_student_setup_panel()
         self.view_install.children = (*self.view_install.children, self.course_mode_section, self.student_setup_panel)
 
@@ -836,6 +837,7 @@ class CoChemGUI(InputManagementMixin):
             placeholder="O 0.0 0.0 0.0\nH 0.0 0.75 -0.5\nH 0.0 0.75 0.5",
             layout=widgets.Layout(width='100%', height='100px')
         )
+        self.xyz_input = self.matrix_geometry
         engine_options = self._local_engine_choices()
         self._local_engine_options = tuple(engine_options)
 
@@ -1126,7 +1128,7 @@ class CoChemGUI(InputManagementMixin):
 
         self.tab_torq = widgets.VBox([
             widgets.HTML("<b>TORQ: Torsional Optimization</b>"),
-            widgets.HTML("<p>CoChem-TORQ is a future module. Prepare validated input in Module handoff; torsional jobs are not submitted by this BASE panel.</p>"),
+            widgets.HTML("<p>Prepare validated torsional scan input in Module handoff or the Escalation Packet generator; torsional jobs run outside this interactive panel.</p>"),
             self.torq_dihedrals,
             self.torq_resolution,
             self.torq_qrrho
@@ -3309,10 +3311,127 @@ class CoChemGUI(InputManagementMixin):
             "assembled": assembled,
         }
         self._last_loaded_dossier = receipt
+        if hasattr(self, "escalation_slot_input") and binding.team_id:
+            self.escalation_slot_input.value = str(binding.team_id)
         return receipt
 
     def _on_load_target_dossier_clicked(self, _: Any = None) -> None:
         self._load_target_dossier_link()
+
+    def _build_escalation_packet_controls(self) -> None:
+        self._last_escalation_packet: dict[str, Any] | None = None
+        self.escalation_slot_input = widgets.Text(
+            value="S01_H2_OCS",
+            description="Slot / Team ID:",
+            placeholder="S01_H2_OCS, S02_HCOOH_OCS, or TEAM_01",
+            style={"description_width": "initial"},
+            layout=widgets.Layout(width="100%", max_width="420px"),
+        )
+        self.escalation_run_id_input = widgets.Text(
+            value="b3_escalation_001",
+            description="Run ID:",
+            placeholder="b3_escalation_001",
+            style={"description_width": "initial"},
+            layout=widgets.Layout(width="100%", max_width="420px"),
+        )
+        self.btn_build_escalation_packet = widgets.Button(
+            description="Generate & Stage Escalation Packet (ORCA 7 / SAPT / NBO7 / Multiwfn)",
+            button_style="primary",
+            layout=widgets.Layout(width="auto"),
+        )
+        self.escalation_packet_status = widgets.HTML("")
+        self.btn_build_escalation_packet.on_click(self._on_build_escalation_packet_clicked)
+
+    def _on_build_escalation_packet_clicked(self, _: Any = None) -> None:
+        from cochem_base.escalation_packet import (
+            EscalationPacketError,
+            build_escalation_packet,
+            normalize_target_id,
+        )
+
+        xyz_text = ""
+        if hasattr(self, "xyz_input") and self.xyz_input.value:
+            xyz_text = str(self.xyz_input.value).strip()
+        if not xyz_text and hasattr(self, "complex_editor_widget") and getattr(self.complex_editor_widget, "state", None) is not None:
+            try:
+                self.complex_editor_widget._sync_state_from_widgets()
+                assembled = self.complex_editor_widget.state.assemble()
+                xyz_text = str(assembled.get("xyz_text") or "").strip()
+            except Exception:
+                xyz_text = ""
+
+        slot_id = str(self.escalation_slot_input.value or "").strip() or "S01_H2_OCS"
+        run_id = str(self.escalation_run_id_input.value or "").strip() or "b3_escalation_001"
+        raw_target_id: str | None = None
+        target_card_path: Path | None = None
+        last_dossier = getattr(self, "_last_loaded_dossier", None)
+        if isinstance(last_dossier, dict):
+            dossier_obj = last_dossier.get("dossier")
+            if isinstance(dossier_obj, dict):
+                tc = dossier_obj.get("target_card")
+                if isinstance(tc, dict):
+                    if tc.get("target_id"):
+                        raw_target_id = str(tc["target_id"]).strip()
+                    elif isinstance(tc.get("card"), dict) and tc["card"].get("target_id"):
+                        raw_target_id = str(tc["card"]["target_id"]).strip()
+                    raw_tc_path = tc.get("path") or tc.get("target_card_path")
+                    if raw_tc_path:
+                        candidate_tc = Path(str(raw_tc_path))
+                        if candidate_tc.is_file():
+                            target_card_path = candidate_tc
+            if target_card_path is None and last_dossier.get("target_card_path"):
+                candidate_tc = Path(str(last_dossier["target_card_path"]))
+                if candidate_tc.is_file():
+                    target_card_path = candidate_tc
+        charge = int(self.charge_input.value) if hasattr(self, "charge_input") else 0
+        multiplicity = int(self.multiplicity_input.value) if hasattr(self, "multiplicity_input") else 1
+
+        staging_root = Path("staging")
+        out_dir = staging_root / "_packets" / slot_id / run_id
+        try:
+            target_id = normalize_target_id(
+                raw_target_id or str(getattr(self, "_active_team_id", None) or slot_id),
+                slot_id=slot_id,
+            )
+            result = build_escalation_packet(
+                xyz_text,
+                slot_id=slot_id,
+                target_id=target_id,
+                run_id=run_id,
+                out_dir=out_dir,
+                staging_root=staging_root,
+                charge=charge,
+                multiplicity=multiplicity,
+                target_card_path=target_card_path,
+            )
+        except (EscalationPacketError, ValueError, OSError) as exc:
+            self._last_escalation_packet = None
+            self.escalation_packet_status.value = (
+                "<div role='alert' style='padding:10px;border:1px solid #dc2626;background:#fef2f2;"
+                "color:#991b1b;border-radius:6px;margin-top:8px;'>"
+                f"<b>Escalation packet validation failed:</b> {html.escape(str(exc))}</div>"
+            )
+            return
+
+        self._last_escalation_packet = result
+        rot = result["rotational_constants_mhz"]
+        decks_html = "".join(
+            f"<li><code>{html.escape(name)}</code></li>"
+            for name in result["generated_files"]
+        )
+        zip_display = result.get("staged_zip_path") or result["zip_path"]
+        self.escalation_packet_status.value = (
+            "<div role='status' style='padding:10px;border:1px solid #16a34a;background:#f0fdf4;"
+            "color:#166534;border-radius:6px;margin-top:8px;'>"
+            f"<b>Escalation Packet Generated &amp; Staged ({html.escape(result['hill_formula'])})</b><br>"
+            f"<b>Staged ZIP:</b> <code>{html.escape(str(zip_display))}</code><br>"
+            f"<b>SHA-256:</b> <code>{html.escape(str(result['archive_sha256']))}</code><br>"
+            f"<b>Rotational Constants (MHz):</b> "
+            f"A = {rot['A']:.4f}, B = {rot['B']:.4f}, C = {rot['C']:.4f} "
+            f"(Δ = {result['inertial_defect_amu_a2']:.6f} u·Å²)<br>"
+            f"<b>Generated Decks &amp; Files:</b><ul style='margin:4px 0 0 18px;'>{decks_html}</ul>"
+            "</div>"
+        )
 
     def _build_course_mode_panel(self) -> None:
         from cochem_base.course_loader import CANONICAL_UI_COURSES
@@ -8452,4 +8571,11 @@ def create_gui() -> widgets.VBox:
     except UnsupportedWidgetRuntime as exc:
         return widgets.VBox([widgets.HTML("<p role='alert'>Interface setup requires attention: "
             + html.escape(str(exc)) + "</p>")])
-    return gui.display()
+    view = gui.display()
+    view.gui = gui
+    view.xyz_input = gui.xyz_input
+    view.escalation_slot_input = gui.escalation_slot_input
+    view.escalation_run_id_input = gui.escalation_run_id_input
+    view.btn_build_escalation_packet = gui.btn_build_escalation_packet
+    view.escalation_packet_status = gui.escalation_packet_status
+    return view

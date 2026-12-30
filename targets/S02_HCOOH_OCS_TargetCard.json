@@ -1,0 +1,131 @@
+{
+  "schema": "cochem.student-target-card/1",
+  "course_id": "CHEM490CDR",
+  "term": "2027SP",
+  "team_id": "S02",
+  "slot_id": "S02",
+  "legacy_lane_alias": "S02_LaneB",
+  "seat_mode": "SOLO",
+  "researcher_track": "CHEM 490CDR Solo Directed Research — 5D Rigid / 6D OH-Torsion VdW PES & FTMW",
+  "repo_visibility": "private",
+  "private_repo_name": "CoChem-HCOOH-OCS",
+  "embargoed": true,
+  "public_cross_fork_prs_allowed": false,
+  "target_id": "hcooh-ocs",
+  "cleared_target_ids": [
+    "hcooh-ocs"
+  ],
+  "iupac_name": "formic acid---carbonyl sulfide (1/1) Van der Waals complex",
+  "pes_specification": {
+    "dimensionality": "5D/6D",
+    "coordinate_system": "5D rigid intermolecular Jacobi (R, theta1, phi1, theta2, chi) + optional 6th OH-torsion coordinate (tau_int)",
+    "orca_version": "7.0.0",
+    "orca_lda_default": "PZ81",
+    "pi_preflight_approval_required": true
+  },
+  "targets": [
+    {
+      "target_id": "hcooh-ocs",
+      "display_name": "HCOOH···OCS",
+      "iupac_name": "formic acid---carbonyl sulfide (1/1) Van der Waals complex",
+      "private_repo_name": "CoChem-HCOOH-OCS",
+      "embargoed": true,
+      "consensus_url": "https://consensus.app/search/comprehensive-scientific-literature-review-and-dee/icu9-XSjQFO624Eb0f-DCg/",
+      "monomer_a_guardrails": {
+        "name": "formic acid (HCOOH)",
+        "canonical_smiles": "O=CO",
+        "inchikey_full": "BDAGIHXWWSANSR-UHFFFAOYSA-N",
+        "inchikey_connectivity_14": "BDAGIHXWWSANSR",
+        "hill_formula": "CH2O2",
+        "n_atoms_total": 5,
+        "n_heavy_atoms": 3,
+        "element_counts": {
+          "C": 1,
+          "H": 2,
+          "O": 2
+        },
+        "charge": 0,
+        "multiplicity": 1,
+        "ame2020_mass_u": 46.005479
+      },
+      "monomer_b_guardrails": {
+        "name": "carbonyl sulfide (OCS)",
+        "canonical_smiles": "O=C=S",
+        "inchikey_full": "JJWKPURADFRFRB-UHFFFAOYSA-N",
+        "inchikey_connectivity_14": "JJWKPURADFRFRB",
+        "hill_formula": "COS",
+        "n_atoms_total": 3,
+        "n_heavy_atoms": 3,
+        "element_counts": {
+          "C": 1,
+          "O": 1,
+          "S": 1
+        },
+        "charge": 0,
+        "multiplicity": 1,
+        "ame2020_mass_u": 59.966986
+      },
+      "complex_guardrails": {
+        "complex_label": "HCOOH···OCS",
+        "canonical_smiles": "O=CO.O=C=S",
+        "inchikey_full": "WKYRQZLZVJHZQR-UHFFFAOYSA-N",
+        "inchikey_connectivity_14": "WKYRQZLZVJHZQR",
+        "hill_formula": "C2H2O3S",
+        "n_atoms_total": 8,
+        "n_heavy_atoms": 6,
+        "element_counts": {
+          "C": 2,
+          "H": 2,
+          "O": 3,
+          "S": 1
+        },
+        "charge": 0,
+        "multiplicity": 1,
+        "ame2020_mass_u": 105.972465,
+        "requires_diffuse_basis": false
+      },
+      "spectroscopy_notes": [
+        "5D rigid / 6D OH-torsion VdW dimer (C2H2O3S, Q=0, 2S+1=1) in Private repo CoChem-HCOOH-OCS.",
+        "Focus: cis/trans-HCOOH···OCS conformers, chalcogen vs hydrogen-bonding competition, 6D PES active-learning slices, adiabatic 1D-3D DVR (scripts/dvr_6d_bridge.py), BSSE canonical CCSD(T)-F12/RI, and 8-18 GHz CP-FTMW prediction."
+      ],
+      "broad_physical_sanity_windows": {
+        "binding_energy_kcal_mol_range": [
+          0.5,
+          10.0
+        ],
+        "rotational_b_mhz_range": [
+          700.0,
+          5500.0
+        ]
+      }
+    }
+  ],
+  "workflow_locks": [
+    "EMBARGOED PRIVATE REPO LOCK: CoChem-HCOOH-OCS MUST remain Private throughout Spring 2027 (zero public cross-fork PRs, zero GitHub Secrets).",
+    "EXIT 408 / 409 LOCK: Zero DLPNO-CCSD(T) on VdW dimers; zero r2SCAN-3c or wB97X-V in ORCA GPU mode; ORCA 7.0.0 PZ81 parity across all PES legs.",
+    "FINISHED + FAILED AUTO-UPLOAD: Wrap runs via scripts/cochem_run_hook.py (<=16 MiB binary-stripped archive + cochem.run-receipt/1 + offline retry spool).",
+    "ZERO-PII PRIVACY LOCK: Never place emails, Cumberland A-numbers, SSNs, or credentials in repository or staged bundles."
+  ],
+  "biweekly_milestone_schedule": {
+    "milestone_weeks": [
+      "W03",
+      "W05",
+      "W07",
+      "W10",
+      "W12",
+      "W14",
+      "W15",
+      "W16"
+    ],
+    "biweekly_milestones": {
+      "B1": "Private Repo Binding, TargetCard Lock, Monomer Benchmarks & Run-Hook Verification (Wks 2-3)",
+      "B2": "VdW Conformer Screening (TOPOS/xTB/CREST/r2SCAN-D4) & 5D/6D Grid Setup (Wks 4-5)",
+      "B3": "5D/6D PES ORCA 7.0.0 (PZ81), Canonical CCSD(T)-F12/RI BSSE & Draft Conference Abstract (Wks 6-7)",
+      "B4": "Adiabatic 1D-3D DVR (CS-09) & OH-Torsion Coupling, 8-18 GHz CP-FTMW Pickett SPCAT/SPFIT (optional Ka-band extension) & Tennessee Tech CP-FTMW Comparison (Wks 9-10)",
+      "B5": "SAPT / QTAIM / IGMH / NBO 7.0 Bonding Analysis & Manuscript Methods/Results Draft (Wks 11-12)",
+      "B6": "External Conference Dissemination, Full Manuscript Draft, FactLedger Audit & Tab 4 ICMJE Signoff (Wks 13-14)",
+      "W15": "FAIR SI Release Candidate & External Conference Abstract / Dissemination Closure",
+      "W16": "Final Embargoed Archive Lock & Grade-at-a-Glance (60/30/10) Closeout"
+    }
+  }
+}

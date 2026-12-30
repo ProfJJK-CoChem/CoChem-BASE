@@ -350,9 +350,9 @@ def test_codespace_setup_voila_hygiene_and_chem490_guide() -> None:
     setup_sh = (REPO_ROOT / "scripts" / "setup_devcontainer.sh").read_text(encoding="utf-8")
     for token in (
         "f5af2ff0f1acb1eb11ecffe7ef3b55d457801f7b",
-        "b903ca63713deba093edce57afd9ffd94d1e9564",
-        "8ca3b2b55b284bf9217b7a57eafa300047d9defc",
-        "9935c513a455ab1f3f9615162bc1671626ff15ce",
+        "97485f0ffb48e86438ba903c598f11c6505cc073",
+        "31c107196220f58cb016b8d0bf534bf1514e972d",
+        "51511989945cb62a2b245adc811b13a6073f2f80",
         "pyscf==2.14.0",
         "geometric==1.1.1",
         "cochem-geom",
@@ -426,15 +426,15 @@ def test_qa490_r2_setup_devcontainer_isolation_depth_and_optional_spyfy_addon(tm
 
     # Separate pip installs for CoChem-BENCH and CoChem-SCRIBE; CoChem-SPYFY must NOT be installed by default
     pip_blocks = re.findall(r'"\$ui_python"\s+-m\s+pip\s+install[\s\S]*?\|\|[^\n]+', setup_sh)
-    bench_blocks = [b for b in pip_blocks if "CoChem-BENCH.git@b903ca63713deba093edce57afd9ffd94d1e9564" in b]
-    scribe_blocks = [b for b in pip_blocks if "CoChem-SCRIBE.git@8ca3b2b55b284bf9217b7a57eafa300047d9defc" in b]
+    bench_blocks = [b for b in pip_blocks if "CoChem-BENCH.git@97485f0ffb48e86438ba903c598f11c6505cc073" in b]
+    scribe_blocks = [b for b in pip_blocks if "CoChem-SCRIBE.git@31c107196220f58cb016b8d0bf534bf1514e972d" in b]
     assert len(bench_blocks) == 1
     assert len(scribe_blocks) == 1
     assert "CoChem-SCRIBE" not in bench_blocks[0]
     assert "CoChem-BENCH" not in scribe_blocks[0]
     assert "CoChem-SPYFY" not in setup_sh or 'COCHEM_INSTALL_SPYFY' in setup_sh
     assert "jax[cpu]" not in setup_sh
-    assert "CoChem-GEOM.git@9935c513a455ab1f3f9615162bc1671626ff15ce" in setup_sh
+    assert "CoChem-GEOM.git@51511989945cb62a2b245adc811b13a6073f2f80" in setup_sh
 
     # SB490-R2-02 & sys-1129-6700: -maxdepth 8 (never -maxdepth 4) and clean bash wrappers bypassing /bin/sh pip trampolines
     assert "-maxdepth 4" not in setup_sh
@@ -451,7 +451,7 @@ def test_qa490_r2_setup_devcontainer_isolation_depth_and_optional_spyfy_addon(tm
     addon_bytes = addon_path.read_bytes()
     assert b"\r\n" not in addon_bytes, "install_optional_spyfy.sh must use pure LF line endings"
     addon_sh = addon_bytes.decode("utf-8")
-    assert "4372dbf448471d8bc7b51feb0bbf7d7a53f400d5" in addon_sh
+    assert "e6848005205489d9fd7e74fbc53dc1e6a0738abe" in addon_sh
     assert "CoChem-SPYFY.git" in addon_sh
     assert "jax[cpu]" in addon_sh
     assert "grulab_surf" in addon_sh
@@ -483,7 +483,7 @@ def test_cli_addons_and_emt_rejection(tmp_path: Path, capsys: pytest.CaptureFixt
     art.mkdir()
     assert base_cli.main(["addons", "--artifact-dir", str(art), "--json"]) == 0
     addons_payload = json.loads(capsys.readouterr().out)
-    assert addons_payload["addons"]["spyfy"]["revision"] == "4372dbf448471d8bc7b51feb0bbf7d7a53f400d5"
+    assert addons_payload["addons"]["spyfy"]["revision"] == "e6848005205489d9fd7e74fbc53dc1e6a0738abe"
     assert addons_payload["addons"]["spyfy"]["installed"] is False
 
     assert base_cli.main(["install-addon", "spyfy", "--dry-run", "--json"]) == 0

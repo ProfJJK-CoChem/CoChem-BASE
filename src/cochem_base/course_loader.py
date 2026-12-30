@@ -62,7 +62,7 @@ _COURSE_ALIAS_MAP: dict[str, str | None] = {
     "490": "CHEM490",
     "CHEM490": "CHEM490",
 }
-_GENERIC_COURSE_ID_RE = re.compile(r"^[A-Z]{2,8}\d{3}[A-Z]?$")
+_GENERIC_COURSE_ID_RE = re.compile(r"^[A-Z]{2,8}\d{3}[A-Z]{0,4}$")
 
 _REQUIRED_PROVIDER_ATTRS: tuple[str, ...] = (
     "SCHEMA_VERSION",

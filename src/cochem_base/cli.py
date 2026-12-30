@@ -1118,7 +1118,7 @@ OPTIONAL_ADDONS: Dict[str, Dict[str, str]] = {
         "name": "CoChem-SPYFY",
         "distribution": "CoChem-SPYFY",
         "repository": "ProfJJK-CoChem/CoChem-SPYFY",
-        "revision": "4372dbf448471d8bc7b51feb0bbf7d7a53f400d5",
+        "revision": "e6848005205489d9fd7e74fbc53dc1e6a0738abe",
         "cli_name": "cochem-spyfy",
         "installer_script": "scripts/install_optional_spyfy.sh",
         "install_command": "bash scripts/install_optional_spyfy.sh",

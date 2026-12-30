@@ -565,6 +565,15 @@ def _guided_shell(gui: Any) -> None:
     gui.calculation_result.observe(refresh_summary, names="value")
     gui.state.observe(refresh_summary, names="system_status")
     refresh_summary()
+    gui.escalation_packet_disclosure = Disclosure(
+        "Submit to Instructor & Collaborators (ORCA 7.0 / SAPT / NBO7 / Multiwfn)",
+        _text("<p>Generate, validate, and stage ready-to-run ORCA 7.0.0, NBO 7.0, Psi4 SAPT2+(3)dMP2, "
+              "Multiwfn QTAIM/IGMH, and TTU GruLab rotational sharing decks from your current XYZ geometry.</p>"),
+        gui.escalation_slot_input,
+        gui.escalation_run_id_input,
+        gui.btn_build_escalation_packet,
+        gui.escalation_packet_status,
+    )
     gui.view_modules.children = (
         _heading("Read and save results", "Check what actually finished before interpreting a number or figure."),
         _next_instruction("Step 4 · Read, check and save", "For a remote job, click <b>Refresh calculation status</b>, then "
@@ -580,6 +589,7 @@ def _guided_shell(gui: Any) -> None:
                             _text(topic_html("saved_local_calculations"))), gui.actions_controls,
                  _text("<p class='cochem-hint'>A job can finish without a scientifically accepted result. "
                        "If there is no accepted result, read the status and diagnostic messages before trying again.</p>")),
+        gui.escalation_packet_disclosure,
         Disclosure("Where did this result come from?", _text(help_html("provenance")),
                    _teach(gui, "provenance", "Help · Keep the calculation record")),
         _actions(_navigate(gui, "inspector", "Inspect spectra and calculated properties")),

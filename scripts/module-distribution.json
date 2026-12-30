@@ -21,7 +21,7 @@
     },
     "cure": {
       "repository": "ProfJJK-CoChem/CoChem-CURE",
-      "revision": "57579225b160fbd2ea8bf547715f2efeee83da3b",
+      "revision": "70b24ad81da115624178031dd93f70a9d715f702",
       "distribution": "cochem-cure",
       "adapter": "cure_provider",
       "entry_point": "cochem_cure.provider:cure_provider",

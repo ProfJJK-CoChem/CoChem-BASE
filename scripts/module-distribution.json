@@ -124,10 +124,20 @@
     "oracle": {
       "repository": "ProfJJK-CoChem/CoChem-ORACLE",
       "revision": "efa0adda6657d6a5efccb59164c0f04ac53e38a5",
-      "distribution": null,
-      "adapter": null,
-      "adapter_requirements": [],
-      "operations": []
+      "distribution": "cochem-oracle",
+      "adapter": "oracle_provider",
+      "entry_point": "cochem_oracle.provider:oracle_provider",
+      "adapter_requirements": [
+        "openpyxl>=3.1"
+      ],
+      "operations": [
+        "validate_log",
+        "run_hard_gates",
+        "sanitize_ferpa",
+        "build_audit_workbook",
+        "verify_audit_workbook",
+        "generate_signoff"
+      ]
     },
     "orb": {
       "repository": "ProfJJK-CoChem/CoChem-ORB",
@@ -155,7 +165,7 @@
     },
     "scan": {
       "repository": "ProfJJK-CoChem/CoChem-SCAN",
-      "revision": "4f1cfd7b4619cd6258651e7588d84954c5c18523",
+      "revision": "2fe38ef9327af0add4194de5f67651bbcef10f16",
       "distribution": null,
       "adapter": null,
       "adapter_requirements": [],
@@ -209,7 +219,7 @@
     },
     "topos": {
       "repository": "ProfJJK-CoChem/CoChem-TOPOS",
-      "revision": "b2ad5fc3dec6097a91f121ca8e65261ac4775b5a",
+      "revision": "94c3248fae199fdb391c663506c43f8267cbb170",
       "distribution": "cochem-topos",
       "adapter": "topos_provider",
       "entry_point": "topos.base_provider:provider",
@@ -233,7 +243,7 @@
     },
     "torq": {
       "repository": "ProfJJK-CoChem/CoChem-TORQ",
-      "revision": "f5274044493095486b334b0b9212a47b9a6220c5",
+      "revision": "67a778126e81a33cba2b57f47a9dfcd030389d3e",
       "distribution": "CoChem-TORQ",
       "adapter": "torq_provider",
       "entry_point": "cochem_torq.ecosystem:module_provider",

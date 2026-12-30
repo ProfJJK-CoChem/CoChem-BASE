@@ -181,8 +181,13 @@ if [ -x "$ui_python" ]; then
 
   echo "Installing CoChem-SCRIBE into ui-env..."
   "$ui_python" -m pip install --no-cache-dir --no-input --quiet \
-    "git+https://github.com/ProfJJK-CoChem/CoChem-SCRIBE.git@8ca3b2b55b284bf9217b7a57eafa300047d9defc" \
+    "git+https://github.com/ProfJJK-CoChem/CoChem-SCRIBE.git@31c107196220f58cb016b8d0bf534bf1514e972d" \
     || echo "Warning: CoChem-SCRIBE install into ui-env skipped." >&2
+
+  echo "Installing CoChem-ORACLE into ui-env..."
+  "$ui_python" -m pip install --no-cache-dir --no-input --quiet \
+    "git+https://github.com/ProfJJK-CoChem/CoChem-ORACLE.git@efa0adda6657d6a5efccb59164c0f04ac53e38a5" \
+    || echo "Warning: CoChem-ORACLE install into ui-env skipped." >&2
 fi
 
 # Install CoChem-GEOM into an isolated venv to avoid namespace collision with BASE's internal src/cochem_geom/.
@@ -201,6 +206,7 @@ fi
 # Expose CHEM 490 CLI wrappers and symlinks on Codespace PATH ($artifact_bin).
 [ -x "$ui_env_bin/cochem-bench" ] && ln -sf "$ui_env_bin/cochem-bench" "$artifact_bin/cochem-bench"
 [ -x "$ui_env_bin/cochem-scribe" ] && ln -sf "$ui_env_bin/cochem-scribe" "$artifact_bin/cochem-scribe"
+[ -x "$ui_env_bin/cochem-oracle" ] && ln -sf "$ui_env_bin/cochem-oracle" "$artifact_bin/cochem-oracle"
 [ -x "$geom_env/bin/cochem-geom" ] && ln -sf "$geom_env/bin/cochem-geom" "$artifact_bin/cochem-geom"
 
 # Expose cochem-spycfit on PATH: delegates to optional CoChem-SPYFY if installed, else workspace or bundled spcat_runner.py.

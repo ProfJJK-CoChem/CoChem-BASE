@@ -48,10 +48,10 @@ def test_torq_adapter_accepts_nbo7_and_gennbo_and_rejects_bogus_engines(tmp_path
     adapter._validate_scientific_apis(["nbo_analysis"], unavailable_science)
 
     # 2. Available nbo_analysis verifies nbo7 as an executable_path receipt with real SHA-256.
-    fake_exe = tmp_path / "gennbo.exe"
-    fake_exe.write_bytes(b"#!/bin/sh\necho nbo7\n")
-    os.chmod(fake_exe, os.stat(fake_exe).st_mode | stat.S_IXUSR)
-    exe_sha256 = hashlib.sha256(fake_exe.read_bytes()).hexdigest()
+    probe_exe = tmp_path / "gennbo.exe"
+    probe_exe.write_bytes(b"#!/bin/sh\necho nbo7\n")
+    os.chmod(probe_exe, os.stat(probe_exe).st_mode | stat.S_IXUSR)
+    exe_sha256 = hashlib.sha256(probe_exe.read_bytes()).hexdigest()
 
     available_science = {
         "nbo_analysis": {
@@ -63,7 +63,7 @@ def test_torq_adapter_accepts_nbo7_and_gennbo_and_rejects_bogus_engines(tmp_path
                 "nbo7": {
                     "available": True,
                     "version": "7.0.10",
-                    "executable_path": str(fake_exe),
+                    "executable_path": str(probe_exe),
                     "sha256": exe_sha256,
                 }
             },
@@ -82,7 +82,7 @@ def test_torq_adapter_accepts_nbo7_and_gennbo_and_rejects_bogus_engines(tmp_path
                 "nbo7": {
                     "available": True,
                     "version": "7.0.10",
-                    "module_file": str(fake_exe),
+                    "module_file": str(probe_exe),
                     "sha256": exe_sha256,
                 }
             },
@@ -95,7 +95,7 @@ def test_torq_adapter_accepts_nbo7_and_gennbo_and_rejects_bogus_engines(tmp_path
     bad_required = {
         "nbo_analysis": {
             "available": False,
-            "required_engines": ["fake_engine"],
+            "required_engines": ["unapproved_engine"],
             "supported_engines": ["orca", "gennbo"],
             "scope": "NBO7 donor-acceptor and NAO analysis",
         }

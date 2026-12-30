@@ -145,11 +145,11 @@ def test_fix1_save_geometry_details_accepts_inline_xyz_and_persists_roundtrip(tm
 
 def test_fix2_find_installed_engines_reports_open_source_and_escalation_guidance(tmp_path: Path) -> None:
     """Fix 2: _auto_detect reports open-source binaries in green and explains Escalation Packager for ORCA."""
-    fake_bin = tmp_path / "path_bins"
-    fake_bin.mkdir()
+    temp_bin_dir = tmp_path / "path_bins"
+    temp_bin_dir.mkdir()
     suffix = ".exe" if os.name == "nt" else ""
     for tool in ("xtb", "crest", "spcat", "spfit"):
-        exe = fake_bin / f"{tool}{suffix}"
+        exe = temp_bin_dir / f"{tool}{suffix}"
         exe.write_bytes(b"#!/bin/sh\n")
         exe.chmod(exe.stat().st_mode | stat.S_IEXEC)
 
@@ -158,7 +158,7 @@ def test_fix2_find_installed_engines_reports_open_source_and_escalation_guidance
         COCHEM_CONFIG=str(tmp_path / "absent-registry.json"),
         COCHEM_STUDENT_AUTO_SETUP="0",
         COCHEM_STUDENT_AUTO_REMOTE_CHECK="0",
-        PATH=str(fake_bin),
+        PATH=str(temp_bin_dir),
     ):
         _, gui = _create_isolated_gui(tmp_path)
         gui.btn_detect_bins.click()

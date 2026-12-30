@@ -165,7 +165,7 @@
     },
     "scan": {
       "repository": "ProfJJK-CoChem/CoChem-SCAN",
-      "revision": "5e76c08fbe974d3f8fabe002a70b5cbc810a53df",
+      "revision": "2a9a2b622a8fb3167784a2715ab67db7ece893f1",
       "distribution": null,
       "adapter": null,
       "adapter_requirements": [],
@@ -219,7 +219,7 @@
     },
     "topos": {
       "repository": "ProfJJK-CoChem/CoChem-TOPOS",
-      "revision": "eb025ef79354201a6129d4fda2e7d6e44e28451d",
+      "revision": "9157474db76100c043c326ca168d7b35eb72297a",
       "distribution": "cochem-topos",
       "adapter": "topos_provider",
       "entry_point": "topos.base_provider:provider",

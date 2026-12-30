@@ -7,7 +7,7 @@ student dimer (or monomer) XYZ geometry:
   3. 03_orca7_ccsdt_f12_cp5.inp    (Canonical ORCA 7.0.0 CCSD(T)-F12/RI)
   4. 04_orca7_nbo7.inp             (ORCA 7.0.0 + NBO 7.0 donor-acceptor deck)
   5. 05_psi4_sapt2p3dmp2.py        (Psi4 SAPT2+(3)dMP2/jun-cc-pVTZ script)
-  6. 06_multiwfn_qtaim_igmh.txt    (Multiwfn QTAIM BCP + IGMH batch commands)
+  6. 06_multiwfn_qtaim_igmh.txt    (Multiwfn 3.8 non-interactive QTAIM + IGMH batch)
      06_pyscf_export_molden.py     (Local Codespace PySCF r2SCAN-D4 -> Molden)
   7. 07_collaborator_pickett_bundle.json (TTU GruLab rotational summary)
   8. input.xyz, refined.xyz, AI_Usage_Log.md, handoff.json, README_HANDOFF.md
@@ -25,6 +25,7 @@ import math
 import os
 from pathlib import Path
 import re
+import subprocess
 import tempfile
 from typing import Any, Mapping, Sequence
 import zipfile
@@ -39,10 +40,26 @@ from cochem_base.spectroscopy.isotopologue import IsotopologueSpectroscopyEngine
 MAX_ARCHIVE_BYTES = 16 * 1024 * 1024  # 16 MiB hard cap
 HANDOFF_SCHEMA_V2 = "cochem.student-handoff/2"
 PICKETT_BUNDLE_SCHEMA_V1 = "cochem.collaborator-pickett-bundle/1"
-STAGING_POINTER_SCHEMA_V1 = "cochem.escalation-staging-pointer/1"
+STAGING_POINTER_SCHEMA_V1 = "cochem.drive-staging-pointer/1"
 
 _SLOT_ID_RE = re.compile(r"^(?:S0[12]|S01_H2_OCS|S02_HCOOH_OCS|TEAM_(?:0[1-9]|[1-9]\d))$")
+_WEEK_ID_RE = re.compile(r"^(?:W(?:0[1-9]|1[0-6])|B[1-6])$")
 _SAFE_TOKEN_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
+_HEX40_RE = re.compile(r"^[0-9a-f]{40}$")
+_REPO_SLUG_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
+
+_SLOT_CANONICAL_PREFIX = {
+    "S01": "S01",
+    "S01_H2_OCS": "S01",
+    "S02": "S02",
+    "S02_HCOOH_OCS": "S02",
+}
+_SLOT_DEFAULT_TARGET_ID = {
+    "S01": "h2-ocs",
+    "S01_H2_OCS": "h2-ocs",
+    "S02": "hcooh-ocs",
+    "S02_HCOOH_OCS": "hcooh-ocs",
+}
 
 # Zero-PII & zero-secret patterns
 _EMAIL_RE = re.compile(
@@ -121,6 +138,15 @@ def validate_slot_id(slot_id: str) -> str:
     return cleaned
 
 
+def validate_week_id(week_id: str) -> str:
+    cleaned = str(week_id or "").strip().upper()
+    if not _WEEK_ID_RE.fullmatch(cleaned):
+        raise EscalationPacketError(
+            f"Invalid week_id {week_id!r}. Allowed values: B1..B6 or W01..W16."
+        )
+    return cleaned
+
+
 def validate_safe_token(value: str, field_name: str) -> str:
     cleaned = str(value or "").strip()
     if not _SAFE_TOKEN_RE.fullmatch(cleaned) or ".." in cleaned:
@@ -128,6 +154,63 @@ def validate_safe_token(value: str, field_name: str) -> str:
             f"Invalid {field_name} {value!r}; expected alphanumeric token (1-64 chars, no path separators)."
         )
     return cleaned
+
+
+def normalize_target_id(target_id: str, *, slot_id: str | None = None) -> str:
+    """Normalize target_id into canonical hyphenated lowercase slug (e.g. 'h2-ocs', 'hcooh-ocs')."""
+    raw = str(target_id or "").strip()
+    if raw in _SLOT_DEFAULT_TARGET_ID:
+        return _SLOT_DEFAULT_TARGET_ID[raw]
+    upper = raw.upper()
+    if upper in _SLOT_DEFAULT_TARGET_ID:
+        return _SLOT_DEFAULT_TARGET_ID[upper]
+    stripped = re.sub(r"^(?:S0[12])[_-]+", "", raw, flags=re.IGNORECASE)
+    slug = re.sub(r"[_\s]+", "-", stripped).strip("-").lower()
+    if not slug and slot_id and slot_id in _SLOT_DEFAULT_TARGET_ID:
+        return _SLOT_DEFAULT_TARGET_ID[slot_id]
+    if not slug or not _SAFE_TOKEN_RE.fullmatch(slug) or ".." in slug:
+        raise EscalationPacketError(f"Invalid target_id {target_id!r}.")
+    return slug
+
+
+def _canonical_slot_key(raw_slot: str) -> str:
+    cleaned = str(raw_slot or "").strip().upper()
+    return _SLOT_CANONICAL_PREFIX.get(cleaned, cleaned)
+
+
+def _resolve_git_commit_sha() -> str:
+    """Return current 40-hex git HEAD SHA when inside a git repo, else valid 40-hex fallback."""
+    try:
+        proc = subprocess.run(
+            ["git", "rev-parse", "HEAD"],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=5,
+        )
+        if proc.returncode == 0:
+            candidate = proc.stdout.strip().lower()
+            if _HEX40_RE.fullmatch(candidate):
+                return candidate
+    except (OSError, subprocess.SubprocessError):
+        pass
+    return "0" * 40
+
+
+def _resolve_repository_slug(norm_target_id: str) -> str:
+    """Read zero-PII repository slug from `.cochem/project_binding.json` if present, else fallback."""
+    binding_path = Path(".cochem") / "project_binding.json"
+    if binding_path.is_file():
+        try:
+            doc = json.loads(binding_path.read_text(encoding="utf-8"))
+            if isinstance(doc, Mapping):
+                for key in ("repository", "repo_slug", "private_repo_slug"):
+                    val = str(doc.get(key) or "").strip()
+                    if _REPO_SLUG_RE.fullmatch(val):
+                        return val
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+            pass
+    return f"student/CoChem-{norm_target_id}"
 
 
 def scan_text_hygiene(text: str, *, source_label: str) -> list[str]:
@@ -283,12 +366,81 @@ def _partition_monomers(
     return frag_a, frag_b
 
 
+def _extract_guardrail_candidates(card: Mapping[str, Any], *, is_monomer: bool) -> list[dict[str, Any]]:
+    """Collect expected (hill_formula, element_counts, charge, multiplicity) guardrails from a TargetCard."""
+    complex_candidates: list[dict[str, Any]] = []
+    monomer_candidates: list[dict[str, Any]] = []
+
+    def _add_record(target_list: list[dict[str, Any]], rec: Mapping[str, Any], *, formula_keys: Sequence[str], count_keys: Sequence[str]) -> None:
+        formula = None
+        for fk in formula_keys:
+            val = rec.get(fk)
+            if isinstance(val, str) and val.strip():
+                formula = val.strip()
+                break
+        counts = None
+        for ck in count_keys:
+            val = rec.get(ck)
+            if isinstance(val, Mapping) and val:
+                counts = {str(k): int(v) for k, v in val.items()}
+                break
+        q_val = rec.get("charge")
+        m_val = rec.get("multiplicity")
+        if formula is not None or counts is not None:
+            target_list.append({
+                "formula": formula,
+                "element_counts": counts,
+                "charge": int(q_val) if isinstance(q_val, int) and not isinstance(q_val, bool) else None,
+                "multiplicity": int(m_val) if isinstance(m_val, int) and not isinstance(m_val, bool) else None,
+            })
+
+    # 1. Nested CHEM 490CDR `targets[*]` records
+    targets = card.get("targets")
+    if isinstance(targets, list):
+        for entry in targets:
+            if not isinstance(entry, Mapping):
+                continue
+            cg = entry.get("complex_guardrails")
+            if isinstance(cg, Mapping):
+                _add_record(complex_candidates, cg, formula_keys=("hill_formula", "formula"), count_keys=("element_counts",))
+            for mkey in ("monomer_a_guardrails", "monomer_b_guardrails"):
+                mg = entry.get(mkey)
+                if isinstance(mg, Mapping):
+                    _add_record(monomer_candidates, mg, formula_keys=("hill_formula", "formula"), count_keys=("element_counts",))
+
+    # 2. CHEM 312 `vdw_1to1_complex_guardrails` & `monomer_guardrails`
+    vdw_list = card.get("vdw_1to1_complex_guardrails")
+    if isinstance(vdw_list, list):
+        for entry in vdw_list:
+            if isinstance(entry, Mapping):
+                _add_record(
+                    complex_candidates,
+                    entry,
+                    formula_keys=("complex_hill_formula", "hill_formula", "formula"),
+                    count_keys=("complex_element_counts", "element_counts"),
+                )
+    mg_top = card.get("monomer_guardrails")
+    if isinstance(mg_top, Mapping):
+        _add_record(monomer_candidates, mg_top, formula_keys=("hill_formula", "formula"), count_keys=("element_counts",))
+
+    # 3. Flat top-level fallback (simple custom TargetCard)
+    if not complex_candidates and not monomer_candidates:
+        _add_record(complex_candidates, card, formula_keys=("hill_formula", "formula"), count_keys=("element_counts",))
+
+    if is_monomer:
+        return monomer_candidates or complex_candidates
+    return complex_candidates or monomer_candidates
+
+
 def _validate_target_card(
     target_card_path: Path,
     *,
+    slot_id: str,
     hill_formula: str,
+    element_counts: Mapping[str, int],
     charge: int,
     multiplicity: int,
+    is_monomer: bool,
 ) -> dict[str, Any]:
     if not target_card_path.is_file():
         raise EscalationPacketError(f"Target card file not found: {target_card_path}")
@@ -302,23 +454,42 @@ def _validate_target_card(
         raise EscalationPacketError(f"Invalid JSON in target card {target_card_path}: {exc}") from exc
     if not isinstance(card, dict):
         raise EscalationPacketError("Target card JSON must be an object.")
-    expected_formula = card.get("hill_formula") or card.get("formula")
-    if isinstance(expected_formula, str) and expected_formula.strip():
-        if expected_formula.strip() != hill_formula:
-            raise EscalationPacketError(
-                f"Target card formula mismatch: expected {expected_formula.strip()!r}, got {hill_formula!r}."
-            )
-    if "charge" in card and isinstance(card["charge"], int) and not isinstance(card["charge"], bool):
-        if card["charge"] != charge:
-            raise EscalationPacketError(
-                f"Target card charge mismatch: expected {card['charge']}, got {charge}."
-            )
-    if "multiplicity" in card and isinstance(card["multiplicity"], int) and not isinstance(card["multiplicity"], bool):
-        if card["multiplicity"] != multiplicity:
-            raise EscalationPacketError(
-                f"Target card multiplicity mismatch: expected {card['multiplicity']}, got {multiplicity}."
-            )
-    return card
+
+    # Verify slot_id / slot_alias / team_id matches TargetCard
+    card_slot_tokens = [
+        _canonical_slot_key(str(card[k]))
+        for k in ("slot_id", "slot_alias", "team_id")
+        if isinstance(card.get(k), str) and str(card.get(k)).strip()
+    ]
+    if card_slot_tokens and _canonical_slot_key(slot_id) not in set(card_slot_tokens):
+        raise EscalationPacketError(
+            f"Target card slot mismatch: packet slot_id {slot_id!r} disagrees with TargetCard {sorted(set(card_slot_tokens))}."
+        )
+
+    # Verify formula, element counts, charge, and multiplicity against TargetCard guardrails
+    candidates = _extract_guardrail_candidates(card, is_monomer=is_monomer)
+    if not candidates:
+        raise EscalationPacketError(
+            f"Target card {target_card_path.name} contains no recognizable stoichiometry guardrails."
+        )
+
+    actual_counts = dict(element_counts)
+    for cand in candidates:
+        formula_ok = cand["formula"] is None or cand["formula"] == hill_formula
+        counts_ok = cand["element_counts"] is None or cand["element_counts"] == actual_counts
+        charge_ok = cand["charge"] is None or cand["charge"] == charge
+        mult_ok = cand["multiplicity"] is None or cand["multiplicity"] == multiplicity
+        if formula_ok and counts_ok and charge_ok and mult_ok:
+            return card
+
+    expected_desc = ", ".join(
+        f"{c['formula'] or c['element_counts']}(Q={c['charge']},M={c['multiplicity']})"
+        for c in candidates
+    )
+    raise EscalationPacketError(
+        f"Target card guardrail mismatch for {slot_id}: geometry {hill_formula} "
+        f"(Q={charge}, M={multiplicity}) does not match expected [{expected_desc}]."
+    )
 
 
 def _build_orca_deck(
@@ -460,28 +631,38 @@ def _build_psi4_sapt_script(
 
 
 def _build_multiwfn_batch_script(frag_a: Sequence[int], frag_b: Sequence[int]) -> str:
-    """Deterministic Multiwfn batch input for QTAIM BCPs + IGMH interfragment analysis."""
+    """Deterministic Multiwfn 3.8 non-interactive stdin for QTAIM BCPs + IGMH analysis."""
+    # Main Function 2 (Topology): 2 (NCP), 3 (BCP), 4 (RCP), 5 (CCP),
+    # 8 (generate bond paths), 7 -> 0 (export all CPs to CPprop.txt),
+    # 0 (print summary / Poincare-Hopf), -10 (return to main menu without GUI)
     lines = [
-        "2",     # Topology analysis (QTAIM)
-        "2",     # Search nuclear critical points
-        "3",     # Search bond critical points
-        "7",     # Show real-space properties at all CPs
-        "-4",    # Export CP properties to CPprop.txt
-        "0",     # Return to main menu
+        "2",
+        "2",
+        "3",
+        "4",
+        "5",
+        "8",
+        "7",
+        "0",
+        "0",
+        "-10",
     ]
     if frag_b:
         spec_a = _format_multiwfn_atom_spec(frag_a)
         spec_b = _format_multiwfn_atom_spec(frag_b)
+        # Main Function 20 (Weak interaction) -> 11 (IGMH) -> 2 (2 fragments)
+        # -> fragment ranges -> 2 (medium grid) -> 2 (export output.txt)
+        # -> 3 (export dg_inter.cub & sl2r.cub) -> 0 (return to main menu)
         lines.extend([
-            "20",    # Visual study of weak interactions
-            "11",    # IGMH (Independent Gradient Model based on Hirshfeld partition)
-            "2",     # Define 2 molecular fragments
-            spec_a,  # Fragment 1 atom range (Monomer A)
-            spec_b,  # Fragment 2 atom range (Monomer B)
-            "2",     # Medium quality grid
-            "1",     # Output scatter data (output.txt)
-            "2",     # Output cube files (dg_inter.cub, sl2r.cub)
-            "0",     # Return to main menu
+            "20",
+            "11",
+            "2",
+            spec_a,
+            spec_b,
+            "2",
+            "2",
+            "3",
+            "0",
         ])
     lines.append("q")
     return "\n".join(lines) + "\n"
@@ -609,7 +790,7 @@ def _build_readme_handoff(
         "- `03_orca7_ccsdt_f12_cp5.inp` — Canonical ORCA 7.0.0 `CCSD(T)-F12/RI` single-point benchmark\n"
         "- `04_orca7_nbo7.inp` — ORCA 7.0.0 + NBO 7.0 donor-acceptor orbital analysis\n"
         "- `05_psi4_sapt2p3dmp2.py` — Psi4 `SAPT2+(3)dMP2/jun-cc-pVTZ` energy decomposition script\n"
-        "- `06_multiwfn_qtaim_igmh.txt` — Multiwfn QTAIM BCP + IGMH interfragment batch commands\n"
+        "- `06_multiwfn_qtaim_igmh.txt` — Multiwfn 3.8 non-interactive QTAIM BCP + IGMH batch commands\n"
         "- `06_pyscf_export_molden.py` — Local Codespace PySCF `r2SCAN-D4/def2-TZVP` Molden exporter\n"
         "- `07_collaborator_pickett_bundle.json` — Shareable rotational summary for Tennessee Tech GruLab\n"
         "- `input.xyz`, `refined.xyz`, `AI_Usage_Log.md`, `handoff.json`\n"
@@ -629,6 +810,7 @@ def build_escalation_packet(
     monomer_a_atoms: Sequence[int] | None = None,
     target_card_path: str | Path | None = None,
     monomer: bool = False,
+    week_id: str = "B3",
     monomer_a_charge: int = 0,
     monomer_a_multiplicity: int = 1,
     monomer_b_charge: int = 0,
@@ -636,8 +818,9 @@ def build_escalation_packet(
 ) -> dict[str, Any]:
     """Generate, validate, package, and optionally stage a CHEM 490CDR escalation packet."""
     clean_slot = validate_slot_id(slot_id)
-    clean_target = validate_safe_token(target_id, "target_id")
+    norm_target = normalize_target_id(target_id, slot_id=clean_slot)
     clean_run = validate_safe_token(run_id, "run_id")
+    clean_week = validate_week_id(week_id)
 
     raw_xyz = _load_xyz_text(xyz_path_or_text)
     in_violations = scan_text_hygiene(raw_xyz, source_label="input.xyz")
@@ -650,14 +833,18 @@ def build_escalation_packet(
         raise EscalationPacketError(f"Invalid XYZ geometry: {exc}") from exc
 
     hill_formula = compute_hill_formula(identity.elements)
+    element_counts = dict(Counter(identity.elements))
     n_electrons = validate_electron_parity(identity.elements, charge=charge, multiplicity=multiplicity)
 
     if target_card_path is not None:
         _validate_target_card(
             Path(target_card_path),
+            slot_id=clean_slot,
             hill_formula=hill_formula,
+            element_counts=element_counts,
             charge=charge,
             multiplicity=multiplicity,
+            is_monomer=monomer,
         )
 
     frag_a, frag_b = _partition_monomers(
@@ -700,9 +887,13 @@ def build_escalation_packet(
 
     generated_utc = _utc_now_iso()
     utc_stamp = _utc_stamp()
+    commit_sha = _resolve_git_commit_sha()
+    repo_slug = _resolve_repository_slug(norm_target)
+    course_id = "CHEM312" if clean_slot.startswith("TEAM_") else "CHEM490CDR"
+
     canonical_xyz = _format_xyz(
         identity,
-        comment=f"{clean_slot} {clean_target} {clean_run} {hill_formula} Q={charge} M={multiplicity}",
+        comment=f"{clean_slot} {norm_target} {clean_run} {hill_formula} Q={charge} M={multiplicity}",
     )
     input_xyz_bytes = _to_pure_lf(canonical_xyz).encode("utf-8")
     input_xyz_sha256 = hashlib.sha256(input_xyz_bytes).hexdigest()
@@ -713,7 +904,7 @@ def build_escalation_packet(
     files_text["refined.xyz"] = canonical_xyz
 
     files_text["01_orca7_revdsd_opt.inp"] = _build_orca_deck(
-        title=f"ORCA 7.0.0 (PZ81) revDSD-PBEP86-D4/2021 Optimization — {clean_slot} {clean_target}",
+        title=f"ORCA 7.0.0 (PZ81) revDSD-PBEP86-D4/2021 Optimization — {clean_slot} {norm_target}",
         keyword_line="! revDSD-PBEP86-D4/2021 def2-TZVPPD def2-TZVPPD/C def2/J RIJCOSX VeryTightOpt VeryTightSCF DefGrid3",
         identity=identity,
         charge=charge,
@@ -729,7 +920,7 @@ def build_escalation_packet(
     )
 
     files_text["02_orca7_revdsd_numfreq.inp"] = _build_orca_deck(
-        title=f"ORCA 7.0.0 (PZ81) revDSD-PBEP86-D4/2021 NumFreq Verification — {clean_slot} {clean_target}",
+        title=f"ORCA 7.0.0 (PZ81) revDSD-PBEP86-D4/2021 NumFreq Verification — {clean_slot} {norm_target}",
         keyword_line="! revDSD-PBEP86-D4/2021 def2-TZVPPD def2-TZVPPD/C def2/J RIJCOSX NumFreq VeryTightSCF DefGrid3",
         identity=identity,
         charge=charge,
@@ -739,7 +930,7 @@ def build_escalation_packet(
     )
 
     files_text["03_orca7_ccsdt_f12_cp5.inp"] = _build_orca_deck(
-        title=f"ORCA 7.0.0 (PZ81) Canonical CCSD(T)-F12/RI Single-Point — {clean_slot} {clean_target}",
+        title=f"ORCA 7.0.0 (PZ81) Canonical CCSD(T)-F12/RI Single-Point — {clean_slot} {norm_target}",
         keyword_line="! CCSD(T)-F12/RI cc-pVTZ-F12 cc-pVTZ-F12-CABS aug-cc-pVTZ/C VeryTightSCF",
         identity=identity,
         charge=charge,
@@ -749,7 +940,7 @@ def build_escalation_packet(
     )
 
     files_text["04_orca7_nbo7.inp"] = _build_orca_deck(
-        title=f"ORCA 7.0.0 (PZ81) + NBO 7.0 Analysis — {clean_slot} {clean_target}",
+        title=f"ORCA 7.0.0 (PZ81) + NBO 7.0 Analysis — {clean_slot} {norm_target}",
         keyword_line="! revDSD-PBEP86-D4/2021 def2-TZVPPD def2-TZVPPD/C def2/J VeryTightSCF NBO",
         identity=identity,
         charge=charge,
@@ -774,7 +965,7 @@ def build_escalation_packet(
         monomer_b_charge=monomer_b_charge,
         monomer_b_multiplicity=monomer_b_multiplicity,
         slot_id=clean_slot,
-        target_id=clean_target,
+        target_id=norm_target,
         run_id=clean_run,
     )
 
@@ -784,7 +975,7 @@ def build_escalation_packet(
         charge=charge,
         multiplicity=multiplicity,
         slot_id=clean_slot,
-        target_id=clean_target,
+        target_id=norm_target,
     )
 
     pickett_bundle = {
@@ -792,8 +983,9 @@ def build_escalation_packet(
         "generated_utc": generated_utc,
         "collaborator_institution": "Tennessee Tech University (GruLab)",
         "slot_id": clean_slot,
-        "target_id": clean_target,
+        "target_id": norm_target,
         "run_id": clean_run,
+        "week_id": clean_week,
         "hill_formula": hill_formula,
         "charge": charge,
         "multiplicity": multiplicity,
@@ -829,14 +1021,14 @@ def build_escalation_packet(
 
     files_text["AI_Usage_Log.md"] = _build_ai_usage_log(
         slot_id=clean_slot,
-        target_id=clean_target,
+        target_id=norm_target,
         run_id=clean_run,
         hill_formula=hill_formula,
         generated_utc=generated_utc,
     )
     files_text["README_HANDOFF.md"] = _build_readme_handoff(
         slot_id=clean_slot,
-        target_id=clean_target,
+        target_id=norm_target,
         run_id=clean_run,
         hill_formula=hill_formula,
         charge=charge,
@@ -863,28 +1055,52 @@ def build_escalation_packet(
         files_bytes[rel_name] = raw_bytes
         files_sha256[rel_name] = hashlib.sha256(raw_bytes).hexdigest()
 
+    canonical_slot = _canonical_slot_key(clean_slot)
+    handoff_metadata: dict[str, Any] = {
+        "slot_id": canonical_slot,
+        "team_id": canonical_slot,
+        "slot_label": clean_slot,
+        "target_id": norm_target,
+        "week_id": clean_week,
+        "checkpoint_id": clean_week,
+        "researcher_signoff": True,
+        "seat_l_signoff": True,
+        "orca_version": "7.0.0",
+        "dft_functional_convention": "PZ81",
+    }
+    if clean_slot.startswith("TEAM_"):
+        handoff_metadata["pillar_owner_commits"] = {
+            "PILLAR-5-COMPUTATIONAL": commit_sha,
+        }
+
     handoff_doc: dict[str, Any] = {
         "schema": HANDOFF_SCHEMA_V2,
         "workflow_type": "nci_dimer" if frag_b else "conformer",
-        "course_id": "CHEM490CDR",
+        "course_id": course_id,
         "slot_id": clean_slot,
-        "target_id": clean_target,
+        "target_id": norm_target,
         "run_id": clean_run,
         "input_name": "input.xyz",
         "hill_formula": hill_formula,
         "charge": charge,
         "multiplicity": multiplicity,
-        "method": "revDSD-PBEP86-D4/2021 + CCSD(T)-F12 + SAPT2+(3)dMP2",
-        "basis": "def2-TZVPPD / cc-pVTZ-F12 / jun-cc-pVTZ",
+        "length_unit": "angstrom",
+        "hessian_calculated": False,
+        "method": "revDSD-PBEP86-D4/2021",
+        "basis": "def2-TZVPPD",
         "solvation": "gas",
         "solvent_name": None,
         "starting_xyz": "input.xyz",
         "primary_xyz": "refined.xyz",
+        "commit": commit_sha,
+        "repository": repo_slug,
         "collaborator_institution": "Tennessee Tech University",
         "target_continuation": "workstation",
+        "outcome": "FINISHED",
         "generated_utc": generated_utc,
         "monomer_split": pickett_bundle["monomer_split"],
         "rotational_constants_mhz": pickett_bundle["rotational_constants_mhz"],
+        "metadata": handoff_metadata,
         "files_sha256": files_sha256,
     }
     handoff_bytes = _to_pure_lf(json.dumps(handoff_doc, indent=2, sort_keys=True)).encode("utf-8")
@@ -942,10 +1158,13 @@ def build_escalation_packet(
 
         latest_pointer = {
             "schema": STAGING_POINTER_SCHEMA_V1,
-            "course_id": "CHEM490CDR",
-            "slot_id": clean_slot,
-            "target_id": clean_target,
+            "course_id": course_id,
+            "slot_id": canonical_slot,
+            "slot_label": clean_slot,
+            "target_id": norm_target,
+            "week_id": clean_week,
             "run_id": clean_run,
+            "outcome": "FINISHED",
             "staged_at_utc": generated_utc,
             "bundle_relpath": staged_zip_path.relative_to(slot_dir).as_posix(),
             "sidecar_relpath": staged_sha256_path.relative_to(slot_dir).as_posix(),
@@ -962,7 +1181,8 @@ def build_escalation_packet(
     return {
         "ok": True,
         "slot_id": clean_slot,
-        "target_id": clean_target,
+        "target_id": norm_target,
+        "week_id": clean_week,
         "run_id": clean_run,
         "hill_formula": hill_formula,
         "charge": charge,

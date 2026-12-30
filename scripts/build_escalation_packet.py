@@ -46,6 +46,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--monomer-a-atoms", default=None, help="Optional comma-separated 0-based atom indices for Monomer A.")
     parser.add_argument("--target-card", type=Path, default=None, help="Optional TargetCard JSON path for formula/charge/spin check.")
     parser.add_argument("--monomer", action="store_true", help="Allow single-monomer geometry (skip 2-fragment dimer requirement).")
+    parser.add_argument("--week-id", default="B3", help="Checkpoint/week ID (B1..B6 or W01..W16, default: B3).")
     parser.add_argument("--monomer-a-charge", type=int, default=0, help="Monomer A charge for Psi4 SAPT (default: 0).")
     parser.add_argument("--monomer-a-multiplicity", type=int, default=1, help="Monomer A spin multiplicity for Psi4 SAPT (default: 1).")
     parser.add_argument("--monomer-b-charge", type=int, default=0, help="Monomer B charge for Psi4 SAPT (default: 0).")
@@ -69,6 +70,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             monomer_a_atoms=_parse_int_csv(args.monomer_a_atoms),
             target_card_path=args.target_card,
             monomer=args.monomer,
+            week_id=args.week_id,
             monomer_a_charge=args.monomer_a_charge,
             monomer_a_multiplicity=args.monomer_a_multiplicity,
             monomer_b_charge=args.monomer_b_charge,

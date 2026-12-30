@@ -3343,22 +3343,34 @@ class CoChemGUI(InputManagementMixin):
         self.btn_build_escalation_packet.on_click(self._on_build_escalation_packet_clicked)
 
     def _on_build_escalation_packet_clicked(self, _: Any = None) -> None:
-        from cochem_base.escalation_packet import EscalationPacketError, build_escalation_packet
+        from cochem_base.escalation_packet import (
+            EscalationPacketError,
+            build_escalation_packet,
+            normalize_target_id,
+        )
 
         xyz_text = ""
         if hasattr(self, "xyz_input") and self.xyz_input.value:
             xyz_text = str(self.xyz_input.value).strip()
-        if not xyz_text and hasattr(self, "complex_editor_widget"):
+        if not xyz_text and hasattr(self, "complex_editor_widget") and getattr(self.complex_editor_widget, "state", None) is not None:
             try:
-                exported = self.complex_editor_widget.export_current_xyz()
-                if exported:
-                    xyz_text = str(exported).strip()
+                self.complex_editor_widget._sync_state_from_widgets()
+                assembled = self.complex_editor_widget.state.assemble()
+                xyz_text = str(assembled.get("xyz_text") or "").strip()
             except Exception:
                 xyz_text = ""
 
         slot_id = str(self.escalation_slot_input.value or "").strip() or "S01_H2_OCS"
         run_id = str(self.escalation_run_id_input.value or "").strip() or "b3_escalation_001"
-        target_id = str(getattr(self, "_active_team_id", None) or slot_id).strip()
+        raw_target_id: str | None = None
+        last_dossier = getattr(self, "_last_loaded_dossier", None)
+        if isinstance(last_dossier, dict):
+            dossier_obj = last_dossier.get("dossier")
+            if isinstance(dossier_obj, dict):
+                tc = dossier_obj.get("target_card")
+                if isinstance(tc, dict) and tc.get("target_id"):
+                    raw_target_id = str(tc["target_id"]).strip()
+        target_id = normalize_target_id(raw_target_id or str(getattr(self, "_active_team_id", None) or slot_id), slot_id=slot_id)
         charge = int(self.charge_input.value) if hasattr(self, "charge_input") else 0
         multiplicity = int(self.multiplicity_input.value) if hasattr(self, "multiplicity_input") else 1
 

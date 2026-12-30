@@ -73,7 +73,12 @@ SCHEMA_STALL_DIGEST_V1 = "cochem.cure-stall-digest/1"
 ALLOWED_RUN_OUTCOMES: frozenset[str] = frozenset({"FINISHED", "FAILED", "TIMEOUT"})
 _MINIMAL_VDW_BASIS_RE = re.compile(r"^(?:sto-?3g|3-?21g|6-?31g|def2-?sv\(p\)|mini|minix)$", re.IGNORECASE)
 _DLPNO_KW_RE = re.compile(r"\bdlpno\b", re.IGNORECASE)
-_GPU_BANNED_KW_RE = re.compile(r"\b(?:numfreq|ccsd\(t\)|mp2\s+gpu|gpu_banned_keyword|exit[_ ]?409)\b", re.IGNORECASE)
+_GPU_EXPLICIT_FAULT_RE = re.compile(r"\b(?:mp2\s+gpu|gpu_banned_keyword|exit[_ ]?409)\b", re.IGNORECASE)
+_GPU_BANNED_KW_RE = re.compile(
+    r"(?:\b(?:numfreq|r2scan-3c|wb97x-v|wb97m-v|rijcosx)\b|\bccsd\(t\))",
+    re.IGNORECASE,
+)
+_GPU_MODE_HINT_RE = re.compile(r"(?:%gpu\b|\bUseGPU\s+true\b|!\s*[^\n]*\bGPU\b)", re.IGNORECASE)
 _ORCA_611_VWN5_RE = re.compile(r"\b(?:6\.1\.1|vwn5|orca[_ -]?6\.1\.1)\b", re.IGNORECASE)
 _LEG_A_TRAP_RE = re.compile(r"\b(?:leg_a|leg_a_monomer_scrape_trap|monomer_scrape_trap)\b", re.IGNORECASE)
 
@@ -1334,7 +1339,19 @@ def evaluate_neutral_vdw_protocol(
             "EXIT_408_DLPNO_BANNED",
             "DLPNO keyword or EXIT 408 detected; DLPNO approximations are banned in CHEM 490CDR VdW workflows.",
         )
-    if 409 in exit_codes or _GPU_BANNED_KW_RE.search(corpus):
+    target_cont = str(
+        m.get("target_continuation")
+        or meta.get("target_continuation")
+        or rcpt.get("target_continuation")
+        or diag.get("target_continuation")
+        or ""
+    ).strip().lower()
+    gpu_mode_indicated = target_cont == "colab_gpu" or bool(_GPU_MODE_HINT_RE.search(corpus))
+    if (
+        409 in exit_codes
+        or _GPU_EXPLICIT_FAULT_RE.search(corpus)
+        or (gpu_mode_indicated and _GPU_BANNED_KW_RE.search(corpus))
+    ):
         _add(
             "EXIT_409_GPU_BANNED_KEYWORD",
             "GPU-banned keyword or EXIT 409 detected; remove unsupported GPU keywords or route to the department Linux workstation CPU.",

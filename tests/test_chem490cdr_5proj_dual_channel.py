@@ -147,20 +147,24 @@ def test_five_project_target_cards_schema_guardrails_and_verified_returns_ids() 
         for forbidden in ("PW-", "HC-1", "HC-4", "OWN-118", "AETHERDESK", "Oracle MCP"):
             assert forbidden not in raw_text
 
-    # Verify verified_returns_id stamped onto S01 and S02 while preserving existing fields
+    # Verify staging_slot_id and verified_returns_id stamped onto S01 and S02 while preserving existing fields
     s01 = json.loads((TARGETS_DIR / "S01_H2_OCS_TargetCard.json").read_text(encoding="utf-8"))
     s02 = json.loads((TARGETS_DIR / "S02_HCOOH_OCS_TargetCard.json").read_text(encoding="utf-8"))
+    assert s01["staging_slot_id"] == "1f94X-2NKF7XkcapIsheegB6CVgpxgJOp"
     assert s01["verified_returns_id"] == "17Z4IeFqEiedSJuvS6hKEfoU67Vw2taeR"
     assert s01["slot_id"] == "S01"
+    assert "legacy_lane_alias" not in s01
+    assert s02["staging_slot_id"] == "1P5mtwz-RLn5pbNr9duwwUDIgY3SB6GMm"
     assert s02["verified_returns_id"] == "1dlsrpjXLnC2yaQGjcLvC0zdoMPlDvfbs"
     assert s02["slot_id"] == "S02"
 
-    # Portal binding resolves all 5 projects + aliases cleanly
+    # Portal binding resolves all 5 projects + aliases cleanly (S01_LaneA aligned to VDW01_HCOOH_HSH)
     for alias, exp_formula in (
         ("VDW01_HCOOH_HSH", "CH4O2S"),
         ("VDW01", "CH4O2S"),
         ("VDW01_HCOOH-HSH", "CH4O2S"),
         ("SR3", "CH4O2S"),
+        ("S01_LaneA", "CH4O2S"),
         ("VDW02_HCOOH_NNO", "CH2N2O3"),
         ("VDW02", "CH2N2O3"),
         ("SR4", "CH2N2O3"),
@@ -237,11 +241,28 @@ def test_validator_and_escalation_packet_five_project_parity_and_reject_team_00(
     assert receipt["outcome"] == "FINISHED"
     assert receipt["slot_id"] == "VDW01_HCOOH_HSH"
     assert receipt["run_id"] == "b3_vdw01_001"
-    assert receipt["tier"] == "T2_DFT"
+    assert receipt["tier"] == "T2_WB97XV"
     assert receipt["grid_dim"] == "6D"
     assert receipt["points_done"] == 1
     assert receipt["points_total"] == 1
-    assert receipt["oracle_status"] == "PASS"
+    assert receipt["oracle_status"] == "PENDING"
+
+    # Verify VDW03_H2_SO2 emits exact grid_dim '4D' (never '4D/5D')
+    res_vdw03 = build_escalation_packet(
+        H2_SO2_XYZ,
+        slot_id="VDW03_H2_SO2",
+        target_id="h2-so2",
+        run_id="b3_vdw03_001",
+        out_dir=tmp_path / "vdw03_out",
+        charge=0,
+        multiplicity=1,
+        target_card_path=TARGETS_DIR / "VDW03_H2_SO2_TargetCard.json",
+    )
+    with zipfile.ZipFile(res_vdw03["zip_path"], "r") as zf_v3:
+        rec_v3 = json.loads(zf_v3.read("run_receipt.json").decode("utf-8"))
+    assert rec_v3["tier"] == "T2_WB97XV"
+    assert rec_v3["grid_dim"] == "4D"
+    assert rec_v3["oracle_status"] == "PENDING"
 
     # Check unified LATEST_STAGED.json fields
     latest = json.loads(Path(res["latest_staged_path"]).read_text(encoding="utf-8"))

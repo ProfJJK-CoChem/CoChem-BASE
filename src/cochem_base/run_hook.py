@@ -851,7 +851,7 @@ def flush_upload_queue(
                     receipt=entry["receipt"],
                     diagnosis=entry.get("diagnosis"),
                 )
-            except OSError as exc:
+            except (OSError, RunHookError) as exc:
                 delivery_errors.append(f"drive_mount: {exc}")
 
         if target_portal:
@@ -863,7 +863,7 @@ def flush_upload_queue(
                     diagnosis=entry.get("diagnosis"),
                     hmac_secret=hmac_secret,
                 )
-            except OSError as exc:
+            except (OSError, RunHookError) as exc:
                 delivery_errors.append(f"portal_http: {exc}")
 
         if not delivery_errors:

@@ -62,7 +62,7 @@ _SLOT_CANONICAL_PREFIX = {
     "S01": "S01",
     "S01_H2_OCS": "S01",
     "S01_H2-OCS": "S01",
-    "S01_LANEA": "S01",
+    "S01_LANEA": "VDW01_HCOOH_HSH",
     "S02": "S02",
     "S02_HCOOH_OCS": "S02",
     "S02_HCOOH-OCS": "S02",
@@ -85,7 +85,7 @@ _SLOT_DEFAULT_TARGET_ID = {
     "S01": "h2-ocs",
     "S01_H2_OCS": "h2-ocs",
     "S01_H2-OCS": "h2-ocs",
-    "S01_LANEA": "h2-ocs",
+    "S01_LANEA": "hcooh-hsh",
     "S02": "hcooh-ocs",
     "S02_HCOOH_OCS": "hcooh-ocs",
     "S02_HCOOH-OCS": "hcooh-ocs",
@@ -106,10 +106,10 @@ _SLOT_DEFAULT_TARGET_ID = {
 }
 _TARGET_DEFAULT_GRID_DIM = {
     "h2-ocs": "4D",
-    "hcooh-ocs": "5D/6D",
+    "hcooh-ocs": "5D",
     "hcooh-hsh": "6D",
     "hcooh-nno": "5D",
-    "h2-so2": "4D/5D",
+    "h2-so2": "4D",
 }
 
 # Zero-PII & zero-secret patterns
@@ -1105,10 +1105,13 @@ def build_escalation_packet(
 
     canonical_slot = _canonical_slot_key(clean_slot)
     card_pes = validated_card.get("pes_specification") if isinstance(validated_card, Mapping) else None
-    grid_dim = str(
-        (card_pes.get("dimensionality") if isinstance(card_pes, Mapping) else None)
-        or _TARGET_DEFAULT_GRID_DIM.get(norm_target, "4D")
-    )
+    raw_card_dim = str(card_pes.get("dimensionality")).strip() if isinstance(card_pes, Mapping) and card_pes.get("dimensionality") else ""
+    if norm_target in _TARGET_DEFAULT_GRID_DIM:
+        grid_dim = _TARGET_DEFAULT_GRID_DIM[norm_target]
+    elif raw_card_dim:
+        grid_dim = raw_card_dim.split("/", 1)[0].strip()
+    else:
+        grid_dim = "4D"
     run_receipt_doc: dict[str, Any] = {
         "schema": RUN_RECEIPT_SCHEMA_V1,
         "created_utc": generated_utc,
@@ -1118,13 +1121,13 @@ def build_escalation_packet(
         "target_id": norm_target,
         "week_id": clean_week,
         "run_id": clean_run,
-        "tier": "T2_DFT",
+        "tier": "T2_WB97XV",
         "grid_dim": grid_dim,
         "points_done": 1,
         "points_total": 1,
         "status": "finished",
         "outcome": "FINISHED",
-        "oracle_status": "PASS",
+        "oracle_status": "PENDING",
         "hill_formula": hill_formula,
         "charge": charge,
         "multiplicity": multiplicity,

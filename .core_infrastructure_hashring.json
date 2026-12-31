@@ -77,7 +77,7 @@
     "scripts/cfour-distribution.json": "fe0a1aace83ae96479db4528f6f58021c12cea3786215276d180b0138136678e",
     "scripts/check_student_project_setup.py": "e767c83484e232e10ed1c8375c4c8558a08070ec9112575f80bbd51261c75821",
     "scripts/cochem_drive_upload.py": "22d349e684765b2b3dfe128ba560fb26c7bef98c523b1a8c8db870e4538f5da1",
-    "scripts/cochem_portal_link.py": "9ee467b038d4ceaed27e4acba8ca30d4d049a61634e4ba5063d2703db87ce90d",
+    "scripts/cochem_portal_link.py": "f9a5059f7aadafc54c2746414a14f4f44fee895fc1532b22abd29a61f55417d1",
     "scripts/cochem_run_hook.py": "6507553baa2e5e36efafaa74a1b3cd6e76d91cd1dfd370ee6e9a168098d42d23",
     "scripts/configure_lab_project.py": "6dd79bd06543301a597af679df5f7e4506dc6f89ee32e1770678d1ede5610387",
     "scripts/conformer_dedup_ops.py": "15d9619333b31ae09cf2a6c9cd8f4d070c5e412ed5a3a3ecb8be3ba1ff611d8d",

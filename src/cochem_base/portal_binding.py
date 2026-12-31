@@ -37,9 +37,9 @@ TERM_RE = re.compile(r"^\d{4}(?:SP|SU|FA)$")
 COURSE_RE = re.compile(r"^[A-Z]{2,8}\d{3}[A-Z]{0,4}$")
 SLOT_ID_RE = re.compile(
     r"^(?:"
-    r"S01(?:_H2[_-]OCS|_LaneA)?|"
+    r"S01(?:_H2[_-]OCS)?|"
     r"S02(?:_HCOOH[_-]OCS|_LaneB)?|"
-    r"VDW01(?:_HCOOH[_-]HSH)?|SR3|"
+    r"VDW01(?:_HCOOH[_-]HSH)?|SR3|S01_LaneA|"
     r"VDW02(?:_HCOOH[_-]NNO)?|SR4|"
     r"VDW03(?:_H2[_-]SO2)?|CS-?09"
     r")$"
@@ -47,9 +47,9 @@ SLOT_ID_RE = re.compile(
 TEAM_ID_RE = re.compile(
     r"^(?:"
     r"TEAM_(?:0[1-9]|[1-9]\d)|"
-    r"S01(?:_H2[_-]OCS|_LaneA)?|"
+    r"S01(?:_H2[_-]OCS)?|"
     r"S02(?:_HCOOH[_-]OCS|_LaneB)?|"
-    r"VDW01(?:_HCOOH[_-]HSH)?|SR3|"
+    r"VDW01(?:_HCOOH[_-]HSH)?|SR3|S01_LaneA|"
     r"VDW02(?:_HCOOH[_-]NNO)?|SR4|"
     r"VDW03(?:_H2[_-]SO2)?|CS-?09"
     r")$"
@@ -92,10 +92,10 @@ CANONICAL_SEAT_MAP: dict[str, str] = {
 }
 
 _SOLO_SLOT_CARD_CANDIDATES: dict[str, tuple[str, ...]] = {
-    "S01": ("S01_TargetCard.json", "S01_H2_OCS_TargetCard.json", "S01_LaneA_TargetCard.json"),
-    "S01_H2_OCS": ("S01_H2_OCS_TargetCard.json", "S01_TargetCard.json", "S01_LaneA_TargetCard.json"),
-    "S01_H2-OCS": ("S01_H2_OCS_TargetCard.json", "S01_TargetCard.json", "S01_LaneA_TargetCard.json"),
-    "S01_LaneA": ("S01_LaneA_TargetCard.json", "S01_H2_OCS_TargetCard.json", "S01_TargetCard.json"),
+    "S01": ("S01_TargetCard.json", "S01_H2_OCS_TargetCard.json"),
+    "S01_H2_OCS": ("S01_H2_OCS_TargetCard.json", "S01_TargetCard.json"),
+    "S01_H2-OCS": ("S01_H2_OCS_TargetCard.json", "S01_TargetCard.json"),
+    "S01_LaneA": ("VDW01_HCOOH_HSH_TargetCard.json", "VDW01_TargetCard.json"),
     "S02": ("S02_TargetCard.json", "S02_HCOOH_OCS_TargetCard.json", "S02_LaneB_TargetCard.json"),
     "S02_HCOOH_OCS": ("S02_HCOOH_OCS_TargetCard.json", "S02_TargetCard.json", "S02_LaneB_TargetCard.json"),
     "S02_HCOOH-OCS": ("S02_HCOOH_OCS_TargetCard.json", "S02_TargetCard.json", "S02_LaneB_TargetCard.json"),
@@ -116,10 +116,10 @@ _SOLO_SLOT_CARD_CANDIDATES: dict[str, tuple[str, ...]] = {
 }
 
 _SOLO_SLOT_ALIAS_GROUPS: dict[str, frozenset[str]] = {
-    "S01": frozenset({"S01", "S01_H2_OCS", "S01_H2-OCS", "S01_LaneA"}),
-    "S01_H2_OCS": frozenset({"S01", "S01_H2_OCS", "S01_H2-OCS", "S01_LaneA"}),
-    "S01_H2-OCS": frozenset({"S01", "S01_H2_OCS", "S01_H2-OCS", "S01_LaneA"}),
-    "S01_LaneA": frozenset({"S01", "S01_H2_OCS", "S01_H2-OCS", "S01_LaneA"}),
+    "S01": frozenset({"S01", "S01_H2_OCS", "S01_H2-OCS"}),
+    "S01_H2_OCS": frozenset({"S01", "S01_H2_OCS", "S01_H2-OCS"}),
+    "S01_H2-OCS": frozenset({"S01", "S01_H2_OCS", "S01_H2-OCS"}),
+    "S01_LaneA": frozenset({"VDW01", "VDW01_HCOOH_HSH", "VDW01_HCOOH-HSH", "SR3", "S01_LaneA"}),
     "S02": frozenset({"S02", "S02_HCOOH_OCS", "S02_HCOOH-OCS", "S02_LaneB"}),
     "S02_HCOOH_OCS": frozenset({"S02", "S02_HCOOH_OCS", "S02_HCOOH-OCS", "S02_LaneB"}),
     "S02_HCOOH-OCS": frozenset({"S02", "S02_HCOOH_OCS", "S02_HCOOH-OCS", "S02_LaneB"}),

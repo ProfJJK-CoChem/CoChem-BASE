@@ -41,10 +41,10 @@ from cochem_base.portal_binding import (
 SCHEMA_STAGING_POINTER_V1 = "cochem.drive-staging-pointer/1"
 SLOT_OR_TEAM_RE = re.compile(
     r"^(?:"
-    r"VDW01(?:_HCOOH[_-]HSH)?|SR3|"
+    r"VDW01(?:_HCOOH[_-]HSH)?|SR3|S01_LaneA|"
     r"VDW02(?:_HCOOH[_-]NNO)?|SR4|"
     r"VDW03(?:_H2[_-]SO2)?|CS-?09|"
-    r"S01(?:_H2[_-]OCS|_LaneA)?|"
+    r"S01(?:_H2[_-]OCS)?|"
     r"S02(?:_HCOOH[_-]OCS|_LaneB)?|"
     r"TEAM_(?:0[1-9]|[1-9]\d)"
     r")$"

@@ -164,7 +164,7 @@
     ]
   },
   "bench_safety_and_gcms_locks": [
-    "HO(CD2)2OH (ethylene glycol-d4) + 2.0 eq DMC + cat. K2CO3 -> d4-EC (+4 Da m/z = 92 parent ion check; collapses EC 1774/1803 cm^-1 Fermi dyad to ~1792 cm^-1!).",
+    "PO-02 SCALE LOCK: 7.5 mmol (0.50 g) HO(CD2)2OH (ethylene glycol-d4; 49.6% of the 1.00 g / 15.13 mmol PO-02 bottle -> 2.02 runs = 1 full retry, yielding ~0.55 g at 80% yield to clear the >= 0.5 g crystalline ampoule gate) + 2.0 eq anhydrous DMC + cat. K2CO3 -> d4-EC (+4 Da m/z = 92 parent ion check; collapses EC 1774/1803 cm^-1 Fermi dyad to ~1792 cm^-1!).",
     "MANDATORY SILICA PLUG & HEATED BLANK: Pass d4-EC through a Pasteur silica plug to remove residual K2CO3 before 90 C heated nozzle vaporization; seed volatile EMC (bp 107 C, ~940-2650x higher P_vap than EC) via separate ambient carrier line."
   ],
   "ttu_nozzle_regime": {
@@ -195,6 +195,17 @@
     "nas_barrier_kcal_mol_range": [
       1.0,
       26.0
+    ]
+  },
+  "secondary_monomer_physical_sanity_windows": {
+    "label": "ethyl methyl carbonate (EMC)",
+    "rotational_b0_mhz_range": [
+      1250.0,
+      1750.0
+    ],
+    "kk_atr_carbonyl_cm1_range": [
+      1735.0,
+      1780.0
     ]
   },
   "weekly_checkpoint_schedule": {

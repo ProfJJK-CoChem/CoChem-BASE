@@ -367,7 +367,7 @@
     },
     {
       "path": "examples/student_inputs/chem312_team1_propargyl_formate.xyz",
-      "sha256": "af4a858d5fc38cfee74973b0d28caff8c0919eed6bea923583c7a54e245765b2",
+      "sha256": "472930eb0ba917e78de982e8886742f70bc7b735d93baeb86143d1b3e4c51a49",
       "purpose": "CHEM 312 Team 1 monomer (propargyl formate, C4H4O2, Q=0, M=1) starting coordinates for student_conformers.yml and M1-M4 workflows.",
       "provenance_status": "repository_teaching_input",
       "provenance": "CHEM 312 Research Matrix v1.2.0 starter monomer input coordinates. CREST, xTB, and PySCF compute all energies live."

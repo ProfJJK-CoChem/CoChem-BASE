@@ -97,7 +97,8 @@
   },
   "bench_safety_and_gcms_locks": [
     "HARD SAFETY LOCK: Use ONLY 2,2-difluoroethanol; 2-fluoroethanol (CAS 371-62-0) is strictly banned.",
-    "MANDATORY GC-MS SOLVENT LOCK: Dilute & syringe-wash strictly in HPLC-grade Methanol (Ethyl Acetate co-elutes at 2.85 min!)."
+    "MANDATORY GC-MS SOLVENT LOCK: Dilute & syringe-wash strictly in HPLC-grade Methanol (Ethyl Acetate co-elutes at 2.85 min!).",
+    "PO-18 STOICHIOMETRY CAP: d0 (Weeks 3-4): 5.0 mmol 2,2-difluoroethanol + 2.8 eq anhydrous HCOOH + Amberlyst-15; formyl-d1 (Weeks 6-7): MAX 4.0 mmol 2,2-difluoroethanol (0.328 g) + 2.0 eq 95% DCOOD in D2O (8.0 mmol active DCOOD = 40.4% of the single 1.00 g / 19.78 mmol PO-18 bottle -> 2.47 runs = 1 full retry + spare); post-quench activated 3A sieve polish ONLY (never stir 3A in hot neat acid)."
   ],
   "ttu_nozzle_regime": {
     "bp_C": 82.0,

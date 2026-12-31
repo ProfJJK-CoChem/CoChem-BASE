@@ -158,10 +158,26 @@ FORBIDDEN_BINARY_NAMES: frozenset[str] = frozenset(
     {"nbo7.i8.exe", "gennbo.i8.exe", "xcfour", "orca"}
 )
 
-# Widened CHEM 490CDR + CHEM 312 slot/team & week/checkpoint regexes
-SLOT_OR_TEAM_RE = re.compile(r"^(?:S0[12](?:_(?:Lane[AB]|H2_OCS|HCOOH_OCS))?|TEAM_\d{2})$")
+# Widened CHEM 490CDR (5 projects + aliases) + CHEM 312 (TEAM_01..TEAM_99, rejecting TEAM_00) regexes
+SLOT_OR_TEAM_RE = re.compile(
+    r"^(?:"
+    r"VDW01(?:_HCOOH[_-]HSH)?|SR3|"
+    r"VDW02(?:_HCOOH[_-]NNO)?|SR4|"
+    r"VDW03(?:_H2[_-]SO2)?|CS-?09|"
+    r"S01(?:_(?:LaneA|H2[_-]OCS))?|"
+    r"S02(?:_(?:LaneB|HCOOH[_-]OCS))?|"
+    r"TEAM_(?:0[1-9]|[1-9]\d)"
+    r")$"
+)
 SLOT_OR_TEAM_INFER_RE = re.compile(
-    r"(?<![A-Za-z0-9])(S0[12](?:_(?:Lane[AB]|H2_OCS|HCOOH_OCS))?|TEAM_\d{2})(?![A-Za-z0-9])",
+    r"(?<![A-Za-z0-9])("
+    r"VDW01(?:_HCOOH[_-]HSH)?|SR3|"
+    r"VDW02(?:_HCOOH[_-]NNO)?|SR4|"
+    r"VDW03(?:_H2[_-]SO2)?|CS-?09|"
+    r"S01(?:_(?:LaneA|H2[_-]OCS))?|"
+    r"S02(?:_(?:LaneB|HCOOH[_-]OCS))?|"
+    r"TEAM_(?:0[1-9]|[1-9]\d)"
+    r")(?![A-Za-z0-9])",
     re.IGNORECASE,
 )
 WEEK_OR_CHECKPOINT_RE = re.compile(
@@ -355,14 +371,28 @@ def _write_lf_text(path: Path, text: str) -> None:
     path.write_bytes(clean.encode("utf-8"))
 
 
+_VDW_SLOT_ALIAS_TO_CANONICAL: dict[str, str] = {
+    "VDW01": "VDW01_HCOOH_HSH",
+    "VDW01_HCOOH_HSH": "VDW01_HCOOH_HSH",
+    "SR3": "VDW01_HCOOH_HSH",
+    "VDW02": "VDW02_HCOOH_NNO",
+    "VDW02_HCOOH_NNO": "VDW02_HCOOH_NNO",
+    "SR4": "VDW02_HCOOH_NNO",
+    "VDW03": "VDW03_H2_SO2",
+    "VDW03_H2_SO2": "VDW03_H2_SO2",
+    "CS09": "VDW03_H2_SO2",
+    "CS_09": "VDW03_H2_SO2",
+}
+
+
 def normalize_slot_or_team_id(raw: str | None) -> str | None:
-    """Normalize S01 / S02 / S01_H2_OCS / S02_HCOOH_OCS / TEAM_XX (and legacy slot aliases)."""
+    """Normalize 5 CHEM 490CDR project slots (VDW01..03, S01, S02 + aliases) or TEAM_01..TEAM_99."""
     if not isinstance(raw, str):
         return None
     cleaned = raw.strip().replace("-", "_")
-    if SLOT_OR_TEAM_RE.fullmatch(cleaned):
-        return cleaned
     upper = cleaned.upper()
+    if upper in _VDW_SLOT_ALIAS_TO_CANONICAL:
+        return _VDW_SLOT_ALIAS_TO_CANONICAL[upper]
     if upper in {"S01", "S02"}:
         return upper
     if upper == "S01_H2_OCS":
@@ -372,13 +402,19 @@ def normalize_slot_or_team_id(raw: str | None) -> str | None:
     m_slot = re.fullmatch(r"(S0[12])_?LANE_?([AB])", upper)
     if m_slot:
         return f"{m_slot.group(1)}_Lane{m_slot.group(2)}"
-    if re.fullmatch(r"TEAM_\d{2}", upper):
+    if re.fullmatch(r"TEAM_(?:0[1-9]|[1-9]\d)", upper):
         return upper
     return None
 
 
 def is_chem490cdr_slot(slot_id: str | None) -> bool:
-    return isinstance(slot_id, str) and bool(re.fullmatch(r"S0[12](?:_(?:Lane[AB]|H2_OCS|HCOOH_OCS))?", slot_id))
+    return isinstance(slot_id, str) and bool(
+        re.fullmatch(
+            r"(?:VDW01(?:_HCOOH[_-]HSH)?|SR3|VDW02(?:_HCOOH[_-]NNO)?|SR4|"
+            r"VDW03(?:_H2[_-]SO2)?|CS-?09|S0[12](?:_(?:Lane[AB]|H2[_-]OCS|HCOOH[_-]OCS))?)",
+            slot_id,
+        )
+    )
 
 
 def normalize_week_or_checkpoint_id(raw: str | None) -> str | None:
@@ -993,7 +1029,20 @@ def _extract_slot_record_from_truth(
             str(target_card.get("slot_id") or target_card.get("team_id") or "")
         )
         card_alias = normalize_slot_or_team_id(str(target_card.get("slot_alias") or ""))
-        if not card_slot or card_slot == norm_slot or card_alias == norm_slot or alias_lookup.get(norm_slot) == card_slot:
+        card_aliases_raw = target_card.get("slot_aliases")
+        card_aliases_norm: set[str] = set()
+        if isinstance(card_aliases_raw, list):
+            for item in card_aliases_raw:
+                norm_item = normalize_slot_or_team_id(str(item))
+                if norm_item:
+                    card_aliases_norm.add(norm_item)
+        if (
+            not card_slot
+            or card_slot == norm_slot
+            or card_alias == norm_slot
+            or norm_slot in card_aliases_norm
+            or alias_lookup.get(norm_slot) == card_slot
+        ):
             return dict(target_card)
     return None
 
@@ -1116,7 +1165,12 @@ def resolve_staging_slot_bundle(staging_slot_dir: Path | str) -> dict[str, Any]:
     if not norm_slot:
         raise ValueError(f"Invalid slot_id in LATEST_STAGED.json: {raw_slot!r}")
 
-    bundle_rel = pointer.get("bundle_relpath") or pointer.get("latest_bundle_relpath") or pointer.get("zip_relpath")
+    bundle_rel = (
+        pointer.get("bundle_relpath")
+        or pointer.get("relative_path")
+        or pointer.get("latest_bundle_relpath")
+        or pointer.get("zip_relpath")
+    )
     if not isinstance(bundle_rel, str) or not bundle_rel.strip():
         raise ValueError("LATEST_STAGED.json missing non-empty bundle_relpath (is staging slot still empty/unseeded?).")
     safe_rel, rel_err = _validate_member_relpath(bundle_rel.strip(), allow_dir=False)
@@ -1140,7 +1194,7 @@ def resolve_staging_slot_bundle(staging_slot_dir: Path | str) -> dict[str, Any]:
     if not sidecar_path.is_relative_to(resolved_slot_root / "runs"):
         raise ValueError(f"Staging sidecar path escaped runs/ directory: {safe_sc_rel!r}")
 
-    expected_sha_raw = pointer.get("archive_sha256")
+    expected_sha_raw = pointer.get("archive_sha256") or pointer.get("sha256")
     expected_sha = expected_sha_raw.strip().lower() if isinstance(expected_sha_raw, str) and expected_sha_raw.strip() else None
     if expected_sha is not None and not _HEX64_RE.fullmatch(expected_sha):
         raise ValueError("Malformed 64-hex archive_sha256 in LATEST_STAGED.json.")
@@ -1761,8 +1815,18 @@ def validate_490cdr_bundle(
         # ------------------------------------------------------------------
         # G1: Target Identity, Commit Provenance & Real Placeholder Guard
         # ------------------------------------------------------------------
+        for _raw_lbl, _raw_val in (("team_id", team_id), ("metadata.slot_id/team_id", meta_slot_raw)):
+            if _raw_val is not None and str(_raw_val).strip() and normalize_slot_or_team_id(str(_raw_val)) is None:
+                g1.fail(
+                    "INVALID_SLOT_OR_TEAM_ID",
+                    f"Explicit {_raw_lbl} {_raw_val!r} is invalid; TEAM_00 and malformed slot/team IDs are rejected fail-closed.",
+                )
         if not SLOT_OR_TEAM_RE.fullmatch(resolved_slot_id):
-            g1.fail("INVALID_SLOT_OR_TEAM_ID", f"Slot/Team ID {resolved_slot_id!r} must match S01, S02, S01_H2_OCS, S02_HCOOH_OCS, or TEAM_XX.")
+            g1.fail(
+                "INVALID_SLOT_OR_TEAM_ID",
+                f"Slot/Team ID {resolved_slot_id!r} must match VDW01_HCOOH_HSH, VDW02_HCOOH_NNO, "
+                "VDW03_H2_SO2, S01_H2_OCS, S02_HCOOH_OCS (or aliases), or TEAM_01..TEAM_99.",
+            )
         if resolved_week_id == "W00" or not WEEK_OR_CHECKPOINT_RE.fullmatch(resolved_week_id):
             g1.fail("INVALID_WEEK_OR_CHECKPOINT_ID", f"Week/checkpoint ID {resolved_week_id!r} must be W01..W16 or B1..B6.")
 

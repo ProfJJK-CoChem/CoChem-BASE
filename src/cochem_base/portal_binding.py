@@ -35,8 +35,25 @@ VALID_REPO_VISIBILITIES: frozenset[str] = frozenset({"private", "public"})
 
 TERM_RE = re.compile(r"^\d{4}(?:SP|SU|FA)$")
 COURSE_RE = re.compile(r"^[A-Z]{2,8}\d{3}[A-Z]{0,4}$")
-SLOT_ID_RE = re.compile(r"^(?:S01(?:_H2_OCS|_LaneA)?|S02(?:_HCOOH_OCS|_LaneB)?)$")
-TEAM_ID_RE = re.compile(r"^(?:TEAM_(?:0[1-9]|[1-9]\d)|S01(?:_H2_OCS|_LaneA)?|S02(?:_HCOOH_OCS|_LaneB)?)$")
+SLOT_ID_RE = re.compile(
+    r"^(?:"
+    r"S01(?:_H2[_-]OCS)?|"
+    r"S02(?:_HCOOH[_-]OCS|_LaneB)?|"
+    r"VDW01(?:_HCOOH[_-]HSH)?|SR3|S01_LaneA|"
+    r"VDW02(?:_HCOOH[_-]NNO)?|SR4|"
+    r"VDW03(?:_H2[_-]SO2)?|CS-?09"
+    r")$"
+)
+TEAM_ID_RE = re.compile(
+    r"^(?:"
+    r"TEAM_(?:0[1-9]|[1-9]\d)|"
+    r"S01(?:_H2[_-]OCS)?|"
+    r"S02(?:_HCOOH[_-]OCS|_LaneB)?|"
+    r"VDW01(?:_HCOOH[_-]HSH)?|SR3|S01_LaneA|"
+    r"VDW02(?:_HCOOH[_-]NNO)?|SR4|"
+    r"VDW03(?:_H2[_-]SO2)?|CS-?09"
+    r")$"
+)
 SEAT_CODE_RE = re.compile(r"^(?:SEAT_(?:L|A|B|C|A3|B3|L2|A2|SOLO|PI)|SOLO|PI)$")
 PROJECT_CODE_RE = re.compile(r"^[A-Z0-9][A-Z0-9_-]{1,31}$")
 HMAC8_RE = re.compile(r"^[0-9a-f]{8}$")
@@ -75,21 +92,51 @@ CANONICAL_SEAT_MAP: dict[str, str] = {
 }
 
 _SOLO_SLOT_CARD_CANDIDATES: dict[str, tuple[str, ...]] = {
-    "S01": ("S01_TargetCard.json", "S01_H2_OCS_TargetCard.json", "S01_LaneA_TargetCard.json"),
-    "S01_H2_OCS": ("S01_H2_OCS_TargetCard.json", "S01_TargetCard.json", "S01_LaneA_TargetCard.json"),
-    "S01_LaneA": ("S01_LaneA_TargetCard.json", "S01_H2_OCS_TargetCard.json", "S01_TargetCard.json"),
+    "S01": ("S01_TargetCard.json", "S01_H2_OCS_TargetCard.json"),
+    "S01_H2_OCS": ("S01_H2_OCS_TargetCard.json", "S01_TargetCard.json"),
+    "S01_H2-OCS": ("S01_H2_OCS_TargetCard.json", "S01_TargetCard.json"),
+    "S01_LaneA": ("VDW01_HCOOH_HSH_TargetCard.json", "VDW01_TargetCard.json"),
     "S02": ("S02_TargetCard.json", "S02_HCOOH_OCS_TargetCard.json", "S02_LaneB_TargetCard.json"),
     "S02_HCOOH_OCS": ("S02_HCOOH_OCS_TargetCard.json", "S02_TargetCard.json", "S02_LaneB_TargetCard.json"),
+    "S02_HCOOH-OCS": ("S02_HCOOH_OCS_TargetCard.json", "S02_TargetCard.json", "S02_LaneB_TargetCard.json"),
     "S02_LaneB": ("S02_LaneB_TargetCard.json", "S02_HCOOH_OCS_TargetCard.json", "S02_TargetCard.json"),
+    "VDW01": ("VDW01_HCOOH_HSH_TargetCard.json", "VDW01_TargetCard.json"),
+    "VDW01_HCOOH_HSH": ("VDW01_HCOOH_HSH_TargetCard.json", "VDW01_TargetCard.json"),
+    "VDW01_HCOOH-HSH": ("VDW01_HCOOH_HSH_TargetCard.json", "VDW01_TargetCard.json"),
+    "SR3": ("VDW01_HCOOH_HSH_TargetCard.json", "VDW01_TargetCard.json"),
+    "VDW02": ("VDW02_HCOOH_NNO_TargetCard.json", "VDW02_TargetCard.json"),
+    "VDW02_HCOOH_NNO": ("VDW02_HCOOH_NNO_TargetCard.json", "VDW02_TargetCard.json"),
+    "VDW02_HCOOH-NNO": ("VDW02_HCOOH_NNO_TargetCard.json", "VDW02_TargetCard.json"),
+    "SR4": ("VDW02_HCOOH_NNO_TargetCard.json", "VDW02_TargetCard.json"),
+    "VDW03": ("VDW03_H2_SO2_TargetCard.json", "VDW03_TargetCard.json"),
+    "VDW03_H2_SO2": ("VDW03_H2_SO2_TargetCard.json", "VDW03_TargetCard.json"),
+    "VDW03_H2-SO2": ("VDW03_H2_SO2_TargetCard.json", "VDW03_TargetCard.json"),
+    "CS09": ("VDW03_H2_SO2_TargetCard.json", "VDW03_TargetCard.json"),
+    "CS-09": ("VDW03_H2_SO2_TargetCard.json", "VDW03_TargetCard.json"),
 }
 
 _SOLO_SLOT_ALIAS_GROUPS: dict[str, frozenset[str]] = {
-    "S01": frozenset({"S01", "S01_H2_OCS", "S01_LaneA"}),
-    "S01_H2_OCS": frozenset({"S01", "S01_H2_OCS", "S01_LaneA"}),
-    "S01_LaneA": frozenset({"S01", "S01_H2_OCS", "S01_LaneA"}),
-    "S02": frozenset({"S02", "S02_HCOOH_OCS", "S02_LaneB"}),
-    "S02_HCOOH_OCS": frozenset({"S02", "S02_HCOOH_OCS", "S02_LaneB"}),
-    "S02_LaneB": frozenset({"S02", "S02_HCOOH_OCS", "S02_LaneB"}),
+    "S01": frozenset({"S01", "S01_H2_OCS", "S01_H2-OCS"}),
+    "S01_H2_OCS": frozenset({"S01", "S01_H2_OCS", "S01_H2-OCS"}),
+    "S01_H2-OCS": frozenset({"S01", "S01_H2_OCS", "S01_H2-OCS"}),
+    "S01_LaneA": frozenset({"VDW01", "VDW01_HCOOH_HSH", "VDW01_HCOOH-HSH", "SR3", "S01_LaneA"}),
+    "S02": frozenset({"S02", "S02_HCOOH_OCS", "S02_HCOOH-OCS", "S02_LaneB"}),
+    "S02_HCOOH_OCS": frozenset({"S02", "S02_HCOOH_OCS", "S02_HCOOH-OCS", "S02_LaneB"}),
+    "S02_HCOOH-OCS": frozenset({"S02", "S02_HCOOH_OCS", "S02_HCOOH-OCS", "S02_LaneB"}),
+    "S02_LaneB": frozenset({"S02", "S02_HCOOH_OCS", "S02_HCOOH-OCS", "S02_LaneB"}),
+    "VDW01": frozenset({"VDW01", "VDW01_HCOOH_HSH", "VDW01_HCOOH-HSH", "SR3", "S01_LaneA"}),
+    "VDW01_HCOOH_HSH": frozenset({"VDW01", "VDW01_HCOOH_HSH", "VDW01_HCOOH-HSH", "SR3", "S01_LaneA"}),
+    "VDW01_HCOOH-HSH": frozenset({"VDW01", "VDW01_HCOOH_HSH", "VDW01_HCOOH-HSH", "SR3", "S01_LaneA"}),
+    "SR3": frozenset({"VDW01", "VDW01_HCOOH_HSH", "VDW01_HCOOH-HSH", "SR3", "S01_LaneA"}),
+    "VDW02": frozenset({"VDW02", "VDW02_HCOOH_NNO", "VDW02_HCOOH-NNO", "SR4"}),
+    "VDW02_HCOOH_NNO": frozenset({"VDW02", "VDW02_HCOOH_NNO", "VDW02_HCOOH-NNO", "SR4"}),
+    "VDW02_HCOOH-NNO": frozenset({"VDW02", "VDW02_HCOOH_NNO", "VDW02_HCOOH-NNO", "SR4"}),
+    "SR4": frozenset({"VDW02", "VDW02_HCOOH_NNO", "VDW02_HCOOH-NNO", "SR4"}),
+    "VDW03": frozenset({"VDW03", "VDW03_H2_SO2", "VDW03_H2-SO2", "CS09", "CS-09"}),
+    "VDW03_H2_SO2": frozenset({"VDW03", "VDW03_H2_SO2", "VDW03_H2-SO2", "CS09", "CS-09"}),
+    "VDW03_H2-SO2": frozenset({"VDW03", "VDW03_H2_SO2", "VDW03_H2-SO2", "CS09", "CS-09"}),
+    "CS09": frozenset({"VDW03", "VDW03_H2_SO2", "VDW03_H2-SO2", "CS09", "CS-09"}),
+    "CS-09": frozenset({"VDW03", "VDW03_H2_SO2", "VDW03_H2-SO2", "CS09", "CS-09"}),
 }
 
 _REQUIRED_BINDING_KEYS: frozenset[str] = frozenset({

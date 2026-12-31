@@ -29,6 +29,7 @@ from cochem_base.run_hook import (
     RunHookError,
     build_stripped_run_archive,
     execute_wrapped_calculation,
+    flush_upload_queue,
 )
 
 VALID_ORCA7_LOG = """\
@@ -341,3 +342,88 @@ def test_run_hook_accepts_canonical_solo_slot_aliases_s01_h2_ocs_and_s02_hcooh_o
         raise AssertionError("Expected RunHookError for cross-paired slot_id")
     except RunHookError as exc:
         assert "Invalid slot_id" in str(exc)
+
+
+def test_flush_upload_queue_isolates_script_google_com_run_hook_error_and_flushes_loopback(tmp_path: Path) -> None:
+    spool_dir = tmp_path / ".cochem" / "upload_queue"
+    spool_dir.mkdir(parents=True)
+
+    # Item 1 (sorted first): stale script.google.com spool item that triggers RunHookError
+    bad_zip = spool_dir / "01_stale_gas.zip"
+    with zipfile.ZipFile(bad_zip, "w") as zf:
+        zf.writestr("handoff.json", "{}\n")
+    bad_spool = spool_dir / "01_stale_gas.spool.json"
+    bad_spool.write_text(
+        json.dumps(
+            {
+                "slot_id": "S01_H2_OCS",
+                "run_id": "run_stale_gas",
+                "archive_filename": bad_zip.name,
+                "portal_url": "https://script.google.com/a/macros/cumberland.edu/s/AKfycbdemo/exec",
+                "receipt": {
+                    "schema": SCHEMA_RUN_RECEIPT_V1,
+                    "course_id": "CHEM490CDR",
+                    "term": "2027SP",
+                    "slot_id": "S01_H2_OCS",
+                    "run_id": "run_stale_gas",
+                    "outcome": "FINISHED",
+                },
+                "attempts": 1,
+            },
+            indent=2,
+        )
+        + "\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+
+    # Item 2 (sorted second): valid loopback portal item that MUST flush cleanly
+    good_zip = spool_dir / "02_valid_loopback.zip"
+    with zipfile.ZipFile(good_zip, "w") as zf:
+        zf.writestr("handoff.json", "{}\n")
+
+    received: list[dict] = []
+    secret = "loopback-flush-test-secret-2027"
+    server, portal_url = _start_local_portal_server(received, secret)
+    try:
+        good_spool = spool_dir / "02_valid_loopback.spool.json"
+        good_spool.write_text(
+            json.dumps(
+                {
+                    "slot_id": "VDW01_HCOOH_HSH",
+                    "run_id": "run_valid_loopback",
+                    "archive_filename": good_zip.name,
+                    "portal_url": portal_url,
+                    "receipt": {
+                        "schema": SCHEMA_RUN_RECEIPT_V1,
+                        "course_id": "CHEM490CDR",
+                        "term": "2027SP",
+                        "slot_id": "VDW01_HCOOH_HSH",
+                        "run_id": "run_valid_loopback",
+                        "outcome": "FINISHED",
+                    },
+                    "attempts": 1,
+                },
+                indent=2,
+            )
+            + "\n",
+            encoding="utf-8",
+            newline="\n",
+        )
+        res = flush_upload_queue(spool_dir=spool_dir, hmac_secret=secret)
+    finally:
+        server.shutdown()
+        server.server_close()
+
+    assert res["ok"] is False
+    assert res["flushed"] == 1
+    assert res["remaining"] == 1
+    assert len(received) == 1
+    assert received[0]["run_id"] == "run_valid_loopback"
+    assert received[0]["signature_valid"] is True
+    assert not good_spool.exists()
+    assert not good_zip.exists()
+    assert bad_spool.is_file()
+    updated_bad = json.loads(bad_spool.read_text(encoding="utf-8"))
+    assert updated_bad["attempts"] == 2
+    assert "GAS_DOPOST_RELAY_UNSUPPORTED" in updated_bad["last_error"]

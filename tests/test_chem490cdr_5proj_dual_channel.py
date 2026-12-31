@@ -271,7 +271,7 @@ def test_validator_and_escalation_packet_five_project_parity_and_reject_team_00(
     assert latest["team_id"] == "VDW01_HCOOH_HSH"
     assert latest["archive_filename"].endswith(".zip")
     assert latest["relative_path"] == latest["bundle_relpath"]
-    assert latest["sha256"] == latest["archive_sha256"] == res["archive_sha256"]
+    assert latest["sha256"] == latest["archive_sha256"] == latest["bundle_sha256"] == res["archive_sha256"]
 
     # Validate staged VDW01_HCOOH_HSH packet across all 6 gates
     report = g0_g5_490cdr_validator.validate_490cdr_bundle(

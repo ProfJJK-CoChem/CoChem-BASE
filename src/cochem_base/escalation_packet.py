@@ -1264,6 +1264,7 @@ def build_escalation_packet(
             "bundle_relpath": staged_relpath,
             "sidecar_relpath": staged_sha256_path.relative_to(slot_dir).as_posix(),
             "archive_sha256": archive_sha256,
+            "bundle_sha256": archive_sha256,
             "sha256": archive_sha256,
             "archive_sha8": sha8,
             "archive_bytes": len(zip_bytes),

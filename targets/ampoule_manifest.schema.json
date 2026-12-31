@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://cochem.org/schemas/cochem.ampoule-manifest.v1.schema.json",
+  "$id": "https://raw.githubusercontent.com/ProfJJK-CoChem/CoChem-BASE/main/targets/ampoule_manifest.schema.json",
   "title": "CHEM 312 TTU Sample-Box Ampoule Chain-of-Custody Manifest (cochem.ampoule-manifest/1)",
   "description": "Week 13/15 chain-of-custody and nozzle-safety manifest for sealed CHEM 312 sample ampoules transported from Cumberland University to Tennessee Tech University under instructor/EHS DOT Class 3 authority (HC-4 zero PII).",
   "type": "object",

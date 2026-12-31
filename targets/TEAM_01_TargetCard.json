@@ -93,7 +93,7 @@
   },
   "bench_safety_and_gcms_locks": [
     "HARD SAFETY LOCK (Propargyl Alcohol): Acutely toxic by oral, dermal, and inhalation routes and corrosive — dispense strictly in certified fume hood with SDS-verified chemical-resistant gloves; ZERO Cu/Ag/brass contact (explosive metal acetylide hazard) — use stainless steel/PTFE lines only for bench, shipping, and TTU nozzle manifolds.",
-    "5.0 mmol propargyl alcohol + 1.5 eq HCOOH (or DCOOH) + Amberlyst-15 + 3A sieves; Hickman distillation.",
+    "5.0 mmol propargyl alcohol + 2.5 eq anhydrous HCOOH (d0, Weeks 3–4) OR 1.5 eq 95% DCOOD in D2O (formyl-d1, Weeks 6–7 — conserves the single 1.00 g / 19.78 mmol PO-18 bottle for 1 full retry) + Amberlyst-15 dry H+ resin; place activated 3A molecular sieves in the Hickman/headspace collar or post-quench organic polish — NEVER stir basic 3A zeolite directly in hot neat formic acid — and verify zero residual propargyl alcohol O–H band by ATR-FTIR.",
     "GC-MS isomer lock: verify absence of methyl propiolate constitutional isomer (HC#C-COOCH3)."
   ],
   "ttu_nozzle_regime": {

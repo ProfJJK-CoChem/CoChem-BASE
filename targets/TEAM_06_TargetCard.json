@@ -197,6 +197,17 @@
       26.0
     ]
   },
+  "secondary_monomer_physical_sanity_windows": {
+    "label": "ethyl methyl carbonate (EMC)",
+    "rotational_b0_mhz_range": [
+      1250.0,
+      1750.0
+    ],
+    "kk_atr_carbonyl_cm1_range": [
+      1735.0,
+      1780.0
+    ]
+  },
   "weekly_checkpoint_schedule": {
     "coaching_only_weeks": [
       "W01",

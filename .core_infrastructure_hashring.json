@@ -54,7 +54,7 @@
     "ci_tools/pytest_evidence.py": "dcaad8b5b52a781ed94d08a318d7e507193fd8aaca2d1c795d5a4c1d9d1c0f3c",
     "ci_tools/quarantine_startup/sitecustomize.py": "86c71861a0a9c6b8fda659c9c6509fb725e0752e724dc5bb24e8d04681c4259e",
     "ci_tools/run_owned_cleanup_diagnostic.py": "688f6ef8a354046472adc486e022c29a3a7f4e001e69b5306570456973ac4f8c",
-    "ci_tools/source_fixtures.json": "83cb30c208406de3b757b6eac7296d47138c302abef64b422b698a98135c4035",
+    "ci_tools/source_fixtures.json": "0c2becb4fb1892c086bb6470b344366d3b98bad5f2df09dbdfdd7185ddc4718f",
     "ci_tools/source_fixtures.py": "26168892e51384e8cdd6625b37983f1949fe5666218920ecdb4aeeca208597f6",
     "ci_tools/source_quarantine.py": "c004a2fa3ccbcc0f66d039effec6c58ec4c067d58709e1303ffc5b8469b6b5f5",
     "ci_tools/verify_anti_patching.py": "4d03647dc044c3f514d18d307449065d7219939d456fff011aa113f619461784",

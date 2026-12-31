@@ -639,7 +639,14 @@ def post_signed_portal_receipt(
 ) -> dict[str, Any]:
     """POST `apiStudentCureUploadRunReceipt` payload (<=16 MiB) to GAS Portal relay."""
     parsed = urlsplit(portal_url)
-    host = (parsed.hostname or "").lower()
+    host = (parsed.hostname or "").lower().rstrip(".")
+    if host == "script.google.com" or host.endswith(".script.google.com"):
+        raise RunHookError(
+            "GAS_DOPOST_RELAY_UNSUPPORTED: Direct HTTP POST to script.google.com is unsupported because "
+            "Google Apps Script doPost(e) intentionally ignores e.postData. Upload your Escalation Packet ZIP "
+            "via the CU Chemistry Feedback Portal browser uploader (apiStudentCureUploadRunReceipt), "
+            "or stage locally with --staging-root / GitHub Actions artifact mirror."
+        )
     if parsed.scheme.lower() != "https" and host not in {"127.0.0.1", "localhost"}:
         raise RunHookError(f"Portal relay URL must use https:// (got {portal_url!r}).")
     if parsed.username or parsed.password:
@@ -844,7 +851,7 @@ def flush_upload_queue(
                     receipt=entry["receipt"],
                     diagnosis=entry.get("diagnosis"),
                 )
-            except OSError as exc:
+            except (OSError, RunHookError) as exc:
                 delivery_errors.append(f"drive_mount: {exc}")
 
         if target_portal:
@@ -856,7 +863,7 @@ def flush_upload_queue(
                     diagnosis=entry.get("diagnosis"),
                     hmac_secret=hmac_secret,
                 )
-            except OSError as exc:
+            except (OSError, RunHookError) as exc:
                 delivery_errors.append(f"portal_http: {exc}")
 
         if not delivery_errors:

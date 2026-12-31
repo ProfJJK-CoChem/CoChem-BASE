@@ -1,10 +1,13 @@
 #!/usr/bin/env python3
-"""Dual Zero-Secret Drive Staging & GAS Portal Relay Upload CLI (`scripts/cochem_drive_upload.py`).
+"""Dual Zero-Secret Drive Staging & Portal Relay Upload CLI (`scripts/cochem_drive_upload.py`).
 
 Supports:
 - `upload`: Stage a finished/failed run bundle to local Drive mount (`staging/<SLOT>/runs/<run_id>/`
-  + `LATEST_STAGED.json`) and/or POST signed `apiStudentCureUploadRunReceipt` (`<=16 MiB`) to GAS
-  Portal relay, automatically spooling to `.cochem/upload_queue/` on any network/mount failure.
+  + `LATEST_STAGED.json`) and/or POST signed `apiStudentCureUploadRunReceipt` (`<=16 MiB`) to a
+  non-GAS HTTPS/loopback relay endpoint, automatically spooling to `.cochem/upload_queue/` on any
+  network/mount failure. Direct HTTP POST to `script.google.com` fails closed
+  (`GAS_DOPOST_RELAY_UNSUPPORTED`): use the Portal browser uploader (`apiStudentCureUploadRunReceipt`)
+  or local Drive `--staging-root` / GitHub Actions artifact mirror instead.
 - `flush`: Retry all pending items in `.cochem/upload_queue/` and delete only on confirmed delivery.
 - `status`: Report count and metadata of any queued offline spool items.
 """
@@ -79,7 +82,11 @@ def _cmd_status(args: argparse.Namespace) -> int:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="cochem_drive_upload",
-        description="Zero-secret Drive staging, GAS Portal relay upload, and offline spool flusher.",
+        description=(
+            "Zero-secret Drive staging, non-GAS HTTP relay upload (script.google.com doPost fails "
+            "closed with GAS_DOPOST_RELAY_UNSUPPORTED — use Portal browser uploader or --staging-root), "
+            "and offline spool flusher."
+        ),
     )
     sub = parser.add_subparsers(dest="command", required=True)
 
@@ -87,8 +94,12 @@ def build_parser() -> argparse.ArgumentParser:
     p_up.add_argument("--receipt", type=Path, required=True)
     p_up.add_argument("--bundle-zip", type=Path, required=True)
     p_up.add_argument("--diagnosis", type=Path, default=None)
-    p_up.add_argument("--staging-root", type=Path, default=None)
-    p_up.add_argument("--portal-url", default=None)
+    p_up.add_argument("--staging-root", type=Path, default=None, help="Local Drive staging root (recommended).")
+    p_up.add_argument(
+        "--portal-url",
+        default=None,
+        help="Optional non-GAS HTTPS/loopback relay URL (script.google.com fails closed with GAS_DOPOST_RELAY_UNSUPPORTED).",
+    )
     p_up.add_argument("--hmac-secret-env", default=None)
     p_up.add_argument("--spool-dir", type=Path, default=Path(".cochem") / "upload_queue")
     p_up.add_argument("--json", action="store_true")

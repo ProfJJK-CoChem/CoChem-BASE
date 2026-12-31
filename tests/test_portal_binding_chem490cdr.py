@@ -37,7 +37,7 @@ def _init_solo_repo(repo_dir: Path, origin_url: str) -> Path:
     subprocess.run(["git", "-C", str(repo_dir), "remote", "add", "origin", origin_url], check=True)
     tdir = repo_dir / "targets"
     tdir.mkdir(parents=True, exist_ok=True)
-    for fname in ("S01_H2_OCS_TargetCard.json", "S02_HCOOH_OCS_TargetCard.json"):
+    for fname in ("S01_H2_OCS_TargetCard.json", "S02_HCOOH_OCS_TargetCard.json", "VDW01_HCOOH_HSH_TargetCard.json"):
         shutil.copy2(REAL_TARGETS_DIR / fname, tdir / fname)
     return repo_dir
 
@@ -115,7 +115,7 @@ def test_starter_target_cards_schema_lf_and_zero_pii() -> None:
     [
         ("S01", "SOLO", "SOLO", "CoChem-H2-OCS", "CH2OS"),
         ("S01_H2_OCS", "SOLO", "SOLO", "CoChem-H2-OCS", "CH2OS"),
-        ("S01_LaneA", "PI", "PI", "CoChem-H2-OCS", "CH2OS"),
+        ("S01_LaneA", "PI", "PI", "CoChem-HCOOH-HSH", "CH4O2S"),
         ("S02", "SOLO", "SOLO", "CoChem-HCOOH-OCS", "C2H2O3S"),
         ("S02_HCOOH_OCS", "SOLO", "SOLO", "CoChem-HCOOH-OCS", "C2H2O3S"),
         ("S02_LaneB", "SEAT_SOLO", "SOLO", "CoChem-HCOOH-OCS", "C2H2O3S"),
@@ -217,7 +217,7 @@ def test_target_card_rejects_empty_and_conflicting_card_ids(tmp_path: Path) -> N
         resolve_team_target_card(repo, "S01_H2_OCS")
 
     # 5. Consistent alias IDs (team_id=S01, slot_id=S01_H2_OCS) -> accepted
-    consistent_card = dict(base_card, team_id="S01", slot_id="S01_H2_OCS", slot_alias="S01_LaneA")
+    consistent_card = dict(base_card, team_id="S01", slot_id="S01_H2_OCS", slot_alias="S01_H2-OCS")
     card_path.write_text(json.dumps(consistent_card, indent=2) + "\n", encoding="utf-8", newline="\n")
     resolved = resolve_team_target_card(repo, "S01_H2_OCS")
     assert resolved["slot_id"] == "S01_H2_OCS"

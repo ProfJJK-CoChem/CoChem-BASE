@@ -3456,9 +3456,17 @@ class CoChemGUI(InputManagementMixin):
         if not targets_dir.is_dir():
             return []
         choices: list[tuple[str, str]] = []
-        for card_path in sorted(targets_dir.glob("S*_TargetCard.json")):
+        seen_paths: set[Path] = set()
+        card_paths = sorted(targets_dir.glob("VDW*_TargetCard.json")) + sorted(
+            targets_dir.glob("S*_TargetCard.json")
+        )
+        for card_path in card_paths:
             if card_path.is_symlink() or not card_path.is_file():
                 continue
+            resolved_card = card_path.resolve()
+            if resolved_card in seen_paths:
+                continue
+            seen_paths.add(resolved_card)
             try:
                 card = json.loads(card_path.read_text(encoding="utf-8"))
             except (OSError, ValueError):
@@ -3480,9 +3488,9 @@ class CoChemGUI(InputManagementMixin):
     def _build_target_card_quick_loader(self) -> None:
         self._target_card_choices = self._discover_490cdr_target_cards()
         self.target_card_selector = widgets.Dropdown(
-            options=self._target_card_choices if self._target_card_choices else [("No S* TargetCards found", "")],
+            options=self._target_card_choices if self._target_card_choices else [("No TargetCards found", "")],
             value=self._target_card_choices[0][1] if self._target_card_choices else "",
-            description="CHEM 490CDR TargetCard (S01 / S02):",
+            description="CHEM 490CDR TargetCard (5 Projects):",
             style={"description_width": "initial"},
             layout=widgets.Layout(width="100%", max_width="520px"),
             disabled=not bool(self._target_card_choices),
@@ -3503,7 +3511,7 @@ class CoChemGUI(InputManagementMixin):
                 widgets.HTML("<b>CHEM 490CDR TargetCard Quick-Loader</b>"),
                 widgets.HBox(
                     [self.target_card_selector, self.btn_load_target_card],
-                    layout=widgets.Layout(flex_flow="row wrap", grid_gap="8px", align_items="center"),
+                    layout=widgets.Layout(flex_flow="row wrap", gap="8px", align_items="center"),
                 ),
                 self.target_card_summary,
             ],
@@ -3686,6 +3694,8 @@ class CoChemGUI(InputManagementMixin):
             )
             return
 
+        import base64
+
         self._last_escalation_packet = result
         rot = result["rotational_constants_mhz"]
         decks_html = "".join(
@@ -3693,6 +3703,73 @@ class CoChemGUI(InputManagementMixin):
             for name in result["generated_files"]
         )
         zip_display = result.get("staged_zip_path") or result["zip_path"]
+        zip_file_path = Path(str(zip_display))
+        sha_display = result.get("staged_sha256_path") or result["sha256_path"]
+        sha_file_path = Path(str(sha_display))
+        latest_display = result.get("latest_staged_path")
+        latest_file_path = Path(str(latest_display)) if latest_display else None
+
+        max_inline_bytes = 16 * 1024 * 1024
+        btn_style = (
+            "display:inline-block;padding:6px 12px;margin:4px 6px 4px 0;"
+            "border-radius:6px;text-decoration:none;font-weight:600;font-size:13px;"
+        )
+        download_buttons: list[str] = []
+        if zip_file_path.is_file():
+            zip_raw = zip_file_path.read_bytes()
+            if len(zip_raw) <= max_inline_bytes:
+                zip_b64 = base64.b64encode(zip_raw).decode("ascii")
+                download_buttons.append(
+                    f"<a download='{html.escape(zip_file_path.name)}' "
+                    f"href='data:application/zip;base64,{zip_b64}' "
+                    f"style='{btn_style}background:#15803d;color:#ffffff;'>"
+                    f"Download {html.escape(zip_file_path.name)}</a>"
+                )
+            else:
+                download_buttons.append(
+                    "<span style='display:inline-block;padding:6px 10px;margin:4px 6px 4px 0;"
+                    "border:1px solid #b45309;background:#fffbeb;color:#92400e;border-radius:6px;font-size:12px;'>"
+                    f"ZIP exceeds 16 MiB inline download cap ({len(zip_raw)} bytes); retrieve from "
+                    f"<code>{html.escape(str(zip_file_path))}</code></span>"
+                )
+        if sha_file_path.is_file():
+            sha_b64 = base64.b64encode(sha_file_path.read_bytes()).decode("ascii")
+            download_buttons.append(
+                f"<a download='{html.escape(sha_file_path.name)}' "
+                f"href='data:text/plain;charset=utf-8;base64,{sha_b64}' "
+                f"style='{btn_style}background:#1d4ed8;color:#ffffff;'>"
+                f"Download {html.escape(sha_file_path.name)}</a>"
+            )
+        if latest_file_path is not None and latest_file_path.is_file():
+            latest_b64 = base64.b64encode(latest_file_path.read_bytes()).decode("ascii")
+            download_buttons.append(
+                f"<a download='{html.escape(latest_file_path.name)}' "
+                f"href='data:application/json;charset=utf-8;base64,{latest_b64}' "
+                f"style='{btn_style}background:#0f766e;color:#ffffff;'>"
+                f"Download {html.escape(latest_file_path.name)}</a>"
+            )
+
+        portal_upload_url = (
+            "https://script.google.com/a/macros/cumberland.edu/s/"
+            "AKfycbxueV0iKb5PWU3sLlHa7lhBvlJSHMKgREvbdWx1JpUfrICXqXYdDjsJerCr0mm57jNI-A/exec?view=learner"
+        )
+        portal_link_html = (
+            "<div style='margin-top:8px;padding:8px 10px;border:1px solid #86efac;background:#ffffff;"
+            "border-radius:6px;'>"
+            "<b>Next Step — Upload to CU Chemistry Feedback Portal:</b> "
+            f"<a href='{portal_upload_url}' target='_blank' rel='noopener noreferrer' "
+            f"style='{btn_style}background:#7c3aed;color:#ffffff;margin-left:6px;'>"
+            "Open CU Chemistry Feedback Portal</a><br/>"
+            "<span style='font-size:12px;color:#14532d;'>"
+            "Click <b>Upload Run Escalation Packet</b> in the Portal and select the downloaded <code>.zip</code> file."
+            "</span></div>"
+        )
+        downloads_block = (
+            "<div style='margin-top:8px;'>" + "".join(download_buttons) + "</div>"
+            if download_buttons
+            else ""
+        )
+
         self.escalation_packet_status.value = (
             "<div role='status' style='padding:10px;border:1px solid #16a34a;background:#f0fdf4;"
             "color:#166534;border-radius:6px;margin-top:8px;'>"
@@ -3702,6 +3779,8 @@ class CoChemGUI(InputManagementMixin):
             f"<b>Rotational Constants (MHz):</b> "
             f"A = {rot['A']:.4f}, B = {rot['B']:.4f}, C = {rot['C']:.4f} "
             f"(Δ = {result['inertial_defect_amu_a2']:.6f} u·Å²)<br>"
+            f"{downloads_block}"
+            f"{portal_link_html}"
             f"<b>Generated Decks &amp; Files:</b><ul style='margin:4px 0 0 18px;'>{decks_html}</ul>"
             "</div>"
         )

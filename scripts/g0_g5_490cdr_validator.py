@@ -1815,6 +1815,12 @@ def validate_490cdr_bundle(
         # ------------------------------------------------------------------
         # G1: Target Identity, Commit Provenance & Real Placeholder Guard
         # ------------------------------------------------------------------
+        for _raw_lbl, _raw_val in (("team_id", team_id), ("metadata.slot_id/team_id", meta_slot_raw)):
+            if _raw_val is not None and str(_raw_val).strip() and normalize_slot_or_team_id(str(_raw_val)) is None:
+                g1.fail(
+                    "INVALID_SLOT_OR_TEAM_ID",
+                    f"Explicit {_raw_lbl} {_raw_val!r} is invalid; TEAM_00 and malformed slot/team IDs are rejected fail-closed.",
+                )
         if not SLOT_OR_TEAM_RE.fullmatch(resolved_slot_id):
             g1.fail(
                 "INVALID_SLOT_OR_TEAM_ID",

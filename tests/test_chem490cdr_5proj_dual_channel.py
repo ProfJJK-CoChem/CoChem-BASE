@@ -385,3 +385,57 @@ def test_run_hook_and_drive_upload_fence_script_google_com_dopost(tmp_path: Path
     payload = json.loads(proc.stdout)
     assert payload["ok"] is False
     assert "GAS_DOPOST_RELAY_UNSUPPORTED" in payload["error"]
+
+
+def test_validator_rejects_explicit_team_00_metadata_fail_closed(tmp_path: Path) -> None:
+    import g0_g5_490cdr_validator
+
+    h2_ocs_xyz = """\
+5
+H2...OCS van der Waals dimer (Angstrom)
+H   3.500000   0.370000   0.000000
+H   3.500000  -0.370000   0.000000
+O  -1.160000   0.000000   0.000000
+C   0.000000   0.000000   0.000000
+S   1.560000   0.000000   0.000000
+"""
+    base_out = tmp_path / "s01_out"
+    res = build_escalation_packet(
+        h2_ocs_xyz,
+        slot_id="S01_H2_OCS",
+        target_id="h2-ocs",
+        run_id="b3_s01_team00_001",
+        out_dir=base_out,
+        charge=0,
+        multiplicity=1,
+        target_card_path=TARGETS_DIR / "S01_H2_OCS_TargetCard.json",
+    )
+    assert res["ok"] is True
+
+    # Repack ZIP keeping S01_H2_OCS in the filename while setting metadata.team_id = "TEAM_00"
+    tampered_zip = tmp_path / "S01_H2_OCS_b3_team00_tampered.zip"
+    with zipfile.ZipFile(res["zip_path"], "r") as zin, zipfile.ZipFile(tampered_zip, "w", zipfile.ZIP_DEFLATED) as zout:
+        for info in zin.infolist():
+            data = zin.read(info.filename)
+            if info.filename == "handoff.json":
+                manifest = json.loads(data.decode("utf-8"))
+                manifest.setdefault("metadata", {})
+                manifest["metadata"].pop("slot_id", None)
+                manifest["metadata"]["team_id"] = "TEAM_00"
+                data = (json.dumps(manifest, indent=2) + "\n").encode("utf-8")
+            zout.writestr(info.filename, data)
+
+    tampered_sha = Path(f"{tampered_zip}.sha256")
+    digest = hashlib.sha256(tampered_zip.read_bytes()).hexdigest()
+    tampered_sha.write_text(f"{digest}  {tampered_zip.name}\n", encoding="utf-8")
+
+    report = g0_g5_490cdr_validator.validate_490cdr_bundle(
+        bundle_zip=tampered_zip,
+        sidecar_path=tampered_sha,
+        target_card_path=TARGETS_DIR / "S01_H2_OCS_TargetCard.json",
+    )
+    assert report["passed"] is False, json.dumps(report, indent=2)
+    assert report["gates"]["G0"]["status"] == "PASS"
+    assert report["gates"]["G1"]["status"] == "FAIL"
+    assert "INVALID_SLOT_OR_TEAM_ID" in report["gates"]["G1"]["codes"]
+

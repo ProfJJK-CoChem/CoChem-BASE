@@ -36,7 +36,11 @@ def build_parser() -> argparse.ArgumentParser:
         ),
     )
     parser.add_argument("--xyz", type=Path, required=True, help="Path to dimer (or monomer) XYZ geometry file.")
-    parser.add_argument("--slot-id", required=True, help="Slot or team ID (S01, S02, S01_H2_OCS, S02_HCOOH_OCS, TEAM_01..TEAM_99).")
+    parser.add_argument(
+        "--slot-id",
+        required=True,
+        help="Slot or team ID (VDW01_HCOOH_HSH, VDW02_HCOOH_NNO, VDW03_H2_SO2, S01_H2_OCS, S02_HCOOH_OCS, aliases, or TEAM_01..TEAM_99).",
+    )
     parser.add_argument("--target-id", required=True, help="Target system identifier (e.g. H2_OCS).")
     parser.add_argument("--run-id", required=True, help="Run identifier (e.g. b3_escalation_001).")
     parser.add_argument("--out-dir", type=Path, required=True, help="Directory where packet files and ZIP are written.")

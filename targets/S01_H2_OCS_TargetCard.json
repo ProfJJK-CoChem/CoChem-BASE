@@ -11,6 +11,7 @@
   "private_repo_name": "CoChem-H2-OCS",
   "embargoed": true,
   "public_cross_fork_prs_allowed": false,
+  "verified_returns_id": "17Z4IeFqEiedSJuvS6hKEfoU67Vw2taeR",
   "target_id": "h2-ocs",
   "cleared_target_ids": [
     "h2-ocs"

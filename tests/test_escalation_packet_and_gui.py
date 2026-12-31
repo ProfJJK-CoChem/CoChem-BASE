@@ -143,6 +143,7 @@ def test_build_escalation_packet_h2_ocs_dimer_complete_and_pure_lf(tmp_path: Pat
         "handoff.json",
         "input.xyz",
         "refined.xyz",
+        "run_receipt.json",
     }
     assert set(result["generated_files"]) == expected_members
 

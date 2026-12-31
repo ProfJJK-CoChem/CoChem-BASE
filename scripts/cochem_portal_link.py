@@ -39,7 +39,16 @@ from cochem_base.portal_binding import (
 )
 
 SCHEMA_STAGING_POINTER_V1 = "cochem.drive-staging-pointer/1"
-SLOT_OR_TEAM_RE = re.compile(r"^(?:S0[12](?:_(?:H2_OCS|HCOOH_OCS))?|TEAM_(?:0[1-9]|[1-9]\d))$")
+SLOT_OR_TEAM_RE = re.compile(
+    r"^(?:"
+    r"VDW01(?:_HCOOH[_-]HSH)?|SR3|"
+    r"VDW02(?:_HCOOH[_-]NNO)?|SR4|"
+    r"VDW03(?:_H2[_-]SO2)?|CS-?09|"
+    r"S01(?:_H2[_-]OCS|_LaneA)?|"
+    r"S02(?:_HCOOH[_-]OCS|_LaneB)?|"
+    r"TEAM_(?:0[1-9]|[1-9]\d)"
+    r")$"
+)
 _RUN_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,32}$")
 
 
@@ -299,12 +308,16 @@ def stage_append_only_bundle(
         "course_id": "CHEM490CDR",
         "term": "2027SP",
         "slot_id": slot_id,
+        "team_id": slot_id,
         "week_id": week_id,
         "run_id": run_id,
         "staged_at_utc": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "archive_filename": bundle_filename,
+        "relative_path": f"runs/{bundle_filename}",
         "bundle_relpath": f"runs/{bundle_filename}",
         "sidecar_relpath": f"runs/{sidecar_filename}",
         "archive_sha256": archive_sha,
+        "sha256": archive_sha,
         "archive_bytes": len(raw_bytes),
         "append_only": True,
         "public_cross_fork_prs_allowed": False,
@@ -398,8 +411,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     target_parser = subparsers.add_parser("target-card", help="Display your team or solo slot's assigned molecule target card")
     target_parser.add_argument("--repo-root", type=Path, default=Path("."), help="Path to your personal CoChem-BASE repository")
-    target_parser.add_argument("--team-id", default=None, help="Optional team/slot ID override (e.g. TEAM_02, S01, S02)")
-    target_parser.add_argument("--slot-id", default=None, help="Optional solo slot ID alias (e.g. S01, S02, S01_H2_OCS, S02_HCOOH_OCS)")
+    target_parser.add_argument("--team-id", default=None, help="Optional team/slot ID override (e.g. TEAM_02, VDW01..03, S01, S02)")
+    target_parser.add_argument("--slot-id", default=None, help="Optional solo slot ID alias (e.g. VDW01_HCOOH_HSH, VDW02_HCOOH_NNO, VDW03_H2_SO2, S01_H2_OCS, S02_HCOOH_OCS)")
     target_parser.add_argument("--json", action="store_true", help="Print machine-readable JSON output")
     target_parser.set_defaults(func=_cmd_target_card)
 
@@ -421,7 +434,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     stage_parser.add_argument("--bundle-zip", type=Path, required=True, help="Path to the handoff bundle ZIP file")
     stage_parser.add_argument("--staging-root", type=Path, required=True, help="Root staging directory")
-    stage_parser.add_argument("--slot-id", required=True, help="Canonical slot or team ID (e.g. S01_H2_OCS, S02_HCOOH_OCS, TEAM_01)")
+    stage_parser.add_argument("--slot-id", required=True, help="Canonical slot or team ID (e.g. VDW01_HCOOH_HSH, VDW02_HCOOH_NNO, VDW03_H2_SO2, S01_H2_OCS, S02_HCOOH_OCS, TEAM_01)")
     stage_parser.add_argument("--run-id", required=True, help="Unique run identifier (1-32 alphanumeric/_/- characters)")
     stage_parser.add_argument("--week-id", default="B1", help="Week or checkpoint identifier (default: B1)")
     stage_parser.add_argument("--json", action="store_true", help="Print machine-readable JSON output")

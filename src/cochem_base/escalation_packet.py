@@ -39,10 +39,20 @@ from cochem_base.spectroscopy.isotopologue import IsotopologueSpectroscopyEngine
 
 MAX_ARCHIVE_BYTES = 16 * 1024 * 1024  # 16 MiB hard cap
 HANDOFF_SCHEMA_V2 = "cochem.student-handoff/2"
+RUN_RECEIPT_SCHEMA_V1 = "cochem.run-receipt/1"
 PICKETT_BUNDLE_SCHEMA_V1 = "cochem.collaborator-pickett-bundle/1"
 STAGING_POINTER_SCHEMA_V1 = "cochem.drive-staging-pointer/1"
 
-_SLOT_ID_RE = re.compile(r"^(?:S0[12]|S01_H2_OCS|S02_HCOOH_OCS|TEAM_(?:0[1-9]|[1-9]\d))$")
+_SLOT_ID_RE = re.compile(
+    r"^(?:"
+    r"VDW01(?:_HCOOH[_-]HSH)?|SR3|"
+    r"VDW02(?:_HCOOH[_-]NNO)?|SR4|"
+    r"VDW03(?:_H2[_-]SO2)?|CS-?09|"
+    r"S01(?:_H2[_-]OCS|_LaneA)?|"
+    r"S02(?:_HCOOH[_-]OCS|_LaneB)?|"
+    r"TEAM_(?:0[1-9]|[1-9]\d)"
+    r")$"
+)
 _WEEK_ID_RE = re.compile(r"^(?:W(?:0[1-9]|1[0-6])|B[1-6])$")
 _SAFE_TOKEN_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 _HEX40_RE = re.compile(r"^[0-9a-f]{40}$")
@@ -51,14 +61,55 @@ _REPO_SLUG_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 _SLOT_CANONICAL_PREFIX = {
     "S01": "S01",
     "S01_H2_OCS": "S01",
+    "S01_H2-OCS": "S01",
+    "S01_LANEA": "S01",
     "S02": "S02",
     "S02_HCOOH_OCS": "S02",
+    "S02_HCOOH-OCS": "S02",
+    "S02_LANEB": "S02",
+    "VDW01": "VDW01_HCOOH_HSH",
+    "VDW01_HCOOH_HSH": "VDW01_HCOOH_HSH",
+    "VDW01_HCOOH-HSH": "VDW01_HCOOH_HSH",
+    "SR3": "VDW01_HCOOH_HSH",
+    "VDW02": "VDW02_HCOOH_NNO",
+    "VDW02_HCOOH_NNO": "VDW02_HCOOH_NNO",
+    "VDW02_HCOOH-NNO": "VDW02_HCOOH_NNO",
+    "SR4": "VDW02_HCOOH_NNO",
+    "VDW03": "VDW03_H2_SO2",
+    "VDW03_H2_SO2": "VDW03_H2_SO2",
+    "VDW03_H2-SO2": "VDW03_H2_SO2",
+    "CS09": "VDW03_H2_SO2",
+    "CS-09": "VDW03_H2_SO2",
 }
 _SLOT_DEFAULT_TARGET_ID = {
     "S01": "h2-ocs",
     "S01_H2_OCS": "h2-ocs",
+    "S01_H2-OCS": "h2-ocs",
+    "S01_LANEA": "h2-ocs",
     "S02": "hcooh-ocs",
     "S02_HCOOH_OCS": "hcooh-ocs",
+    "S02_HCOOH-OCS": "hcooh-ocs",
+    "S02_LANEB": "hcooh-ocs",
+    "VDW01": "hcooh-hsh",
+    "VDW01_HCOOH_HSH": "hcooh-hsh",
+    "VDW01_HCOOH-HSH": "hcooh-hsh",
+    "SR3": "hcooh-hsh",
+    "VDW02": "hcooh-nno",
+    "VDW02_HCOOH_NNO": "hcooh-nno",
+    "VDW02_HCOOH-NNO": "hcooh-nno",
+    "SR4": "hcooh-nno",
+    "VDW03": "h2-so2",
+    "VDW03_H2_SO2": "h2-so2",
+    "VDW03_H2-SO2": "h2-so2",
+    "CS09": "h2-so2",
+    "CS-09": "h2-so2",
+}
+_TARGET_DEFAULT_GRID_DIM = {
+    "h2-ocs": "4D",
+    "hcooh-ocs": "5D/6D",
+    "hcooh-hsh": "6D",
+    "hcooh-nno": "5D",
+    "h2-so2": "4D/5D",
 }
 
 # Zero-PII & zero-secret patterns
@@ -133,7 +184,9 @@ def validate_slot_id(slot_id: str) -> str:
     cleaned = str(slot_id or "").strip()
     if not _SLOT_ID_RE.fullmatch(cleaned):
         raise EscalationPacketError(
-            f"Invalid slot_id {slot_id!r}. Allowed values: S01, S02, S01_H2_OCS, S02_HCOOH_OCS, or TEAM_01..TEAM_99."
+            f"Invalid slot_id {slot_id!r}. Allowed values: VDW01_HCOOH_HSH, VDW02_HCOOH_NNO, "
+            "VDW03_H2_SO2, S01_H2_OCS, S02_HCOOH_OCS (or aliases VDW01..03, SR3, SR4, CS09, S01, S02), "
+            "or TEAM_01..TEAM_99."
         )
     return cleaned
 
@@ -157,17 +210,19 @@ def validate_safe_token(value: str, field_name: str) -> str:
 
 
 def normalize_target_id(target_id: str, *, slot_id: str | None = None) -> str:
-    """Normalize target_id into canonical hyphenated lowercase slug (e.g. 'h2-ocs', 'hcooh-ocs')."""
+    """Normalize target_id into canonical hyphenated lowercase slug (e.g. 'h2-ocs', 'hcooh-hsh')."""
     raw = str(target_id or "").strip()
     if raw in _SLOT_DEFAULT_TARGET_ID:
         return _SLOT_DEFAULT_TARGET_ID[raw]
     upper = raw.upper()
     if upper in _SLOT_DEFAULT_TARGET_ID:
         return _SLOT_DEFAULT_TARGET_ID[upper]
-    stripped = re.sub(r"^(?:S0[12])[_-]+", "", raw, flags=re.IGNORECASE)
+    stripped = re.sub(r"^(?:S0[12]|VDW0[1-3])[_-]+", "", raw, flags=re.IGNORECASE)
     slug = re.sub(r"[_\s]+", "-", stripped).strip("-").lower()
-    if not slug and slot_id and slot_id in _SLOT_DEFAULT_TARGET_ID:
-        return _SLOT_DEFAULT_TARGET_ID[slot_id]
+    if not slug and slot_id:
+        slot_upper = str(slot_id).strip().upper()
+        if slot_upper in _SLOT_DEFAULT_TARGET_ID:
+            return _SLOT_DEFAULT_TARGET_ID[slot_upper]
     if not slug or not _SAFE_TOKEN_RE.fullmatch(slug) or ".." in slug:
         raise EscalationPacketError(f"Invalid target_id {target_id!r}.")
     return slug
@@ -455,12 +510,16 @@ def _validate_target_card(
     if not isinstance(card, dict):
         raise EscalationPacketError("Target card JSON must be an object.")
 
-    # Verify slot_id / slot_alias / team_id matches TargetCard
+    # Verify slot_id / slot_alias / team_id / slot_aliases matches TargetCard
     card_slot_tokens = [
         _canonical_slot_key(str(card[k]))
         for k in ("slot_id", "slot_alias", "team_id")
         if isinstance(card.get(k), str) and str(card.get(k)).strip()
     ]
+    if isinstance(card.get("slot_aliases"), list):
+        for alias_item in card["slot_aliases"]:
+            if isinstance(alias_item, str) and alias_item.strip():
+                card_slot_tokens.append(_canonical_slot_key(alias_item))
     if card_slot_tokens and _canonical_slot_key(slot_id) not in set(card_slot_tokens):
         raise EscalationPacketError(
             f"Target card slot mismatch: packet slot_id {slot_id!r} disagrees with TargetCard {sorted(set(card_slot_tokens))}."
@@ -838,8 +897,9 @@ def build_escalation_packet(
     element_counts = dict(Counter(identity.elements))
     n_electrons = validate_electron_parity(identity.elements, charge=charge, multiplicity=multiplicity)
 
+    validated_card: dict[str, Any] | None = None
     if target_card_path is not None:
-        _validate_target_card(
+        validated_card = _validate_target_card(
             Path(target_card_path),
             slot_id=clean_slot,
             hill_formula=hill_formula,
@@ -1043,6 +1103,34 @@ def build_escalation_packet(
         inertial_defect=inertial_defect,
     )
 
+    canonical_slot = _canonical_slot_key(clean_slot)
+    card_pes = validated_card.get("pes_specification") if isinstance(validated_card, Mapping) else None
+    grid_dim = str(
+        (card_pes.get("dimensionality") if isinstance(card_pes, Mapping) else None)
+        or _TARGET_DEFAULT_GRID_DIM.get(norm_target, "4D")
+    )
+    run_receipt_doc: dict[str, Any] = {
+        "schema": RUN_RECEIPT_SCHEMA_V1,
+        "created_utc": generated_utc,
+        "course_id": course_id,
+        "slot_id": clean_slot,
+        "team_id": canonical_slot,
+        "target_id": norm_target,
+        "week_id": clean_week,
+        "run_id": clean_run,
+        "tier": "T2_DFT",
+        "grid_dim": grid_dim,
+        "points_done": 1,
+        "points_total": 1,
+        "status": "finished",
+        "outcome": "FINISHED",
+        "oracle_status": "PASS",
+        "hill_formula": hill_formula,
+        "charge": charge,
+        "multiplicity": multiplicity,
+    }
+    files_text["run_receipt.json"] = json.dumps(run_receipt_doc, indent=2, sort_keys=True) + "\n"
+
     # Hygiene scan every generated text artifact before writing
     files_bytes: dict[str, bytes] = {}
     files_sha256: dict[str, str] = {}
@@ -1056,8 +1144,6 @@ def build_escalation_packet(
             raise EscalationPacketError(f"CR byte detected in generated file {rel_name}.")
         files_bytes[rel_name] = raw_bytes
         files_sha256[rel_name] = hashlib.sha256(raw_bytes).hexdigest()
-
-    canonical_slot = _canonical_slot_key(clean_slot)
     handoff_metadata: dict[str, Any] = {
         "slot_id": canonical_slot,
         "team_id": canonical_slot,
@@ -1158,19 +1244,24 @@ def build_escalation_packet(
         staged_sha256_path = runs_dir / f"{staged_name}.sha256"
         _write_pure_lf_text(staged_sha256_path, f"{archive_sha256}  {staged_name}\n")
 
+        staged_relpath = staged_zip_path.relative_to(slot_dir).as_posix()
         latest_pointer = {
             "schema": STAGING_POINTER_SCHEMA_V1,
             "course_id": course_id,
             "slot_id": canonical_slot,
+            "team_id": canonical_slot,
             "slot_label": clean_slot,
             "target_id": norm_target,
             "week_id": clean_week,
             "run_id": clean_run,
             "outcome": "FINISHED",
             "staged_at_utc": generated_utc,
-            "bundle_relpath": staged_zip_path.relative_to(slot_dir).as_posix(),
+            "archive_filename": staged_name,
+            "relative_path": staged_relpath,
+            "bundle_relpath": staged_relpath,
             "sidecar_relpath": staged_sha256_path.relative_to(slot_dir).as_posix(),
             "archive_sha256": archive_sha256,
+            "sha256": archive_sha256,
             "archive_sha8": sha8,
             "archive_bytes": len(zip_bytes),
             "hill_formula": hill_formula,

@@ -96,7 +96,8 @@
     ]
   },
   "bench_safety_and_gcms_locks": [
-    "VOLATILITY LOCK (bp 61 C): Ice-water Hickman collar (60-63 C), PTFE volatile cap on Nicolet iS50 ATR, and 1.80 min GC-MS filament delay."
+    "VOLATILITY LOCK (bp 61 C): Ice-water Hickman collar (60-63 C), PTFE volatile cap on Nicolet iS50 ATR, and 1.80 min GC-MS filament delay.",
+    "PO-18 STOICHIOMETRY CAP: d0 (Weeks 3-4): 5.0 mmol 2,2,2-trifluoroethanol + 3.0 eq anhydrous HCOOH + Amberlyst-15; formyl-d1 (Weeks 6-7): MAX 4.0 mmol 2,2,2-trifluoroethanol (0.400 g) + 2.0 eq 95% DCOOD in D2O (8.0 mmol active DCOOD = 40.4% of the single 1.00 g / 19.78 mmol PO-18 bottle -> 2.47 runs = 1 full retry + spare); ice-water Hickman collar (60-63 C), post-quench activated 3A sieve polish ONLY, ZERO rotary evaporator."
   ],
   "ttu_nozzle_regime": {
     "bp_C": 61.0,
